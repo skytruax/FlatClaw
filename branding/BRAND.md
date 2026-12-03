@@ -60,17 +60,26 @@ tcpdump test, zero bytes of vendor egress.
 
 **Where it runs.** Always the same list, in this order: **Azure, AWS, Google
 Cloud, Northflank, or your own hardware.** Never lead with a single cloud. The
-stat block is 1 or 8 GPUs per tenant (one H100-class card for the flagship
-class, eight H200 or B200 for the frontier class), Apache 2.0, 0 bytes vendor
-egress; the cost line is one flat rate per tenant in two classes: the flagship
-class about $2,200 a month, the frontier class about $18,700 or $34,700, every
-use case, one flat rate.
+stat block is 1 or 8 GPUs per model (one card sized to the class for the
+small, mid and flagship classes, eight H200-class or B200-class GPUs for the
+frontier class), Apache 2.0, 0 bytes vendor egress. The cost line: the
+customer pays its cloud provider directly for the GPU footprint of each class,
+at the provider's published rates, and nothing is metered by the token or the
+seat. A dollar figure is never quoted without its provider and its date: one
+H100-class GPU is about $2,000 a month at the list price of the reference
+lane (Northflank), and about $5,000 at the on-demand list price of Azure or
+AWS, as read on December 3, 2026.
 
-**The two model classes.** The one-card class (Gemma 4 31B at FP8, 256K
-context) is the **flagship class**; the eight-GPU class (GLM-5.2 at FP8, 1M
-context) is the **frontier class**. Never "standard class", and never describe
-the platform as one model on one GPU: the class is a per-tenant choice on the
-same platform.
+**The four model classes.** They are named and sized as the Managed Service
+Subscription has them: the **small class** (the 4B class, 2 to 8B parameters,
+a small GPU), the **mid class** (the 12B class, 8 to 14B parameters, a
+mid-size GPU), the **flagship class** (30 to 70B parameters; Gemma 4 31B at
+FP8 on one H100-class GPU to itself, 256K context, the standard model) and the
+**frontier class** (above a single GPU; Amazon Ergo across eight H200-class or
+B200-class GPUs as one service, 1M context). Never "standard class", and never
+describe the platform as one model on one GPU: the class is chosen per job on
+the same platform. The flagship class runs on tenants today; the other three
+are built per deployment, and copy says so.
 
 **The seven families of work.** When describing what the platform runs, use
 these, in this order. Estimating leads.

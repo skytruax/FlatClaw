@@ -114,76 +114,47 @@ export default function HomePage() {
       <Section
         id="cost"
         eyebrow="Token Economics"
-        title="One flat rate per tenant, in two classes."
-        lede="One node carries a tenant's whole workload: voice, intake, reporting, search and agents share it. The flagship class runs Gemma 4 31B on one H100-class card for about $2,200 a month; the frontier class runs GLM-5.2 across eight H200 or B200 GPUs for about $18,700 or $34,700. Indicative list prices on the reference lane, held warm 24/7; the same classes on Azure, AWS and Google Cloud land in the same band on reserved terms. The rate is per tenant and scales with the tenant — not metered per token or per seat."
+        title="Four model classes, each on its own GPU footprint."
+        lede="FlatClaw has four model classes: small, mid, flagship and frontier. Each model runs on the GPU footprint of its class in the customer's own cloud account, and the customer pays the cloud provider directly for that footprint, at the provider's published rates. Nothing is metered by the token or by the seat. Kirk's fee is the Managed Service Subscription: one annual fee per model under management, set by its class."
       >
         <div className="grid lg:grid-cols-2 gap-8 items-start">
           <div className="bg-[hsl(var(--fc-bg-surface))] rounded-xl ring-1 ring-[hsl(var(--fc-bg-tertiary))] p-6 shadow-sm">
             <h3 className="font-semibold text-base mb-4 text-[hsl(var(--fc-fg-primary))]">
-              Flagship class, monthly
+              The GPU footprint of each class, per month on the reference lane
             </h3>
             <table className="w-full text-sm">
               <tbody className="divide-y divide-[hsl(var(--fc-bg-tertiary))]">
                 {[
-                  ["GPU node (1 × H100 80 GB, held warm)", "~$2,000"],
-                  ["Control plane — Portal + one gateway per user (4 vCPU / 16 GB)", "~$144"],
-                  ["Weights volume + CPU pod", "~$30"],
-                  ["Egress · TLS · observability", "included"],
-                ].map(([k, v]) => (
+                  ["Small", "Gemma 4 E4B · one L4-class GPU, 24 GB", "~$584"],
+                  ["Mid", "Gemma 3 12B · one L40S-class GPU, 48 GB (the lane's nearest: one A100 40 GB)", "~$1,037"],
+                  ["Flagship", "Gemma 4 31B · one H100-class GPU, 80 GB, to itself · 256K context", "~$2,000"],
+                  ["Frontier", "Amazon Ergo · eight H200-class or B200-class GPUs as one service · 1M context", "~$18,300 · ~$34,300"],
+                ].map(([k, d, v]) => (
                   <tr key={k}>
-                    <td className="py-2 pr-3 text-[hsl(var(--fc-fg-secondary))]">
+                    <td className="py-2 pr-3 align-top font-semibold text-[hsl(var(--fc-fg-primary))]">
                       {k}
                     </td>
-                    <td className="py-2 text-right font-mono text-[hsl(var(--fc-fg-primary))]">
+                    <td className="py-2 pr-3 text-[hsl(var(--fc-fg-secondary))]">
+                      {d}
+                    </td>
+                    <td className="py-2 text-right align-top font-mono text-[hsl(var(--fc-fg-primary))] whitespace-nowrap">
                       {v}
                     </td>
                   </tr>
                 ))}
-                <tr className="border-t-2 border-[hsl(var(--brand-accent))/0.5]">
-                  <td className="pt-3 font-semibold text-[hsl(var(--fc-fg-primary))]">
-                    Total per tenant, all-in
-                  </td>
-                  <td className="pt-3 text-right font-mono font-bold text-[hsl(var(--brand-accent-deep))]">
-                    ~$2,200 / mo
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-            <h3 className="font-semibold text-base mt-6 mb-4 text-[hsl(var(--fc-fg-primary))]">
-              Frontier class, monthly
-            </h3>
-            <table className="w-full text-sm">
-              <tbody className="divide-y divide-[hsl(var(--fc-bg-tertiary))]">
-                {[
-                  ["GPU node (8 × H200, held warm) · or 8 × B200 for speed", "~$18,300 · ~$34,300"],
-                  ["Control plane — Portal, gateways and the failover router (8 vCPU / 32 GB)", "~$288"],
-                  ["Weights volume (1.5 TB+) + CPU pod", "~$60"],
-                  ["Egress · TLS · observability", "included"],
-                ].map(([k, v]) => (
-                  <tr key={k}>
-                    <td className="py-2 pr-3 text-[hsl(var(--fc-fg-secondary))]">
-                      {k}
-                    </td>
-                    <td className="py-2 text-right font-mono text-[hsl(var(--fc-fg-primary))] whitespace-nowrap">
-                      {v}
-                    </td>
-                  </tr>
-                ))}
-                <tr className="border-t-2 border-[hsl(var(--brand-accent))/0.5]">
-                  <td className="pt-3 font-semibold text-[hsl(var(--fc-fg-primary))]">
-                    Total per tenant, all-in
-                  </td>
-                  <td className="pt-3 text-right font-mono font-bold text-[hsl(var(--brand-accent-deep))] whitespace-nowrap">
-                    ~$18,700 · ~$34,700 / mo
-                  </td>
-                </tr>
               </tbody>
             </table>
             <p className="mt-4 text-xs text-[hsl(var(--fc-fg-muted))] leading-relaxed">
-              List prices, round numbers. Committed-use or annual terms on any
-              of the clouds typically reduce the GPU line. One bill, from the
-              cloud the customer already has a relationship with. Local builds
-              of both classes, with live part prices, are on the Builds page.
+              GPU list prices on our reference lane, Northflank, read December 3,
+              2026, with the GPU held warm all month. Each tenant also has a
+              control plane (about $144 a month, $288 for the frontier class)
+              and a weights volume. Other clouds price the same footprint
+              differently: at the on-demand list price of Azure or AWS one
+              H100 is about $5,000 a month. The Builds page carries dated
+              estimates for each class, with instance names and commitment
+              prices, and the machine a customer buys to run the same
+              checkpoint. The flagship class runs on tenants today; the other
+              three are built per deployment.
             </p>
           </div>
 
@@ -193,24 +164,24 @@ export default function HomePage() {
             </h3>
             {[
               {
-                k: "Concurrency, not headcount, sets the load.",
-                v: "What the node serves is peak concurrent active sessions, not the tenant's total user count — people skim a result, edit a doc, take a call, ask a follow-up. The node is sized to that concurrent peak; the per-tenant rate doesn't move with seat count.",
+                k: "The people using it at the same moment set the load, not headcount.",
+                v: "A card serves the sessions that are active at the same moment, not the tenant's total user count: people read a result, edit a document, take a call, then ask a follow-up. The cloud bill does not move with the number of seats.",
               },
               {
-                k: "The flagship class handles 8–12 concurrent streams; the frontier node, hundreds.",
-                v: "One H100 SGLang process at Gemma 4 31B FP8 sustains ~8–12 concurrent streaming chats with first-token latency in the 1–2 s range; eight H200s or B200s serving GLM-5.2 with multi-token prediction sustain hundreds. SGLang's RadixAttention prefix cache earns most of that on conversational reuse.",
+                k: "One flagship card serves a team.",
+                v: "The Managed Service Subscription sizes one flagship card for a team of twenty to thirty daily users, with about eight to twelve of them streaming an answer at the same moment. That is its typical figure. A measurement on the current launch settings is planned.",
               },
               {
-                k: "Most user actions don't touch the LLM at all.",
-                v: "Memory recall, RAG retrieval, file reads, OAuth tool invocations — all gateway- or skill-side. The LLM is invoked for chat turns and tool-call planning. A typical session is a handful of LLM calls, not hundreds.",
+                k: "Most user actions do not touch the model at all.",
+                v: "Memory recall, retrieval, file reads and tool calls run in the gateway or in a skill. The model is called for chat turns and for planning tool calls. A typical session is a handful of model calls, not hundreds.",
               },
               {
-                k: "Two classes, one platform.",
-                v: "The flagship class is Gemma 4 31B at FP8 on one card: ~33 GB of weights plus KV cache in 80 GB, with headroom for long contexts. The frontier class is GLM-5.2, a 744B mixture of experts at FP8 across eight GPUs with a 1M-token window. Same platform, same agents, same front door; the class is a per-tenant choice, and a tenant can run both behind one endpoint.",
+                k: "Four classes, one platform.",
+                v: "Small and mid-size models are specialists: one model for one job. The flagship, Gemma 4 31B at FP8 on one card with a 256K context, is the generalist a whole team shares. The frontier class is Amazon Ergo across eight GPUs with a 1M-token context, for the hardest work. Same platform, same agents, same front door.",
               },
               {
-                k: "Tenants scale the class, not the architecture.",
-                v: "When a tenant outgrows one card, the next step is a second card, the frontier node, or a second inference service for triage — on the same cloud, in the same tenancy, with the same architecture and the same per-tenant model.",
+                k: "Tenants add a card or move up a class. The architecture stays.",
+                v: "When a team outgrows its card, the same model goes on a second card. When the work outgrows the model, it moves up a class. Either way it is the same cloud, the same tenancy and the same architecture.",
               },
             ].map(({ k, v }) => (
               <div
@@ -263,12 +234,12 @@ export default function HomePage() {
         id="stack"
         eyebrow="Technology"
         title="Best-in-class open-source, end to end."
-        lede="Every dependency is MIT / Apache / BSD compatible. Nothing here is a vendor lock-in — including the cloud."
+        lede="Every code dependency is MIT, Apache or BSD compatible, and each model carries its own license. Nothing here locks you to a vendor, the cloud included."
       >
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {[
-            ["Inference", "Patched SGLang · Gemma 4 31B (flagship class) · GLM-5.2 (frontier class)"],
-            ["Silicon", "One H100-class card, or eight H200 / B200 · native FP8"],
+            ["Inference", "Patched SGLang · four model classes: small, mid, flagship (Gemma 4 31B) and frontier (Amazon Ergo)"],
+            ["Silicon", "One L4, L40S or H100-class card by class, or eight H200 / B200 for the frontier class"],
             ["Substrate", "Your cloud — Azure, AWS, Google Cloud, Northflank, or bare metal — one tenancy per customer"],
             ["Context", "256K on the flagship class · 1M on the frontier class · RadixAttention prefix cache"],
             ["Agent harness", "Built on the minimal open Pi agent core — RBAC at every tool call · per-agent memory built in · gateway layer swappable behind the session API"],

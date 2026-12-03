@@ -59,11 +59,14 @@ Any `FLATCLAW_*_MCP_ENTRY` or server default written at build time can be overri
 
 ## On Northflank
 
-Create a combined service in the tenant's project that builds from your repository with Dockerfile path `/infra/control/Dockerfile` and build context `/`, attach a volume at `/data`, publish port 3000 and add the variables above from a secret group. Leave CI off: a push then builds nothing, and a rollout is one command.
+`./infra/scripts/provision-tenant.sh` creates all of it from the tenant file: a combined service that builds from your repository with Dockerfile path `/infra/control/Dockerfile` and build context `/`, a volume at `/data`, port 3000 published, the variables above set on the service, and CI off, so that a push builds nothing and a rollout is one command.
+
+Set the secrets on the control service itself. If you keep them in a secret group, restrict the group to the control service: an unrestricted group is inherited by every service in the project, the model server's third-party image included.
 
 ```bash
 cp infra/control/tenant.conf.example infra/tenant/tenant.conf   # then fill it in
-./infra/scripts/control-deploy.sh <sha-or-ref>                  # build that commit, deploy it, wait
+./infra/scripts/provision-tenant.sh                              # create the tenant (safe to run again)
+./infra/scripts/control-deploy.sh <sha-or-ref>                  # build another commit, deploy it, wait
 ./infra/scripts/inference-up.sh                                  # start the model server
 ./infra/scripts/inference-down.sh                                # stop it, which stops the GPU billing
 ```

@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { ExternalLink, RefreshCw, TrendingDown, TrendingUp, Minus, CheckCircle2, AlertTriangle, Server, Cpu } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ExternalLink, AlertTriangle, Server, Cpu } from "lucide-react";
 import { Sparkline } from "./Sparkline";
-import { priceDelta, relativeTime, useLivePrices, usd, type LivePrices } from "./prices";
-import type { BuildsData, Build, Part, Variant, Recipe } from "./types";
+import { ageDays, CLOUD_STALE_DAYS, HARDWARE_STALE_DAYS, longDate, readRange, useLivePrices, usd, type LivePrices, type PriceEntry } from "./prices";
+import type { BuildsData, Build, CloudEstimates, Part, Variant, Recipe } from "./types";
 import { switchTab, useBuildsTab, type TabKey } from "./tabState";
 
 export function BuildsExplorer({ data }: { data: BuildsData }) {
@@ -17,11 +17,11 @@ export function BuildsExplorer({ data }: { data: BuildsData }) {
       <div id="builds-tabs" className="sticky top-[72px] z-20 -mx-5 px-5 py-3 bg-[hsl(var(--fc-bg-primary))/0.92] backdrop-blur border-b border-[hsl(var(--fc-bg-tertiary))]">
         <div className="mx-auto max-w-6xl flex flex-wrap items-center gap-x-2 gap-y-3">
           <div className="flex w-full gap-2 sm:w-auto">
-            <TabButton active={tab === "references"} onClick={() => go("references")} icon={<Cpu className="w-4 h-4" />} label="Local and cloud references" short="References" sub="parts, live prices, cloud nodes, side by side" />
-            <TabButton active={tab === "recipes"} onClick={() => go("recipes")} icon={<Server className="w-4 h-4" />} label="Build recipes" short="Recipes" sub="what we run and what we learned" />
+            <TabButton active={tab === "references"} onClick={() => go("references")} icon={<Cpu className="w-4 h-4" />} label="Local and cloud references" short="References" sub="parts, dated prices, cloud estimates, side by side" />
+            <TabButton active={tab === "recipes"} onClick={() => go("recipes")} icon={<Server className="w-4 h-4" />} label="Build recipes" short="Recipes" sub="one per model class, and what we have run" />
           </div>
           <div className="order-first w-full md:order-none md:w-auto md:ml-auto">
-            <PriceStatus live={live} />
+            <PriceStatus live={live} cloudRead={data.builds[0]?.cloud.estimates?.read ?? null} />
           </div>
         </div>
       </div>
@@ -63,27 +63,24 @@ function TabButton({ active, onClick, icon, label, short, sub }: { active: boole
   );
 }
 
-function PriceStatus({ live }: { live: LivePrices }) {
-  const [, tick] = useState(0);
-  useEffect(() => {
-    const t = window.setInterval(() => tick((n) => n + 1), 30_000);
-    return () => window.clearInterval(t);
-  }, []);
-  const updated = live.prices?.updatedAt;
+function PriceStatus({ live, cloudRead }: { live: LivePrices; cloudRead: string | null }) {
+  const range = readRange(Object.values(live.prices?.items ?? {}));
+  const age = ageDays(range?.newest);
+  const cloudDates = Object.values(live.prices?.cloud ?? {}).map((c) => c.readAt).sort();
+  const cloudNewest = cloudDates.length ? cloudDates[cloudDates.length - 1] : cloudRead;
+  const old = age != null && age > HARDWARE_STALE_DAYS;
   return (
     <div className="flex items-center gap-2 text-[11px] text-[hsl(var(--fc-fg-muted))]">
-      <span className={"inline-block w-2 h-2 rounded-full " + (live.error ? "bg-red-500" : live.loading ? "bg-amber-400 animate-pulse" : "bg-emerald-500")} aria-hidden />
+      <span className={"inline-block w-2 h-2 rounded-full " + (live.error ? "bg-red-500" : live.loading ? "bg-amber-400 animate-pulse" : old ? "bg-amber-500" : "bg-emerald-500")} aria-hidden />
       <span>
-        {live.error ? `prices unavailable (${live.error})` : updated ? (
+        {live.error ? `prices unavailable (${live.error})` : range ? (
           <>
-            Newegg prices as of {new Date(updated).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
-            <span className="hidden sm:inline"> · checked {relativeTime(live.fetchedAt?.toISOString() ?? null)}</span>
+            Hardware prices read at Newegg on {longDate(range.newest)}
+            {age != null && age > 1 ? ` (${age} days ago)` : ""}
+            <span className="hidden sm:inline"> · cloud list prices read {longDate(cloudNewest)}</span>
           </>
         ) : "loading prices…"}
       </span>
-      <button type="button" onClick={live.refresh} className="inline-flex items-center gap-1 rounded-md px-2 py-1 ring-1 ring-[hsl(var(--fc-bg-tertiary))] hover:text-[hsl(var(--fc-fg-primary))] hover:ring-[hsl(var(--brand-accent))]" aria-label="Refresh prices">
-        <RefreshCw className={"w-3 h-3 " + (live.loading ? "animate-spin" : "")} /> refresh
-      </button>
     </div>
   );
 }
@@ -111,8 +108,10 @@ function RecipesTab({ recipes }: { recipes: Recipe[] }) {
   return (
     <div className="space-y-8">
       <p className="max-w-3xl text-[hsl(var(--fc-fg-secondary))] leading-relaxed">
-        The two configurations FlatClaw runs or has measured end to end, with the numbers that mattered and what cost us time.
-        Cloud figures are list prices on the reference lane. Local figures come from the live parts tables on the other tab.
+        One recipe for each model class. The flagship class is what FlatClaw tenants run today. The small class runs in our
+        development lane. The mid and frontier recipes are sized from published weights and serving recipes and have not been
+        run by us; each says so. Cloud figures are list prices on the reference lane, with dated estimates for Azure and AWS
+        on the other tab.
       </p>
       {recipes.map((r) => (
         <article key={r.id} id={r.id} className="rounded-2xl ring-1 ring-[hsl(var(--fc-bg-tertiary))] bg-[hsl(var(--fc-bg-surface))] overflow-hidden">
@@ -263,7 +262,7 @@ function BuildSheet({ build, live }: { build: Build; live: LivePrices }) {
                   </div>
                   <div className="text-right shrink-0">
                     <div className="text-lg font-extrabold text-[hsl(var(--fc-fg-primary))] leading-none">{usd(o.monthlyWarm)}<span className="text-xs font-semibold text-[hsl(var(--fc-fg-muted))]">/mo</span></div>
-                    <div className="text-[11px] text-[hsl(var(--fc-fg-muted))] whitespace-nowrap">{o.hourly >= 1 ? `$${o.hourly}/hr warm` : `~$${o.hourly.toFixed(2)}/hr`}</div>
+                    <div className="text-[11px] text-[hsl(var(--fc-fg-muted))] whitespace-nowrap">{o.hourly >= 1 ? `$${o.hourly}/hr` : `about $${o.hourly.toFixed(2)}/hr`} · reference lane</div>
                   </div>
                 </div>
                 {o.spotHourly ? (
@@ -291,7 +290,9 @@ function BuildSheet({ build, live }: { build: Build; live: LivePrices }) {
             <div className="text-[10px] font-semibold uppercase tracking-widest text-[hsl(var(--brand-accent))]">All-in</div>
             <div className="mt-1 text-sm leading-relaxed">{build.cloud.allInNote}</div>
           </div>
-          <p className="mt-3 text-[11px] leading-relaxed text-[hsl(var(--fc-fg-muted))]">{build.cloud.priceBasis}</p>
+          {build.cloud.estimates ? <EstimatesTable est={build.cloud.estimates} basis={build.cloud.priceBasis} live={live} /> : (
+            <p className="mt-3 text-[11px] leading-relaxed text-[hsl(var(--fc-fg-muted))]">{build.cloud.priceBasis}</p>
+          )}
           <ul className="mt-4 space-y-1.5 text-sm text-[hsl(var(--fc-fg-secondary))]">
             {build.cloud.notes.map((n) => (
               <li key={n} className="flex gap-2">
@@ -305,7 +306,7 @@ function BuildSheet({ build, live }: { build: Build; live: LivePrices }) {
 
       {build.quantLadder?.length ? (
         <div className="mt-6 bg-[hsl(var(--fc-bg-surface))] rounded-xl ring-1 ring-[hsl(var(--fc-bg-tertiary))] p-5 md:p-6">
-          <h3 className="text-base font-bold text-[hsl(var(--fc-fg-primary))]">The quant ladder — what fits where</h3>
+          <h3 className="text-base font-bold text-[hsl(var(--fc-fg-primary))]">The published weights: what fits where</h3>
           <div className="mt-3 overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
@@ -337,33 +338,117 @@ function BuildSheet({ build, live }: { build: Build; live: LivePrices }) {
   );
 }
 
-function partPrice(p: Part, live: LivePrices): { unit: number | null; source: "live" | "reference" | "none"; entry?: ReturnType<typeof entryFor> } {
-  const entry = entryFor(p, live);
-  if (entry && entry.price != null) return { unit: entry.price, source: "live", entry };
-  if (typeof p.referencePrice === "number") return { unit: p.referencePrice, source: "reference", entry: entry ?? undefined };
-  return { unit: null, source: "none", entry: entry ?? undefined };
+type Priced = { unit: number | null; source: "dated" | "reference" | "quote" | "none"; entry?: PriceEntry };
+function partPrice(p: Part, live: LivePrices): Priced {
+  if (p.quote) return { unit: null, source: "quote" };
+  const entry = entryFor(p, live) ?? undefined;
+  if (entry && entry.price != null) return { unit: entry.price, source: "dated", entry };
+  if (typeof p.referencePrice === "number") return { unit: p.referencePrice, source: "reference", entry };
+  return { unit: null, source: "none", entry };
 }
 function entryFor(p: Part, live: LivePrices) {
   return p.newegg ? live.prices?.items[p.newegg] ?? null : null;
+}
+/** "read October 14, 2026" under a dated price; a date older than the limit is called out. */
+function ReadLine({ entry }: { entry?: PriceEntry }) {
+  const age = ageDays(entry?.checkedAt);
+  const old = age != null && age > HARDWARE_STALE_DAYS;
+  return (
+    <span className={"inline-flex items-center gap-1 " + (old ? "text-amber-700" : "text-[hsl(var(--fc-fg-muted))]")}>
+      {old ? <AlertTriangle className="w-3 h-3" /> : null}
+      read {longDate(entry?.checkedAt)}{entry?.seller === "marketplace" ? " · marketplace seller" : ""}
+    </span>
+  );
+}
+function unpricedText(source: Priced["source"], loading: boolean): string {
+  if (source === "quote") return "by quote";
+  return loading ? "…" : "no dated price yet";
+}
+
+function EstimatesTable({ est, basis, live }: { est: CloudEstimates; basis: string; live: LivePrices }) {
+  const rows = est.rows.map((r) => {
+    const fresh = r.key ? live.prices?.cloud?.[r.key] : undefined;
+    return { ...r, hourly: fresh ? fresh.hourly * (r.count ?? 1) : r.hourly, read: (fresh?.readAt ?? est.read).slice(0, 10) };
+  });
+  const oldest = rows.map((r) => r.read).sort()[0];
+  const age = ageDays(oldest);
+  const old = age != null && age > CLOUD_STALE_DAYS;
+  return (
+    <div className="mt-4">
+      <div className="text-[10px] font-semibold uppercase tracking-widest text-[hsl(var(--brand-primary))]">Estimates at on-demand list price</div>
+      <ul className="mt-2 divide-y divide-[hsl(var(--fc-bg-tertiary))] border-y border-[hsl(var(--fc-bg-tertiary))]">
+        {rows.map((r) => (
+          <li key={`${r.cloud}-${r.instance}`} className="py-2">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-[hsl(var(--fc-fg-primary))]">
+                  {r.cloud}
+                  {r.footprint ? <span className="font-normal text-[hsl(var(--fc-fg-muted))]"> · {r.footprint}</span> : null}
+                </div>
+                <div className="font-mono text-[10.5px] text-[hsl(var(--fc-fg-secondary))] break-all">{r.instance}</div>
+                <div className="text-[10.5px] text-[hsl(var(--fc-fg-muted))]">{r.gpu} · {r.region}</div>
+              </div>
+              <div className="text-right shrink-0">
+                <div className="text-sm font-extrabold text-[hsl(var(--fc-fg-primary))] leading-none whitespace-nowrap">about {usd(r.hourly * 730)}<span className="text-[10.5px] font-semibold text-[hsl(var(--fc-fg-muted))]">/mo</span></div>
+                <div className="text-[10.5px] text-[hsl(var(--fc-fg-muted))] whitespace-nowrap">${r.hourly}/hr</div>
+              </div>
+            </div>
+            {r.nearest ? <div className="mt-1 text-[10.5px] leading-snug text-amber-700">Nearest, not the same card. {r.nearest}</div> : null}
+            {r.commit ? <div className="mt-1 text-[10.5px] leading-snug text-[hsl(var(--fc-fg-muted))]">{r.commit}</div> : null}
+          </li>
+        ))}
+      </ul>
+      <p className={"mt-2 text-[11px] leading-relaxed " + (old ? "text-amber-700" : "text-[hsl(var(--fc-fg-muted))]")}>
+        Read {longDate(oldest)}{old ? ` (${age} days ago)` : ""}. {basis}
+      </p>
+      <p className="mt-1 text-[11px] leading-relaxed text-[hsl(var(--fc-fg-muted))]">
+        Sources:{" "}
+        {est.sources.map((s, i) => (
+          <span key={s.href}>
+            {i ? " · " : ""}
+            <a href={s.href} target="_blank" rel="noreferrer" className="font-semibold text-[hsl(var(--brand-primary))]">{s.label}</a>
+          </span>
+        ))}
+      </p>
+    </div>
+  );
 }
 
 function PartsTable({ variant, live }: { variant: Variant; live: LivePrices }) {
   const rows = variant.parts;
   const totals = useMemo(() => {
     const core = rows.filter((p) => !p.optional);
-    let sum = 0, liveCount = 0, priced = 0;
+    let sum = 0, dated = 0, priced = 0, quoted = 0;
     const byPhase: Record<number, number> = {};
+    const entries: (PriceEntry | undefined)[] = [];
     for (const p of core) {
-      const { unit, source } = partPrice(p, live);
+      const { unit, source, entry } = partPrice(p, live);
+      if (source === "quote") quoted++;
       if (unit == null) continue;
       priced++;
-      if (source === "live") liveCount++;
+      if (source === "dated") { dated++; entries.push(entry); }
       const line = unit * p.qty;
       sum += line;
       if (p.phase) byPhase[p.phase] = (byPhase[p.phase] ?? 0) + line;
     }
-    return { sum, liveCount, priced, core: core.length, byPhase };
+    return { sum, dated, priced, quoted, core: core.length, byPhase, range: readRange(entries) };
   }, [rows, live]);
+
+  const unpriced = totals.core - totals.priced - totals.quoted;
+  const readText = totals.range
+    ? totals.range.oldest.slice(0, 10) === totals.range.newest.slice(0, 10)
+      ? `Newegg prices read ${longDate(totals.range.newest)}`
+      : `Newegg prices read between ${longDate(totals.range.oldest)} and ${longDate(totals.range.newest)}`
+    : "";
+  const summary =
+    `${totals.core} ${totals.core === 1 ? "part" : "parts"}` +
+    (totals.priced ? ` · ${totals.priced} priced` : "") +
+    (totals.quoted ? ` · ${totals.quoted} by quote` : "") +
+    (unpriced > 0 ? ` · ${unpriced} without a dated price` : "") +
+    (readText ? ` · ${readText}` : "");
+  const totalText = totals.priced ? usd(totals.sum) : totals.quoted ? "by quote" : "no price";
+  const partial = totals.priced > 0 && totals.priced < totals.core;
+  const buyHref = (p: Part, entry?: PriceEntry) => entry?.url ?? p.searchUrl ?? (p.newegg ? `https://www.newegg.com/p/${p.newegg}` : undefined);
 
   return (
     <div className="mt-4">
@@ -371,8 +456,7 @@ function PartsTable({ variant, live }: { variant: Variant; live: LivePrices }) {
         {rows.map((p) => {
           const { unit, source, entry } = partPrice(p, live);
           const hist = p.newegg ? live.history[p.newegg] : undefined;
-          const delta = source === "live" ? priceDelta(hist, unit) : null;
-          const href = entry?.url ?? p.searchUrl ?? (p.newegg ? `https://www.newegg.com/p/${p.newegg}` : undefined);
+          const href = buyHref(p, entry);
           return (
             <li key={p.id} className={"py-3 " + (p.optional ? "opacity-80" : "")}>
               <div className="flex items-center gap-2 text-[10.5px] font-semibold uppercase tracking-wide text-[hsl(var(--fc-fg-muted))]">
@@ -389,28 +473,20 @@ function PartsTable({ variant, live }: { variant: Variant; live: LivePrices }) {
                       {p.qty > 1 ? <div className="text-[10.5px] text-[hsl(var(--fc-fg-muted))] whitespace-nowrap">{usd(unit, true)} each</div> : null}
                     </>
                   ) : (
-                    <div className="text-xs text-[hsl(var(--fc-fg-muted))]">{live.loading ? "…" : "no price"}</div>
+                    <div className="text-xs text-[hsl(var(--fc-fg-muted))]">{unpricedText(source, live.loading)}</div>
                   )}
                 </div>
               </div>
               <div className="mt-1 text-[12px] leading-relaxed text-[hsl(var(--fc-fg-secondary))]">{p.why}</div>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px]">
-                {source === "live" ? (
+                {source === "dated" ? (
                   <>
-                    <span className={"inline-flex items-center gap-1 font-semibold " + (delta ? (delta.abs > 0 ? "text-red-600" : "text-emerald-600") : "text-[hsl(var(--fc-fg-muted))]")}>
-                      {delta ? (delta.abs > 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />) : <Minus className="w-3 h-3" />}
-                      {delta ? `${delta.abs > 0 ? "+" : ""}${usd(delta.abs * p.qty)} (${delta.pct > 0 ? "+" : ""}${delta.pct.toFixed(1)}%)` : "no change"}
-                    </span>
-                    <span className={"inline-flex items-center gap-1 " + (entry?.inStock ? "text-emerald-700" : "text-amber-700")}>
-                      {entry?.inStock ? <CheckCircle2 className="w-3 h-3" /> : <AlertTriangle className="w-3 h-3" />}
-                      {entry?.inStock ? "in stock" : "out of stock"}{entry?.seller === "marketplace" ? " · marketplace" : ""}
-                    </span>
+                    <ReadLine entry={entry} />
                     <Sparkline points={hist} width={64} height={18} />
                   </>
-                ) : unit != null ? (
+                ) : source === "reference" ? (
                   <span className="text-[hsl(var(--fc-fg-muted))]">{p.referenceNote ?? "reference price"}</span>
                 ) : null}
-                {entry?.lastError ? <span className="text-amber-700">last check failed; showing the last known price</span> : null}
                 {href ? (
                   <a href={href} target="_blank" rel="noreferrer" className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-[hsl(var(--brand-primary))]">
                     {p.newegg ? "Newegg" : "search"} <ExternalLink className="w-3 h-3" />
@@ -424,31 +500,31 @@ function PartsTable({ variant, live }: { variant: Variant; live: LivePrices }) {
           const cumulative = variant.phases!.filter((x) => x.n <= ph.n).reduce((s, x) => s + (totals.byPhase[x.n] ?? 0), 0);
           return (
             <li key={`ph-${ph.n}`} className="py-2.5 flex items-start justify-between gap-3 bg-[hsl(var(--fc-bg-tertiary))/0.35] -mx-5 px-5">
-              <div className="text-xs text-[hsl(var(--fc-fg-secondary))]"><span className="text-[10.5px] font-semibold uppercase tracking-wide text-[hsl(var(--fc-fg-muted))]">Phase {ph.n} · </span><span className="font-semibold text-[hsl(var(--fc-fg-primary))]">{ph.title}</span> — {ph.note}</div>
+              <div className="text-xs text-[hsl(var(--fc-fg-secondary))]"><span className="text-[10.5px] font-semibold uppercase tracking-wide text-[hsl(var(--fc-fg-muted))]">Phase {ph.n} · </span><span className="font-semibold text-[hsl(var(--fc-fg-primary))]">{ph.title}</span>: {ph.note}</div>
               <div className="font-bold text-[hsl(var(--fc-fg-primary))] whitespace-nowrap">{usd(cumulative)}</div>
             </li>
           );
         })}
         <li className="py-3 flex items-center justify-between gap-3 bg-[hsl(var(--brand-primary))] text-white -mx-5 px-5">
-          <div className="text-xs text-white/80"><span className="text-[10.5px] font-semibold uppercase tracking-wide text-white/70">All-in · </span>{totals.core} parts · {totals.liveCount} live{totals.priced - totals.liveCount > 0 ? `, ${totals.priced - totals.liveCount} reference` : ""}{totals.priced < totals.core ? `, ${totals.core - totals.priced} unpriced` : ""}</div>
-          <div className="text-lg font-extrabold whitespace-nowrap">{usd(totals.sum)}</div>
+          <div className="text-xs text-white/80"><span className="text-[10.5px] font-semibold uppercase tracking-wide text-white/70">{partial ? "Priced parts · " : "All-in · "}</span>{summary}</div>
+          <div className="text-lg font-extrabold whitespace-nowrap">{totalText}</div>
         </li>
       </ul>
       <div className="hidden md:block overflow-x-auto">
         <table className="w-full min-w-[640px] text-sm table-fixed">
           <colgroup>
             <col className="w-[13%]" />
-            <col className="w-[50%]" />
-            <col className="w-[17%]" />
+            <col className="w-[48%]" />
+            <col className="w-[19%]" />
             <col className="w-[10%]" />
             <col className="w-[10%]" />
           </colgroup>
           <thead>
             <tr className="text-left text-[10px] font-semibold uppercase tracking-wider text-[hsl(var(--fc-fg-muted))]">
               <th className="py-2 pl-3 pr-3">Part</th>
-              <th className="py-2 pr-3">Pick · why it's here</th>
-              <th className="py-2 pr-3 text-right">Street</th>
-              <th className="py-2 pr-3">Trend</th>
+              <th className="py-2 pr-3">Pick · why it is here</th>
+              <th className="py-2 pr-3 text-right">Price · date read</th>
+              <th className="py-2 pr-3">History</th>
               <th className="py-2 pr-3">Buy</th>
             </tr>
           </thead>
@@ -456,7 +532,7 @@ function PartsTable({ variant, live }: { variant: Variant; live: LivePrices }) {
             {rows.map((p) => {
               const { unit, source, entry } = partPrice(p, live);
               const hist = p.newegg ? live.history[p.newegg] : undefined;
-              const delta = source === "live" ? priceDelta(hist, unit) : null;
+              const href = buyHref(p, entry);
               return (
                 <tr key={p.id} className={p.optional ? "opacity-80" : p.tag === "chosen" ? "bg-[hsl(var(--brand-accent))/0.05]" : ""}>
                   <td className="py-2.5 pl-3 pr-3 align-top">
@@ -467,40 +543,31 @@ function PartsTable({ variant, live }: { variant: Variant; live: LivePrices }) {
                   <td className="py-2.5 pr-3 align-top">
                     <div className="font-semibold text-[hsl(var(--fc-fg-primary))] leading-snug">{p.pick}{p.qty > 1 ? <span className="text-[hsl(var(--fc-fg-muted))] font-normal"> × {p.qty}</span> : null}</div>
                     <div className="mt-0.5 text-[12px] leading-relaxed text-[hsl(var(--fc-fg-secondary))]">{p.why}</div>
-                    {entry?.lastError ? <div className="mt-0.5 text-[10.5px] text-amber-700">last check failed ({entry.lastError.split(": ").slice(1).join(": ")}); showing the last known price</div> : null}
                   </td>
-                  <td className="py-2.5 pr-3 align-top text-right whitespace-nowrap">
+                  <td className="py-2.5 pr-3 align-top text-right">
                     {unit != null ? (
                       <>
-                        <div className="font-extrabold text-[hsl(var(--fc-fg-primary))]">{usd(unit * p.qty, unit * p.qty < 100)}</div>
-                        {p.qty > 1 ? <div className="text-[10.5px] text-[hsl(var(--fc-fg-muted))]">{usd(unit, true)} each</div> : null}
-                        {source === "live" ? (
-                          <>
-                            {entry?.list && entry.list > unit ? <div className="text-[10.5px] text-[hsl(var(--fc-fg-muted))] line-through">{usd(entry.list * p.qty)}</div> : null}
-                            <div className={"mt-0.5 inline-flex items-center gap-1 text-[10.5px] font-semibold " + (delta ? (delta.abs > 0 ? "text-red-600" : "text-emerald-600") : "text-[hsl(var(--fc-fg-muted))]")}>
-                              {delta ? (delta.abs > 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />) : <Minus className="w-3 h-3" />}
-                              {delta ? `${delta.abs > 0 ? "+" : ""}${usd(delta.abs * p.qty)} (${delta.pct > 0 ? "+" : ""}${delta.pct.toFixed(1)}%)` : "no change"}
-                            </div>
-                            <div className={"mt-0.5 inline-flex items-center gap-1 text-[10px] " + (entry?.inStock ? "text-emerald-700" : "text-amber-700")}>
-                              {entry?.inStock ? <CheckCircle2 className="w-3 h-3" /> : <AlertTriangle className="w-3 h-3" />}
-                              {entry?.inStock ? "in stock" : "out of stock"}{entry?.seller === "marketplace" ? " · marketplace seller" : ""}
-                            </div>
-                          </>
+                        <div className="font-extrabold text-[hsl(var(--fc-fg-primary))] whitespace-nowrap">{usd(unit * p.qty, unit * p.qty < 100)}</div>
+                        {p.qty > 1 ? <div className="text-[10.5px] text-[hsl(var(--fc-fg-muted))] whitespace-nowrap">{usd(unit, true)} each</div> : null}
+                        {source === "dated" ? (
+                          <div className="mt-0.5 text-[10.5px] leading-snug"><ReadLine entry={entry} /></div>
                         ) : (
                           <div className="text-[10.5px] text-[hsl(var(--fc-fg-muted))] whitespace-normal leading-snug">{p.referenceNote ?? "reference price"}</div>
                         )}
                       </>
                     ) : (
-                      <div className="text-xs text-[hsl(var(--fc-fg-muted))]">{live.loading ? "…" : "no price"}</div>
+                      <div className="text-xs text-[hsl(var(--fc-fg-muted))]">{unpricedText(source, live.loading)}</div>
                     )}
                   </td>
                   <td className="py-2.5 pr-3 align-top">
-                    <Sparkline points={hist} width={72} />
+                    <Sparkline points={hist} width={52} />
                   </td>
                   <td className="py-2.5 pr-3 align-top whitespace-nowrap">
-                    <a href={entry?.url ?? p.searchUrl ?? (p.newegg ? `https://www.newegg.com/p/${p.newegg}` : "#")} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-[hsl(var(--brand-primary))] hover:text-[hsl(var(--brand-accent))]">
-                      {p.newegg ? "Newegg" : p.searchUrl ? "search" : "—"} <ExternalLink className="w-3 h-3" />
-                    </a>
+                    {href ? (
+                      <a href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-[hsl(var(--brand-primary))] hover:text-[hsl(var(--brand-accent))]">
+                        {p.newegg ? "Newegg" : "search"} <ExternalLink className="w-3 h-3" />
+                      </a>
+                    ) : null}
                   </td>
                 </tr>
               );
@@ -512,19 +579,16 @@ function PartsTable({ variant, live }: { variant: Variant; live: LivePrices }) {
               return (
                 <tr key={ph.n} className="bg-[hsl(var(--fc-bg-tertiary))/0.35]">
                   <td className="py-2 pl-3 pr-3 text-[10.5px] font-semibold uppercase tracking-wide text-[hsl(var(--fc-fg-muted))]">Phase {ph.n}</td>
-                  <td className="py-2 pr-3 text-xs text-[hsl(var(--fc-fg-secondary))]"><span className="font-semibold text-[hsl(var(--fc-fg-primary))]">{ph.title}</span> — {ph.note}</td>
+                  <td className="py-2 pr-3 text-xs text-[hsl(var(--fc-fg-secondary))]"><span className="font-semibold text-[hsl(var(--fc-fg-primary))]">{ph.title}</span>: {ph.note}</td>
                   <td className="py-2 pr-3 text-right font-bold text-[hsl(var(--fc-fg-primary))] whitespace-nowrap">{usd(cumulative)}</td>
                   <td colSpan={2} />
                 </tr>
               );
             })}
             <tr className="bg-[hsl(var(--brand-primary))] text-white [&>td:first-child]:rounded-l-md [&>td:last-child]:rounded-r-md">
-              <td className="py-2.5 pl-3 pr-3 text-[10.5px] font-semibold uppercase tracking-wide text-white/70">All-in</td>
-              <td className="py-2.5 pr-3 text-xs text-white/80">
-                {totals.core} parts · {totals.liveCount} priced live from Newegg{totals.priced - totals.liveCount > 0 ? `, ${totals.priced - totals.liveCount} at reference prices` : ""}
-                {totals.priced < totals.core ? `, ${totals.core - totals.priced} unpriced` : ""}
-              </td>
-              <td className="py-2.5 pr-3 text-right text-lg font-extrabold whitespace-nowrap">{usd(totals.sum)}</td>
+              <td className="py-2.5 pl-3 pr-3 text-[10.5px] font-semibold uppercase tracking-wide text-white/70">{partial ? "Priced parts" : "All-in"}</td>
+              <td className="py-2.5 pr-3 text-xs text-white/80">{summary}</td>
+              <td className="py-2.5 pr-3 text-right text-lg font-extrabold whitespace-nowrap">{totalText}</td>
               <td colSpan={2} />
             </tr>
           </tfoot>

@@ -169,6 +169,18 @@ nf_service_resume() {  # PROJECT SERVICE [INSTANCES]
   echo "  $2: started ($n instance(s))"
 }
 
+# The newest lines of a service's runtime log, oldest first, one line each, without the
+# container runtime's own prefix ("<time> stdout F ").
+nf_service_logs() {  # PROJECT SERVICE [LINES]
+  nf_api GET "/projects/$1/services/$2/logs?lineLimit=${3:-100}" | python3 -c '
+import json, sys
+rows = json.load(sys.stdin).get("data") or []
+for row in sorted(rows, key=lambda r: r.get("unixTs", "")):
+    line = row.get("log", "")
+    parts = line.split(" ", 3)
+    print(parts[3] if len(parts) == 4 and parts[1] in ("stdout", "stderr") else line)'
+}
+
 # Stop a running service (billing for its plan stops). One already at zero is left alone.
 nf_service_pause() {  # PROJECT SERVICE
   local n

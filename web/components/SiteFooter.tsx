@@ -74,8 +74,8 @@ export function SiteFooter() {
             <FooterLink href="https://ai.google.dev/gemma/apache_2">
               Gemma 4 license
             </FooterLink>
-            <FooterLink href="https://huggingface.co/zai-org/GLM-5.2/blob/main/LICENSE">
-              GLM-5.2 license
+            <FooterLink href="https://huggingface.co/Amazon-FMR/Ergo/blob/main/LICENSE.md">
+              Amazon Ergo license
             </FooterLink>
           </FooterCol>
         </div>

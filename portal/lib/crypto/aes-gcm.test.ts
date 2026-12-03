@@ -10,7 +10,8 @@ describe("vault key", () => {
       const a = encrypt("hello", "aad:1");
       assert.equal(decrypt(a, "aad:1"), "hello");
       assert.throws(() => decrypt(a, "aad:2"));
-      process.env.PORTAL_SECRETS_KEY = "jhA6QmFzZTY0U2VjcmV0VGhhdElzTm90SGV4QXRBbGw=";
+      // A key that is not hex: built here so that no key-shaped literal sits in the repository.
+      process.env.PORTAL_SECRETS_KEY = Buffer.from("a base64 secret that is not hex at all").toString("base64");
       const b = encrypt("hello", "aad:1");
       assert.equal(decrypt(b, "aad:1"), "hello");
       assert.throws(() => decrypt(a, "aad:1"), "a row sealed under another key must not open");

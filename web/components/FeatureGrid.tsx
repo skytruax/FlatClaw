@@ -23,7 +23,7 @@ const features = [
   {
     Icon: Cpu,
     title: "Inference",
-    body: "Patched SGLang serving the tenant's model class inside its own tenancy. Flagship class: Gemma 4 31B at FP8 on one H100-class GPU, 256K context. Frontier class: GLM-5.2, a 744B mixture of experts at FP8 across eight GPUs, 1M context. Chosen per tenant; same platform either way.",
+    body: "Patched SGLang serving the tenant's models inside its own tenancy, in four classes. Small and mid: a specialist model on one L4 or L40S-class GPU. Flagship: Gemma 4 31B at FP8 on one H100-class GPU, 256K context, which tenants run today. Frontier: Amazon Ergo, a 1.1-trillion-parameter mixture of experts across eight GPUs, 1M context. Chosen per job; the same platform throughout.",
   },
   {
     Icon: Database,
@@ -33,7 +33,7 @@ const features = [
   {
     Icon: Boxes,
     title: "MCP services",
-    body: "First-party Model Context Protocol servers: Google (Gmail/Calendar/Drive/Docs/Sheets) and Jira, plus private add-on connectors through the same plugin registry. Consequential actions pause for human approval and replay with the user's own credentials. Per-user credentials scoped (tenant, user, service), never tenant-wide.",
+    body: "First-party Model Context Protocol servers: Google (Gmail/Calendar/Drive/Docs/Sheets), Jira, a mailbox server (CalDAV, CardDAV, IMAP, SMTP) and cPanel hosting, plus private add-on connectors through the same plugin registry. On Google and Jira, consequential actions pause for human approval and replay with the user's own credentials. Per-user credentials scoped (tenant, user, service), never tenant-wide.",
   },
   {
     Icon: ShieldCheck,

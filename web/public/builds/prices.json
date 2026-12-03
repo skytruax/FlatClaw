@@ -1,19 +1,21 @@
 {
- "updatedAt": "2026-10-07T21:39:22.967Z",
- "source": "newegg.com",
+ "updatedAt": "2026-12-03T14:27:45.131Z",
+ "source": "newegg.com for hardware, read by a person; the Azure Retail Prices API and the AWS price list for cloud",
  "items": {
-  "N82E16814132106": {
-   "title": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition,NVIDIA Blackwell Architecture, 4 x Display Port 2.1, 96 GB GDDR7 with ECC, 24,064 CUDA Cores, PCI Express 5.0 x16, Max Power Consumption 600W",
-   "price": 16699.99,
+  "N82E16814132105": {
+   "title": "NVIDIA RTX PRO 6000 Blackwell Graphic Card - 96 GB GDDR7 ECC - PCIe 5.0 x16 - 512-Bit - 2x Slot - Max-Q Edition - Active - XHFL - 300 W - 900-5G153-2200-000 Workstation Video Card",
+   "price": 16499.99,
    "list": 17999.99,
-   "rebate": 1300,
-   "inStock": false,
+   "rebate": 1500,
+   "inStock": true,
    "seller": "Newegg",
-   "url": "https://www.newegg.com/nvidia-blackwell-rtx-pro-6000-96gb-graphic-card/p/N82E16814132106",
+   "url": "https://www.newegg.com/nvidia-900-5g153-2200-000-rtx-pro-6000-96gb-graphics-card/p/N82E16814132105",
    "parts": [
-    "gemma-4-31b/workstation/gpu"
+    "gemma-4-31b/workstation/gpu",
+    "glm-5-2/server/gpu",
+    "glm-5-2/hybrid/gpu"
    ],
-   "checkedAt": "2026-10-07T21:39:22.967Z"
+   "checkedAt": "2026-10-14T18:18:43.861Z"
   },
   "N82E16819113842": {
    "title": "AMD Ryzen 9 9900X - Ryzen 9000 Series Granite Ridge (Zen 5) Radeon Graphics Processor",
@@ -26,20 +28,20 @@
    "parts": [
     "gemma-4-31b/workstation/cpu"
    ],
-   "checkedAt": "2026-10-07T21:39:22.967Z"
+   "checkedAt": "2026-10-14T18:18:43.861Z"
   },
   "N82E16813119688": {
    "title": "ASUS ProArt X870E-CREATOR WIFI AMD AM5 X870E ATX Motherboard PCIe 5.0 x16 slots with full support for next-gen GPUs, 16+2+2 power stages, DDR5, dual USB4, 10 Gb & 2.5 Gb LAN, WiFi 7, four M.2 slots",
-   "price": 511.99,
-   "list": 511.99,
+   "price": 572.62,
+   "list": null,
    "rebate": 0,
    "inStock": true,
-   "seller": "Newegg",
+   "seller": "marketplace",
    "url": "https://www.newegg.com/asus-proart-x870e-creator-wifi-atx-motherboard-amd-x870-am5/p/N82E16813119688",
    "parts": [
     "gemma-4-31b/workstation/board"
    ],
-   "checkedAt": "2026-10-07T21:39:22.967Z"
+   "checkedAt": "2026-10-14T18:18:43.861Z"
   },
   "N82E16820982288": {
    "title": "CORSAIR Vengeance 64GB (2 x 32GB) 288-Pin PC RAM DDR5 6000 (PC5 48000) Desktop Memory Model CMK64GX5M2D6000Z40",
@@ -52,23 +54,23 @@
    "parts": [
     "gemma-4-31b/workstation/ram"
    ],
-   "checkedAt": "2026-10-07T21:39:22.967Z"
+   "checkedAt": "2026-10-14T18:18:43.861Z"
   },
   "N82E16817139344": {
    "title": "CORSAIR HX1200i (2025) Fully Modular Ultra-Low Noise ATX Power Supply with 12V-2x6 Cable – ATX 3.1 & PCIe 5.1 Compliant, Cybenetics Platinum Efficiency, Fluid Dynamic Bearing Fan – Black",
-   "price": 287.68,
+   "price": 299.99,
    "list": 344.99,
-   "rebate": 57.31,
+   "rebate": 45,
    "inStock": true,
    "seller": "Newegg",
    "url": "https://www.newegg.com/corsair-hx1200i-atx-3-1-compatible-1200-w-up-to-92-efficiency-power-supplies-black/p/N82E16817139344",
    "parts": [
     "gemma-4-31b/workstation/psu"
    ],
-   "checkedAt": "2026-10-07T21:39:22.967Z"
+   "checkedAt": "2026-10-14T18:18:43.861Z"
   },
   "N82E16835181530": {
-   "title": "CORSAIR NAUTILUS II 360 RS Liquid CPU Cooler - 360mm AIO - Low Noise -  FlowDrive 2S Pump - RS II Unified Frame Fans - Daisy-Chain Connections - Fits  AMD AM5/AM4 & Intel LGA 1851/1700 - Black",
+   "title": "CORSAIR NAUTILUS II 360 RS Liquid CPU Cooler, 360mm AIO, FlowDrive 2S Pump, RS II Unified Frame Fans, AM5/AM4, LGA 1851/1700, Black",
    "price": 109.99,
    "list": 109.99,
    "rebate": 0,
@@ -78,35 +80,35 @@
    "parts": [
     "gemma-4-31b/workstation/cooler"
    ],
-   "checkedAt": "2026-10-07T21:39:22.967Z"
+   "checkedAt": "2026-10-14T18:18:43.861Z"
   },
   "N82E16811352215": {
    "title": "Fractal Design North XL ATX mATX Mid Tower PC Case - Charcoal Black Chassis with Walnut Front and Mesh Side Panel - FD-C-NOR1X-01",
-   "price": 165.98,
+   "price": 207.98,
    "list": 194.99,
-   "rebate": 39,
+   "rebate": 0,
    "inStock": true,
    "seller": "Newegg",
    "url": "https://www.newegg.com/fractal-design-atx-full-tower-north-steel-computer-cases-charcoal-black-fd-c-nor1x-01/p/N82E16811352215",
    "parts": [
     "gemma-4-31b/workstation/case"
    ],
-   "checkedAt": "2026-10-07T21:39:22.967Z"
+   "checkedAt": "2026-10-14T18:18:43.861Z"
   },
   "N82E16820147904": {
    "title": "SAMSUNG SSD 9100 PRO 4TB, PCIe 5.0x4 M.2 2280, Seq. Read Speeds Up to 14,800MB/s, Best for AI Computing, Gaming, and Heavy Duty Workstations (MZ-VAP4T0B/AM)",
-   "price": 749.99,
-   "list": 1359.99,
-   "rebate": 610,
+   "price": 1049.95,
+   "list": null,
+   "rebate": 0,
    "inStock": true,
-   "seller": "Newegg",
+   "seller": "marketplace",
    "url": "https://www.newegg.com/samsung-4tb-9100-pro-nvme-2-0/p/N82E16820147904",
    "parts": [
     "gemma-4-31b/workstation/ssd",
     "glm-5-2/server/ssd",
     "glm-5-2/hybrid/ssd"
    ],
-   "checkedAt": "2026-10-07T21:39:22.967Z"
+   "checkedAt": "2026-10-14T18:18:43.861Z"
   },
   "N82E16816110225": {
    "title": "ASUS ESC8000A-E13-32W 4U 8-GPU AI Server | Dual AMD EPYC 9005 SP5 | 24x DDR5 ECC | 8x Hot-Swap NVMe | PCIe 5.0 | NVLink | 3+1 Redundant 3200W Titanium PSU",
@@ -119,7 +121,7 @@
    "parts": [
     "glm-5-2/server/chassis"
    ],
-   "checkedAt": "2026-10-07T21:39:22.967Z"
+   "checkedAt": "2026-10-14T18:18:43.861Z"
   },
   "N82E16819113861": {
    "title": "AMD EPYC 5th Gen 9005 Series (Thirty-Two-Core) 32 Core - Model 9355 AMD - EPYC - Processor / Number: 9355 - Processor / Clock Speed: 3.55 - Total Threads: 64 - Socket SP5 - L3 Cache - 256MB Memory",
@@ -132,7 +134,7 @@
    "parts": [
     "glm-5-2/server/cpu"
    ],
-   "checkedAt": "2026-10-07T21:39:22.967Z"
+   "checkedAt": "2026-10-14T18:18:43.861Z"
   },
   "N82E16820242894": {
    "title": "Kingston KSM56R46BD4-64MD  64GB DDR5 SDRAM Memory Module - For Server, Motherboard, Computer - 64 GB - DDR5-5600/PC5-44800 DDR5 SDRAM - 5600 MHz Dual-rank Memory - CL46 - 1.10 V - ECC",
@@ -146,21 +148,7 @@
     "glm-5-2/server/ram",
     "glm-5-2/hybrid/ram"
    ],
-   "checkedAt": "2026-10-07T21:39:22.967Z"
-  },
-  "N82E16814132105": {
-   "title": "NVIDIA RTX PRO 6000 Blackwell Graphic Card - 96 GB GDDR7 ECC - PCIe 5.0 x16 - 512-Bit - 2x Slot - Max-Q Edition - Active - XHFL - 300 W - 900-5G153-2200-000 Workstation Video Card",
-   "price": 16999.99,
-   "list": 16999.99,
-   "rebate": 0,
-   "inStock": true,
-   "seller": "Newegg",
-   "url": "https://www.newegg.com/nvidia-900-5g153-2200-000-rtx-pro-6000-96gb-graphics-card/p/N82E16814132105",
-   "parts": [
-    "glm-5-2/server/gpu",
-    "glm-5-2/hybrid/gpu"
-   ],
-   "checkedAt": "2026-10-07T21:39:22.967Z"
+   "checkedAt": "2026-10-14T18:18:43.861Z"
   },
   "N82E16819113807": {
    "title": "AMD Ryzen Threadripper PRO 7975WX - Ryzen Threadripper 7000 Series Storm Peak (Zen 4) 32-Core 4.0 GHz - Socket sTR5 350W - None Integrated Graphics Processor - 100-100000453WOF",
@@ -173,24 +161,24 @@
    "parts": [
     "glm-5-2/hybrid/cpu"
    ],
-   "checkedAt": "2026-10-07T21:39:22.967Z"
+   "checkedAt": "2026-10-14T18:18:43.861Z"
   },
   "N82E16813119667": {
    "title": "ASUS Pro WS WRX90E-SAGE SE EEB Workstation motherboard, AMD Ryzen™ Threadripper™ PRO 7000 WX-Series Processors, ECC R-DIMM DDR5, 32 power-stage,7xPCIe 5.0 x 16, PCIe 5.0 M.2, 10 Gb and 2.5 Gb LAN",
-   "price": 1204.99,
+   "price": 1192.99,
    "list": 1299.99,
-   "rebate": 95,
+   "rebate": 107,
    "inStock": true,
    "seller": "Newegg",
    "url": "https://www.newegg.com/asus-pro-ws-wrx90e-sage-se-eeb-motherboard-amd-wrx90-str5/p/N82E16813119667",
    "parts": [
     "glm-5-2/hybrid/board"
    ],
-   "checkedAt": "2026-10-07T21:39:22.967Z"
+   "checkedAt": "2026-10-14T18:18:43.861Z"
   },
   "N82E16817151255": {
    "title": "Seasonic PRIME TX-1600, 1600W 80+ Titanium, ATX Form Factor, Full Modular, Low Noise, Premium Japanese Capacitor, 12 Year Warranty, Nvidia RTX 30/40 Super, AMD GPU Compatible, Ref# SSR-1600TR",
-   "price": 733.21,
+   "price": 741.66,
    "list": null,
    "rebate": 0,
    "inStock": true,
@@ -199,7 +187,7 @@
    "parts": [
     "glm-5-2/hybrid/psu"
    ],
-   "checkedAt": "2026-10-07T21:39:22.967Z"
+   "checkedAt": "2026-10-14T18:18:43.861Z"
   },
   "N82E16835220161": {
    "title": "SilverStone Technology XE360-TR5-V2 360mm All-in-One Liquid Cooler for AMD TR5 / SP6",
@@ -212,20 +200,80 @@
    "parts": [
     "glm-5-2/hybrid/cooler"
    ],
-   "checkedAt": "2026-10-07T21:39:22.967Z"
+   "checkedAt": "2026-10-14T18:18:43.861Z"
   },
   "N82E16811352137": {
    "title": "Fractal Design Meshify 2 XL Black ATX Flexible Light Tinted Tempered Glass Window Full Tower Computer Case",
    "price": 239.98,
    "list": 219.99,
    "rebate": 0,
-   "inStock": true,
+   "inStock": false,
    "seller": "Newegg",
    "url": "https://www.newegg.com/fractal-design-atx-full-tower-meshify-2-xl-steel-computer-case-black-fd-c-mes2x-02/p/N82E16811352137",
    "parts": [
     "glm-5-2/hybrid/case"
    ],
-   "checkedAt": "2026-10-07T21:39:22.967Z"
+   "checkedAt": "2026-10-14T18:18:43.861Z"
+  }
+ },
+ "cloud": {
+  "azure:Standard_NC24ads_A100_v4:eastus": {
+   "hourly": 3.673,
+   "readAt": "2026-12-03T14:27:45.131Z",
+   "source": "Azure Retail Prices API"
+  },
+  "azure:Standard_NC40ads_H100_v5:eastus": {
+   "hourly": 6.98,
+   "readAt": "2026-12-03T14:27:45.131Z",
+   "source": "Azure Retail Prices API"
+  },
+  "azure:Standard_NC4as_T4_v3:eastus": {
+   "hourly": 0.526,
+   "readAt": "2026-12-03T14:27:45.131Z",
+   "source": "Azure Retail Prices API"
+  },
+  "azure:Standard_ND128isr_NDR_GB200_v6:eastus": {
+   "hourly": 108.16,
+   "readAt": "2026-12-03T14:27:45.131Z",
+   "source": "Azure Retail Prices API"
+  },
+  "azure:Standard_ND96isr_H200_v5:eastus2": {
+   "hourly": 84.8,
+   "readAt": "2026-12-03T14:27:45.131Z",
+   "source": "Azure Retail Prices API"
+  },
+  "aws:g6.xlarge:us-east-1": {
+   "hourly": 0.8048,
+   "readAt": "2026-12-03T14:27:45.131Z",
+   "source": "AWS price list 20261201195509"
+  },
+  "aws:g6e.xlarge:us-east-1": {
+   "hourly": 1.861,
+   "readAt": "2026-12-03T14:27:45.131Z",
+   "source": "AWS price list 20261201195509"
+  },
+  "aws:p5.4xlarge:us-east-1": {
+   "hourly": 6.88,
+   "readAt": "2026-12-03T14:27:45.131Z",
+   "source": "AWS price list 20261201195509"
+  },
+  "aws:p5en.48xlarge:us-east-1": {
+   "hourly": 63.296,
+   "readAt": "2026-12-03T14:27:45.131Z",
+   "source": "AWS price list 20261201195509"
+  },
+  "aws:p6-b200.48xlarge:us-east-1": {
+   "hourly": 113.9328,
+   "readAt": "2026-12-03T14:27:45.131Z",
+   "source": "AWS price list 20261201195509"
+  }
+ },
+ "cloudMeta": {
+  "aws": {
+   "us-east-1": {
+    "version": "20261201195509",
+    "published": "2026-12-01T19:55:09Z"
+   }
   }
  }
 }

@@ -7,8 +7,11 @@
 # plan come from the tenant file.
 #
 # Weights are fetched again at every boot from the project's own weights
-# server onto the pod's ephemeral disk (about 33 GB, 10 to 15 minutes). The GPU
-# pod has no volume: Northflank rejects RWO volumes on GPU workloads.
+# server onto the pod's ephemeral disk (62.5 GB for the default model, about
+# ten minutes). The GPU pod has no volume: Northflank rejects RWO volumes on GPU
+# workloads. The fetch is infra/scripts/lib/fetch-folder.py, which retries: on a
+# pod that has just been scheduled the weights server's name can fail to
+# resolve for a while.
 #
 # When the service is up, the control service's PROD_INFERENCE_URL is pointed
 # at it if it is not already (start-control.sh reconciles the provider on boot;
@@ -48,13 +51,17 @@ nf_service_resume "$PROJECT" "$WSVR_SVC"
 # not persist it. So a new service is created with it, and an existing service
 # is started as it is.
 build_entrypoint_b64() {
-  local FETCH
-  FETCH=$(cat <<FETCH
+  # Three pieces: a shell head, the fetch script as it is in this repository,
+  # and a shell tail. Only the head and tail go through variable expansion.
+  {
+    cat <<HEAD
 set -euo pipefail
-mkdir -p /workspace/models/$GEMMA_DIR && cd /workspace/models/$GEMMA_DIR
-command -v wget >/dev/null 2>&1 || { apt-get update -qq && apt-get install -qq -y wget ca-certificates; }
-echo "[fetch] weights from $WSVR_URL/$GEMMA_DIR/"
-wget --no-verbose --no-host-directories --cut-dirs=2 --recursive --no-parent --reject "index.html*" "$WSVR_URL/$GEMMA_DIR/"
+mkdir -p /workspace/models/$GEMMA_DIR
+python3 - "$WSVR_URL/$GEMMA_DIR/" /workspace/models/$GEMMA_DIR <<'PYFETCH'
+HEAD
+    cat "$ROOT/infra/scripts/lib/fetch-folder.py"
+    cat <<TAIL
+PYFETCH
 python3 - <<'PYP'
 import json,glob
 for f in glob.glob("/workspace/models/$GEMMA_DIR/config.json"):
@@ -63,15 +70,14 @@ for f in glob.glob("/workspace/models/$GEMMA_DIR/config.json"):
         if k in c and isinstance(c[k],dict): c[k]["max_position_embeddings"]=262144
     c["max_position_embeddings"]=262144; json.dump(c,open(f,"w"))
 PYP
-echo "[fetch] launching SGLang on :8000"
+echo "[launch] SGLang on :8000"
 exec python3 -m sglang.launch_server --model-path /workspace/models/$GEMMA_DIR \
   --host 0.0.0.0 --port 8000 --context-length 262144 --tp 1 --quantization fp8 \
   --kv-cache-dtype fp8_e5m2 --served-model-name $MODEL_ID \
   --tool-call-parser gemma4 --reasoning-parser gemma4 --enable-metrics \
   --max-running-requests 1 --cuda-graph-max-bs-decode 1 --mem-fraction-static 0.92
-FETCH
-)
-  printf '%s' "$FETCH" | base64 -w0
+TAIL
+  } | base64 -w0
 }
 
 INF_CODE="$(nf_api_code GET "/projects/$PROJECT/services/$INF_SVC")"
@@ -116,7 +122,8 @@ import base64, json, re, sys
 entry = (((json.load(sys.stdin)["data"].get("deployment") or {}).get("docker") or {}).get("customEntrypoint") or "")
 m = re.search(r"echo (\S+) \| base64 -d", entry)
 script = base64.b64decode(m.group(1)).decode("utf-8", "replace") if m else entry
-urls = re.findall(r"wget[^\n]*?\"(https?://[^\"\s]+)\"", script)
+# An older service fetches with wget; a newer one hands the address to the fetch script.
+urls = re.findall(r"wget[^\n]*?\"(https?://[^\"\s]+)\"", script) or re.findall(r"python3 - \"(https?://[^\"\s]+)\"", script)
 print(urls[0] if urls else "")
 ')"
   case "$STORED_FETCH" in

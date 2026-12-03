@@ -48,7 +48,7 @@ const builtOn: [string, string, string][] = [
   ["OpenClaw", "Gateway and agent runtime, grown out of the Pi core — channels, sessions, model routing. Swappable behind FlatClaw's session API.", "MIT"],
   ["SGLang", "Production inference runtime — FP8, RadixAttention prefix caching.", "Apache 2.0"],
   ["Gemma 4 (Google)", "Open-weight LLM — 31B-IT dense, 256K context. The flagship class.", "Apache 2.0"],
-  ["GLM-5.2 (Z.ai)", "Open-weight LLM — 744B mixture of experts, 1M context. The frontier class.", "MIT"],
+  ["Amazon Ergo (Amazon)", "Open-weight LLM: a 1.1-trillion-parameter mixture of experts, 1M context. The frontier class.", "Amazon Ergo Open-Weights License"],
   ["Next.js + React", "Portal and marketing site.", "MIT"],
   ["Northflank", "Reference managed-GPU substrate — the first scripted deployment lane; every release is verified here.", "—"],
   ["Azure · AWS · Google Cloud", "Customer-owned tenancies for the same containers — resource group, account, or project per customer.", "—"],

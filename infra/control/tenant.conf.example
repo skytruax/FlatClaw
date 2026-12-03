@@ -21,3 +21,37 @@ TENANT_MODEL_DIR=gemma-4-31B-it
 
 # Where people reach the Portal. Used only in the scripts' closing messages.
 TENANT_PORTAL_URL=https://ai.example.com
+
+# ── Read only by provision-tenant.sh, which creates the project and everything in it ──
+
+# The repository the control service builds from (https, on github.com,
+# gitlab.com or bitbucket.org) and the first admin's sign-in. Both required.
+TENANT_REPO_URL=https://github.com/your-org/your-flatclaw
+TENANT_ADMIN_EMAIL=admin@example.com
+
+# Where the model folder is copied from the first time: the address of a file
+# server that lists TENANT_MODEL_DIR, for example another tenant's weights
+# server. Leave it out and the weights volume is created empty for you to fill.
+# It is used once, so it can also be given in the environment for that one run.
+# TENANT_WEIGHTS_SOURCE=https://weights.example.com
+
+# More people to create at first boot, with a generated password each:
+# "email|Name|role" entries separated by commas. The role is admin or user.
+# TENANT_SEED_USERS="ana@example.com|Ana Diaz|admin,li@example.com|Li Wei|user"
+
+# Any TENANT_ENV_<NAME>=value line is set as <NAME>=value on the control service.
+# infra/control/README.md lists the switches the control image reads.
+# TENANT_ENV_FLATCLAW_GATEWAY_MODE=per-user
+
+# Defaults, shown here with their values. Change them before the first run:
+# the script never alters something that already exists.
+# TENANT_REGION=us-central
+# TENANT_REPO_ACCOUNT=            (the git account linked to Northflank; default: the owner in TENANT_REPO_URL)
+# TENANT_CONTROL_PLAN=nf-compute-200-8
+# TENANT_CONTROL_BUILD_PLAN=nf-compute-400-16
+# TENANT_DATA_VOLUME=<project>-data
+# TENANT_DATA_VOLUME_MB=20480
+# TENANT_WEIGHTS_PLAN=nf-compute-200
+# TENANT_WEIGHTS_VOLUME=model-weights
+# TENANT_WEIGHTS_VOLUME_MB=204800
+# TENANT_SECRETS_FILE=.env.<project>   (generated secrets, at the repository root unless the path is absolute; mode 600; never commit it)

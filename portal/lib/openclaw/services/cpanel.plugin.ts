@@ -44,15 +44,15 @@ registerManagedMcpService({
       {
         name: "username",
         label: "cPanel username",
-        placeholder: "skyler",
+        placeholder: "acct1234",
         type: "text",
         required: true,
-        help: "The cPanel account username (NOT an email). Often a short reseller-prefixed name like d17367 or fcskyler.",
+        help: "The cPanel account username (NOT an email). Often a short name the host assigned, such as acct1234.",
       },
       {
         name: "apiToken",
         label: "API token",
-        placeholder: "HE02ADH2MQ64E…",
+        placeholder: "the token cPanel shows once, when you create it",
         type: "secret",
         required: true,
         help: "Generated in WHM → Manage API Tokens (root) or cPanel → Manage API Tokens (per-user).",
@@ -60,10 +60,9 @@ registerManagedMcpService({
       {
         name: "serverUrl",
         label: "Server URL",
-        placeholder: "https://flatclaw.org:2083",
+        placeholder: "https://cpanel.example.com:2083",
         type: "url",
         required: true,
-        defaultValue: "https://flatclaw.org:2083",
         help: "cPanel UAPI endpoint. Defaults to port 2083.",
       },
       {

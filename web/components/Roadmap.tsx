@@ -1,9 +1,13 @@
 const milestones = [
   {
-    version: "v0.4.1",
+    version: "v0.4.2",
     status: "This release",
     points: [
-      "OpenClaw 2026.12.1 on Node 24: the tenant baseline carried forward, with every built-in tool the new runtime adds decided before it reaches an agent, checked by the gateway contract probe and by a run on the flagship model",
+      "A tenant from one command: a provisioning script creates the project, the weights volume and its server, generated secrets, the control service, the build and the model server, and can be run again after a failure",
+      "Two more connectors ship as servers: a mailbox server (CalDAV, CardDAV, IMAP, SMTP) and cPanel hosting join Google and Jira",
+      "Four model classes with a build for each: small, mid, flagship and frontier, with dated hardware prices and estimates at the list prices of Azure and AWS",
+      "Amazon Ergo as the frontier model, on eight H200-class or B200-class GPUs",
+      "OpenClaw 2026.12.1 on Node 24 (since v0.4.1): the tenant baseline carried forward, with every built-in tool the new runtime adds decided before it reaches an agent, checked by the gateway contract probe and by a run on the flagship model",
       "A control-plane build in the public repository: one Dockerfile builds the Portal, the gateway and every MCP server it finds, so adding a connector means adding a folder, with no list to edit",
       "Deploy scripts driven by one tenant file: build and roll out a commit, start and stop the model server inside the project's network, with a sign-in check before anything changes",
       "One gateway per user (opt-in, since v0.4.0) — each user's agent runs in its own OpenClaw gateway under its own operating-system account, state directory and token, created and supervised by the Portal; the Portal's secrets never reach a gateway",
@@ -17,10 +21,10 @@ const milestones = [
     points: [
       "Rule books as files — limits, escalation rules and audit requirements the business writes, applied as code by any connector: inside the limits the agent acts, above them it composes the exact action and waits for a person. Proven on a customer-service agent that refunds inside limits, escalates with the customer's callback details, and writes every conversation back to the CRM",
       "Approvals as the operating console — requests routed by role, each card with the facts, the reasons and how to reach the person affected; decisions written back into the system of record; a weekly view of what the agents handled, resolved alone, or escalated",
-      "First-party connectors through the plugin contract — commerce and CRM (Shopify, Dynamics 365), mailbox and calendar, hosting panels, estimating from marked-up drawings, alongside Google and Jira; the contract documented so partners ship their own",
+      "First-party connectors through the plugin contract — commerce and CRM (Shopify, Dynamics 365) and estimating from marked-up drawings, alongside Google, Jira, the mailbox server and cPanel, which ship today; approvals extended to those two; the contract documented so partners ship their own",
       "Channels — the agent where the customer already is: a chat widget on the storefront running the same rule book, email in and out, Slack or Teams for internal agents; every channel ends in the same case record",
       "Scheduled agents and reports — daily and weekly digests, the report that writes itself across several ERPs, exceptions raised to a person",
-      "Model classes per tenant — flagship (one H100-class card), large (two) and frontier (eight, a mixture-of-experts model) on the same platform, chosen per tenant and swappable without touching agents; build sheets for the local and cloud versions on the Builds page",
+      "Model classes per tenant: small, mid, flagship (one H100-class card) and frontier (eight GPUs, a mixture-of-experts model) on the same platform, chosen per job and swappable without touching agents; a build sheet for each class on the Builds page",
     ],
   },
   {

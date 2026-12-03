@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Render the build sheets (local vs cloud) to PDF from web/data/builds.json
- * plus the live prices in web/public/builds/prices.json.
+ * plus the dated prices in web/public/builds/prices.json (pass --prices <file>
+ * to render from the published copy instead). One sheet per model class.
  *
  *   node web/scripts/build-sheets.mjs [--out web/public/builds] [--also docs/internal]
  *
@@ -25,18 +26,31 @@ const arg = (n) => { const i = process.argv.indexOf(`--${n}`); return i >= 0 ? p
 const OUT = resolve(arg("out") ?? join(WEB, "public", "builds"));
 const ALSO = arg("also") ? resolve(arg("also")) : null;
 const data = JSON.parse(readFileSync(join(WEB, "data", "builds.json"), "utf8"));
-const prices = JSON.parse(readFileSync(join(WEB, "public", "builds", "prices.json"), "utf8"));
-const asOf = new Date(prices.updatedAt);
-const asOfText = asOf.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+const prices = JSON.parse(readFileSync(arg("prices") ? resolve(arg("prices")) : join(WEB, "public", "builds", "prices.json"), "utf8"));
+const longDate = (iso) => new Date(String(iso).length === 10 ? `${iso}T12:00:00Z` : iso).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+/* The sheet is dated by the data file; every price on it carries its own read date. */
+const sheetDate = longDate(data.updated);
 const wordmark = readFileSync(join(REPO, "branding", "wordmark.svg"), "utf8").replace(/<\?xml[^>]*>/, "");
 const usd = (n, cents = false) => n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: cents ? 2 : 0, minimumFractionDigits: cents ? 2 : 0 });
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 function unitPrice(p) {
+  if (p.quote) return { unit: null, dated: false, quote: true };
   const e = p.newegg ? prices.items[p.newegg] : null;
-  if (e && e.price != null) return { unit: e.price, live: true, inStock: e.inStock, list: e.list };
-  if (typeof p.referencePrice === "number") return { unit: p.referencePrice, live: false };
-  return { unit: null, live: false };
+  if (e && e.price != null) return { unit: e.price, dated: true, read: e.checkedAt, list: e.list };
+  if (typeof p.referencePrice === "number") return { unit: p.referencePrice, dated: false };
+  return { unit: null, dated: false };
+}
+/** "read October 14, 2026", or "read between ... and ..." for a set of dated prices. */
+function readText(dates) {
+  const d = dates.filter(Boolean).map((s) => String(s).slice(0, 10)).sort();
+  if (!d.length) return "";
+  return d[0] === d[d.length - 1] ? `read ${longDate(d[0])}` : `read between ${longDate(d[0])} and ${longDate(d[d.length - 1])}`;
+}
+/** A cloud estimate row with the refreshed price when the price file has one. */
+function estimateRow(r, fallbackRead) {
+  const fresh = r.key ? prices.cloud?.[r.key] : null;
+  return { ...r, hourly: fresh ? fresh.hourly * (r.count ?? 1) : r.hourly, read: String(fresh?.readAt ?? fallbackRead).slice(0, 10) };
 }
 
 const CSS = `
@@ -176,57 +190,66 @@ const PACKER = `
 
 const blk = (html) => `<div class="blk">${html}</div>`;
 const sec = (n, title) => `<h2 class="sec"><span class="n">${n}</span><span class="t">${esc(title)}</span><span class="rule"></span></h2>`;
-const tableHead = (second) => `<thead><tr><th style="width:13%">Part</th><th>${second}</th><th style="width:19%;text-align:right">Street</th><th style="width:10%">Buy</th></tr></thead>`;
+const tableHead = (second) => `<thead><tr><th style="width:13%">Part</th><th>${second}</th><th style="width:21%;text-align:right">Price · date read</th><th style="width:10%">Buy</th></tr></thead>`;
 
 function partRow(p) {
-  const { unit, live, inStock, list } = unitPrice(p);
+  const { unit, dated, read, list, quote } = unitPrice(p);
   const line = unit != null ? unit * p.qty : null;
-  const buy = p.newegg ? `<a href="https://www.newegg.com/p/${p.newegg}">Newegg ↗</a>` : p.searchUrl ? `<a href="${p.searchUrl}">search ↗</a>` : "—";
-  const priceCell = line == null ? `<td class="price">—</td>` : `<td class="price">${usd(line, line < 100)}${p.qty > 1 ? `<small>${usd(unit, true)} each</small>` : ""}${live ? `<small>${inStock ? "in stock" : "out of stock"}${list && list > unit ? ` · list ${usd(list)}` : ""}</small>` : `<small>${esc(p.referenceNote ?? "reference")}</small>`}</td>`;
+  const buy = p.newegg ? `<a href="https://www.newegg.com/p/${p.newegg}">Newegg ↗</a>` : p.searchUrl ? `<a href="${p.searchUrl}">search ↗</a>` : "";
+  const priceCell = line == null
+    ? `<td class="price" style="color:var(--mute)">${quote ? "by quote" : "no dated price yet"}</td>`
+    : `<td class="price">${usd(line, line < 100)}${p.qty > 1 ? `<small>${usd(unit, true)} each</small>` : ""}${dated ? `<small>${esc(readText([read]))}${list && list > unit ? ` · list ${usd(list)}` : ""}</small>` : `<small>${esc(p.referenceNote ?? "reference")}</small>`}</td>`;
   return `<tr class="${p.optional ? "alt" : p.tag === "chosen" ? "chosen" : ""}"><td class="role">${esc(p.role)}${p.phase ? `<br>phase ${p.phase}` : ""}${p.optional ? "<br>not in total" : ""}</td><td><b>${esc(p.pick)}</b>${p.qty > 1 ? ` <span style="color:var(--mute)">× ${p.qty}</span>` : ""}<br>${esc(p.why)}</td>${priceCell}<td>${buy}</td></tr>`;
 }
 
 function localTotals(variant) {
   const core = variant.parts.filter((p) => !p.optional);
-  let sum = 0, liveN = 0;
-  const byPhase = {};
+  let sum = 0, priced = 0, quoted = 0;
+  const byPhase = {}, dates = [];
   for (const p of core) {
-    const { unit, live } = unitPrice(p);
+    const { unit, dated, read, quote } = unitPrice(p);
+    if (quote) quoted++;
     if (unit == null) continue;
     const line = unit * p.qty;
-    sum += line; if (live) liveN++;
+    sum += line; priced++;
+    if (dated) dates.push(read);
     if (p.phase) byPhase[p.phase] = (byPhase[p.phase] ?? 0) + line;
   }
-  return { core, sum, liveN, byPhase };
+  const unpriced = core.length - priced - quoted;
+  const summary = `${core.length} ${core.length === 1 ? "part" : "parts"}` + (priced ? `, ${priced} priced` : "") + (quoted ? `, ${quoted} by quote` : "") + (unpriced ? `, ${unpriced} without a dated price` : "") + (dates.length ? `; Newegg prices ${readText(dates)}` : "");
+  const total = priced ? usd(sum) : quoted ? "by quote" : "no price";
+  return { core, sum, priced, quoted, unpriced, byPhase, dates, summary, total, partial: priced > 0 && priced < core.length };
 }
 
 function partsTable(variant, { withPhases }) {
-  const { core, sum, liveN, byPhase } = localTotals(variant);
+  const { core, byPhase, summary, total, partial } = localTotals(variant);
   const rows = core.map(partRow).join("");
   const phaseRows = withPhases ? (variant.phases ?? []).map((ph) => {
     const cum = variant.phases.filter((x) => x.n <= ph.n).reduce((s, x) => s + (byPhase[x.n] ?? 0), 0);
-    return `<tr class="sub"><td colspan="2">Phase ${ph.n} — ${esc(ph.title)} <span style="font-weight:600;color:var(--slate)">· ${esc(ph.note)}</span></td><td class="price" style="color:var(--navy)">${usd(cum)}</td><td></td></tr>`;
+    return `<tr class="sub"><td colspan="2">Phase ${ph.n}: ${esc(ph.title)} <span style="font-weight:600;color:var(--slate)">· ${esc(ph.note)}</span></td><td class="price" style="color:var(--navy)">${usd(cum)}</td><td></td></tr>`;
   }).join("") : "";
-  return `<table>${tableHead("Pick · why it's here")}<tbody>${rows}${phaseRows}<tr class="total"><td colspan="2">All-in, as specced · ${core.length} parts, ${liveN} priced live from newegg.com on ${esc(asOfText)}${core.length - liveN > 0 ? ", the rest at reference prices" : ""}</td><td class="price" style="color:#fff">${usd(sum)}</td><td></td></tr></tbody></table>`;
+  return `<table>${tableHead("Pick · why it is here")}<tbody>${rows}${phaseRows}<tr class="total"><td colspan="2">${partial ? "Priced parts" : "All-in"} · ${esc(summary)}</td><td class="price" style="color:#fff">${total}</td><td></td></tr></tbody></table>`;
 }
 
 function altTable(variant, n) {
   const alts = variant.parts.filter((p) => p.optional);
   if (!alts.length) return "";
-  return blk(`${sec(n, "Alternatives Newegg has today (not in the total)")}<table>${tableHead("Pick · when to take it")}<tbody>${alts.map(partRow).join("")}</tbody></table>`);
+  return blk(`${sec(n, "Alternatives (not in the total)")}<table>${tableHead("Pick · when to take it")}<tbody>${alts.map(partRow).join("")}</tbody></table>`);
 }
 
 function sheetFor(build) {
-  const variant = build.local.variants[0];
-  const extraVariant = build.local.variants[1];
-  const rec = build.cloud.options.find((o) => o.recommended) ?? build.cloud.options[0];
-  const cloudCards = build.cloud.options.map((o) => `<div class="card ${o.recommended ? "rec" : ""}"><h4>${o.recommended ? "recommended · " : ""}${esc(o.name)}</h4><div class="big">${usd(o.monthlyWarm)}<small>/mo${o.hourly >= 1 ? ` · $${o.hourly}/hr` : ""}${o.spotHourly ? ` · spot $${o.spotHourly}/hr ≈ ${usd(o.monthlySpot)}/mo` : ""}</small></div><p><b>${esc(o.spec)}.</b> ${o.notes.map(esc).join(" ")}</p>${o.skus?.length ? `<p style="margin-top:3px;font-size:6.8pt;color:var(--mute)">${o.skus.map((k) => `<b>${esc(k.cloud)}</b> <span style="font-family:monospace">${esc(k.sku)}</span>`).join(" · ")}</p>` : ""}</div>`).join("");
+  const [variant, ...moreVariants] = build.local.variants;
+  const gpuNode = build.cloud.options[0];
+  const cloudCards = build.cloud.options.map((o) => `<div class="card"><h4>${esc(o.name)}</h4><div class="big">${usd(o.monthlyWarm)}<small>/mo${o.hourly >= 1 ? ` · $${o.hourly}/hr` : ""} · reference lane at list</small></div><p><b>${esc(o.spec)}.</b> ${o.notes.map(esc).join(" ")}</p>${o.skus?.length ? `<p style="margin-top:3px;font-size:6.8pt;color:var(--mute)">${o.skus.map((k) => `<b>${esc(k.cloud)}</b> <span style="font-family:monospace">${esc(k.sku)}</span>`).join(" · ")}</p>` : ""}</div>`).join("");
   const codeBlock = (list) => (list ?? []).map((s) => `<span class="c"># ${esc(s.label)}</span>\n${esc(s.value)}`).join("\n\n");
-  const title = build.id === "glm-5-2" ? "Running GLM-5.2: locally and in the cloud" : "Running Gemma 4 31B: locally and in the cloud";
-  const tag = `${esc(build.klass)} · build sheet<br>local + cloud · ${esc(asOfText)}`;
+  const title = build.sheetTitle ?? `${build.klass}: ${build.model.name}, locally and in the cloud`;
+  const tag = `${esc(build.klass)} · build sheet<br>local + cloud · ${esc(sheetDate)}`;
   const mast = `<div class="mast">${wordmark}<div class="tag">${tag}</div></div>`;
   const foot = `<div class="foot"><span>flatclaw.org/builds · the open-source Private AI Platform</span><span>${esc(build.model.name)} build sheet · {n} / {total}</span></div>`;
-  const { sum: localSum } = localTotals(variant);
+  const local = localTotals(variant);
+  const localLine = local.priced
+    ? `${esc(variant.title.replace(/ \(.*\)$/, ""))}${local.partial ? ", priced parts only" : ", as specced below"}; Newegg prices ${esc(readText(local.dates))}.`
+    : `${esc(variant.title.replace(/ \(.*\)$/, ""))}. Sold by quote; no public price.`;
 
   let n = 0;
   const num = () => String(++n).padStart(2, "0");
@@ -234,19 +257,25 @@ function sheetFor(build) {
   blocks.push(blk(`<div class="eyebrow">${esc(build.klass)}</div><h1>${esc(title)}</h1>
 <p class="deck">${esc(build.subtitle)} <b>Model:</b> ${esc(build.model.name)} · ${esc(build.model.params)} · ${esc(build.model.license)} · ${esc(build.model.context)} · ${esc(build.model.footprint)}.</p>
 <div class="glance">${build.glance.map((g) => `<div class="gc"><div class="v">${esc(g.v)}</div><div class="l">${esc(g.l)}</div></div>`).join("")}</div>
-<div class="vs"><div class="side"><div class="k">Local · bought once</div><div class="n">${usd(localSum)}</div><div class="d">${esc(variant.title.replace(/ \(.*\)$/, ""))} as specced below; Newegg street prices on ${esc(asOfText)}.</div></div>
-<div class="side cloud"><div class="k">Cloud · held warm</div><div class="n">${usd(rec.monthlyWarm)}<small>/mo</small></div><div class="d">${esc(rec.name)}, ${esc(rec.spec)}; indicative list price, 24/7, on Azure, AWS, Google Cloud or our reference lane.</div></div></div>`));
-  blocks.push(blk(`${sec(num(), `Local — ${variant.title.replace(/ \(.*\)$/, "")}`)}<p class="deck" style="margin-bottom:6px">${esc(variant.summary)}</p>${partsTable(variant, { withPhases: true })}<p class="note">Newegg street prices as read on ${esc(asOfText)}; the live table at flatclaw.org/builds refreshes hourly. Used-market and unlisted parts are marked. Verify at checkout.</p>`));
+<div class="vs"><div class="side"><div class="k">Local · bought once</div><div class="n">${local.total}</div><div class="d">${localLine}</div></div>
+<div class="side cloud"><div class="k">Cloud · held warm all month</div><div class="n">${usd(gpuNode.monthlyWarm)}<small>/mo</small></div><div class="d">${esc(gpuNode.name)}, ${esc(gpuNode.spec)}, on the reference lane at list. Azure and AWS estimates are in the cloud section.</div></div></div>`));
+  blocks.push(blk(`${sec(num(), `Local: ${variant.title.replace(/ \(.*\)$/, "")}`)}<p class="deck" style="margin-bottom:6px">${esc(variant.summary)}</p>${partsTable(variant, { withPhases: true })}${local.dates.length ? `<p class="note">Each price is the one read at newegg.com on the date beside it. Prices move: read the current one at the link before you order.</p>` : ""}`));
   const alts = altTable(variant, num());
   if (alts) blocks.push(alts); else n--;
-  blocks.push(blk(`${sec(num(), "Cloud — the same checkpoint on the cloud you already run")}${build.cloud.lead ? `<p class="deck" style="margin-bottom:6px">${esc(build.cloud.lead)}</p>` : ""}<div class="two"><div>${cloudCards}<div class="tint"><div class="h">All-in</div><p>${esc(build.cloud.allInNote)}</p></div></div>
-<div><div class="card"><h4>Price basis</h4><p>${esc(build.cloud.priceBasis)}</p></div><div class="card"><h4>Notes</h4><ul class="b">${build.cloud.notes.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div></div></div>`));
-  if (build.quantLadder) blocks.push(blk(`${sec(num(), "The quant ladder — what fits where")}<table><thead><tr><th style="width:26%">Tier</th><th style="width:18%">Footprint</th><th>Fits</th></tr></thead><tbody>${build.quantLadder.map((q) => `<tr class="${/chosen/i.test(q.tier) ? "chosen" : ""}"><td><b>${esc(q.tier)}</b></td><td class="price" style="text-align:left">${esc(q.footprint)}</td><td>${esc(q.fits)}</td></tr>`).join("")}</tbody></table>`));
+  blocks.push(blk(`${sec(num(), "Cloud: the same checkpoint on the cloud you already run")}${build.cloud.lead ? `<p class="deck" style="margin-bottom:6px">${esc(build.cloud.lead)}</p>` : ""}<div class="two"><div>${cloudCards}<div class="tint"><div class="h">All-in</div><p>${esc(build.cloud.allInNote)}</p></div></div>
+<div><div class="card"><h4>Notes</h4><ul class="b">${build.cloud.notes.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div></div></div>`));
+  if (build.cloud.estimates) {
+    const est = build.cloud.estimates;
+    const rows = est.rows.map((r) => estimateRow(r, est.read));
+    const oldest = rows.map((r) => r.read).sort()[0];
+    blocks.push(blk(`${sec(num(), "Azure and AWS: estimates at on-demand list price")}<table><thead><tr><th style="width:12%">Cloud</th><th style="width:36%">Instance · GPU · region</th><th style="width:17%;text-align:right">Per hour · per month</th><th>Commitment price, and notes</th></tr></thead><tbody>${rows.map((r) => `<tr><td><b>${esc(r.cloud)}</b>${r.footprint ? `<br><span style="color:var(--mute)">${esc(r.footprint)}</span>` : ""}</td><td><span style="font-family:monospace">${esc(r.instance)}</span><br>${esc(r.gpu)} · ${esc(r.region)}</td><td class="price">about ${usd(r.hourly * 730)}<small>$${r.hourly}/hr × 730</small></td><td>${r.nearest ? `<b>Nearest, not the same card.</b> ${esc(r.nearest)} ` : ""}${r.commit ? esc(r.commit) : ""}</td></tr>`).join("")}</tbody></table><p class="note">Read ${esc(longDate(oldest))}. ${esc(build.cloud.priceBasis)} Sources: ${est.sources.map((s) => esc(s.label)).join("; ")}.</p>`));
+  }
+  if (build.quantLadder) blocks.push(blk(`${sec(num(), "The published weights: what fits where")}<table><thead><tr><th style="width:26%">Tier</th><th style="width:18%">Footprint</th><th>Fits</th></tr></thead><tbody>${build.quantLadder.map((q) => `<tr class="${/chosen/i.test(q.tier) ? "chosen" : ""}"><td><b>${esc(q.tier)}</b></td><td class="price" style="text-align:left">${esc(q.footprint)}</td><td>${esc(q.fits)}</td></tr>`).join("")}</tbody></table>`));
   const software = codeBlock(variant.software);
   blocks.push(blk(`${sec(num(), "Run it")}${software ? `<div class="code">${software}</div>` : ""}<ul class="b">${variant.notes.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`));
-  if (extraVariant) {
-    const extraSoftware = codeBlock(extraVariant.software);
-    blocks.push(blk(`${sec(num(), extraVariant.title)}<p class="deck" style="margin-bottom:6px">${esc(extraVariant.summary)}</p>${partsTable(extraVariant, { withPhases: false })}${extraSoftware ? `<div class="code" style="margin-top:8px">${extraSoftware}</div>` : ""}<ul class="b">${extraVariant.notes.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`));
+  for (const extra of moreVariants) {
+    const extraSoftware = codeBlock(extra.software);
+    blocks.push(blk(`${sec(num(), extra.title)}<p class="deck" style="margin-bottom:6px">${esc(extra.summary)}</p>${partsTable(extra, { withPhases: false })}${extraSoftware ? `<div class="code" style="margin-top:8px">${extraSoftware}</div>` : ""}<ul class="b">${extra.notes.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`));
   }
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>${CSS}</style></head><body>
 <div id="blocks" data-mast="${esc(mast).replace(/"/g, "&quot;")}" data-foot="${esc(foot).replace(/"/g, "&quot;")}">${blocks.join("\n")}</div>
@@ -259,7 +288,8 @@ if (!chrome) throw new Error("no Chrome/Chromium binary found for PDF rendering"
 const TMP = mkdtempSync(join(tmpdir(), "build-sheets-"));
 const CHROME = ["--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars", "--window-size=1000,1400", "--virtual-time-budget=4000"];
 for (const build of data.builds) {
-  const base = build.id === "glm-5-2" ? "FlatClaw-GLM-5.2-Local-vs-Cloud" : "FlatClaw-Gemma-4-31B-Local-vs-Cloud";
+  const base = build.sheetBase;
+  if (!base) throw new Error(`build ${build.id} has no sheetBase in web/data/builds.json`);
   const src = join(TMP, `${base}.blocks.html`);
   const html = join(OUT, `${base}.html`);
   const pdf = join(OUT, `${base}.pdf`);

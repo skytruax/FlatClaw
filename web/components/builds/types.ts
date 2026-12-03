@@ -11,6 +11,8 @@ export interface Part {
   phase?: number;
   optional?: boolean;
   tag?: string;
+  /** sold by quote: there is no public price to show */
+  quote?: boolean;
 }
 export interface Variant {
   id: string;
@@ -34,6 +36,30 @@ export interface CloudOption {
   /** the same class on each cloud, the reference lane among them */
   skus?: { cloud: string; sku: string }[];
 }
+/** One provider's published on-demand list price for the instance nearest a class's GPU footprint. */
+export interface CloudEstimate {
+  cloud: string;
+  instance: string;
+  gpu: string;
+  region: string;
+  hourly: number;
+  /** key into the refreshed price file, e.g. "azure:Standard_NC40ads_H100_v5:eastus" */
+  key?: string;
+  /** how many of the keyed instance make up the row (the refreshed price is for one) */
+  count?: number;
+  /** set when the provider has no instance of the footprint and this is the nearest one */
+  nearest?: string;
+  /** the provider's published commitment price, when it publishes one */
+  commit?: string;
+  /** which of a build's footprints the row is for, when it has more than one */
+  footprint?: string;
+}
+export interface CloudEstimates {
+  /** the date the prices in this file were read, YYYY-MM-DD */
+  read: string;
+  rows: CloudEstimate[];
+  sources: { label: string; href: string }[];
+}
 export interface Build {
   id: string;
   klass: string;
@@ -43,8 +69,11 @@ export interface Build {
   glance: { v: string; l: string }[];
   quantLadder?: { tier: string; footprint: string; fits: string }[];
   local: { variants: Variant[] };
-  cloud: { lead?: string; priceBasis: string; options: CloudOption[]; notes: string[]; allInNote: string };
+  cloud: { lead?: string; priceBasis: string; options: CloudOption[]; estimates?: CloudEstimates; notes: string[]; allInNote: string };
   sheetPdf?: string;
+  /** file name of the build sheet, without extension, and its title */
+  sheetBase?: string;
+  sheetTitle?: string;
 }
 export interface Recipe {
   id: string;

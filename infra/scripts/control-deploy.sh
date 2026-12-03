@@ -9,17 +9,19 @@
 #   ./infra/scripts/control-deploy.sh <sha-or-ref> [--instances N]
 #
 # Which project and service: infra/tenant/tenant.conf (or $FLATCLAW_TENANT_CONF).
-# The commit must already be on the remote the service builds from.
+# The ref is resolved in the repository that holds the tenant file, and the
+# commit must already be on the remote the service builds from.
 # A rollout restarts the control service and aborts runs in flight.
 # For an OpenClaw version change, back up the data volume first: the state
 # migration on the first boot is one-way (infra/control/README.md).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SHA=$(git -C "$ROOT" rev-parse "${1:?usage: control-deploy.sh <sha-or-ref> [--instances N]}")
+REF="${1:?usage: control-deploy.sh <sha-or-ref> [--instances N]}"
 INSTANCES=""; [ "${2:-}" = "--instances" ] && INSTANCES="${3:?--instances needs a number}"
 # shellcheck source=lib/tenant.sh
 source "$ROOT/infra/scripts/lib/tenant.sh"
+SHA=$(git -C "$TENANT_CONF_ROOT" rev-parse --verify "$REF^{commit}")
 PROJECT="$TENANT_PROJECT"; SVC="$TENANT_CONTROL_SERVICE"; BRANCH="$TENANT_CONTROL_BRANCH"; DOCKERFILE="$TENANT_CONTROL_DOCKERFILE"
 
 say() { printf '\n\033[36m[control-deploy] %s\033[0m\n' "$*"; }

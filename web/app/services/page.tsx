@@ -78,8 +78,8 @@ const STEPS = [
   {
     n: "04",
     title: "Run",
-    time: "Annual platform subscription",
-    body: "Per inference tenant: certified releases, security patches, monitoring, backups and support. Your cloud bills you directly for the infrastructure. We never sit in that bill.",
+    time: "Annual managed service subscription",
+    body: "One annual fee per model under management, set by its class: certified releases, security patches, monitoring, backups and support. Your cloud bills you directly for the infrastructure. We never sit in that bill.",
   },
 ];
 

@@ -30,24 +30,28 @@ infra/
     install-openclaw.sh   install OpenClaw at the pinned version on a development machine
     dev-up.sh, dev-down.sh, prod-up.sh, prod-down.sh
                           bring a model server up for a gateway on a development machine
-    provision-tenant.sh, destroy-tenant.sh
-                          not implemented yet (see below)
+    lib/fetch-folder.py   copies a model folder from a file server with retries; the weights
+                          server and the model server both embed it in their start command
+    provision-tenant.sh   create a tenant from nothing: project, weights, control, model server
+    destroy-tenant.sh     not implemented (see below)
 ```
 
 `infra/control/README.md` covers the control image: how it is built, what it needs at run time, and how an OpenClaw upgrade goes.
 
-## Deploying a tenant today
+## Deploying a tenant
 
-Creating the project is still done by hand. Once it exists, the scripts do the rest.
+One command creates a tenant from nothing, and three more operate it.
 
-1. Create the project, a volume for the weights, and a `weights-server` service that serves that volume over HTTP inside the project. Stage the model's weights onto the volume (`infra/inference/README.md` describes the layout the model server expects).
-2. Create the `control` service as a combined service that builds from your repository with `infra/control/Dockerfile`, with a data volume at `/data` and the variables listed in `infra/control/README.md`. Leave CI off.
-3. Copy `infra/control/tenant.conf.example` to `infra/tenant/tenant.conf` and fill it in.
-4. `./infra/scripts/control-deploy.sh <sha-or-ref>` builds and deploys the control image.
-5. `./infra/scripts/inference-up.sh` creates the model server with no public port, starts it, and points the control service at it.
-6. `./infra/scripts/inference-down.sh` stops the GPU when it is not needed.
+1. Copy `infra/control/tenant.conf.example` to `infra/tenant/tenant.conf` and fill it in: the project name, the repository the control image is built from, the first admin's sign-in, and where the model's weights are copied from the first time.
+2. `./infra/scripts/provision-tenant.sh` creates the project, the weights volume and its server, the control service with its data volume and generated secrets, builds and deploys the control image, and creates the model server with no public port. It prints the Portal's address and where the admin's password is. Every step looks first and creates only what is missing, so it can be run again after a failure, and it never deletes anything.
+3. `./infra/scripts/control-deploy.sh <sha-or-ref>` builds and deploys another commit of the control image.
+4. `./infra/scripts/inference-up.sh` starts the model server, and `./infra/scripts/inference-down.sh` stops it when the GPU is not needed.
 
-`provision-tenant.sh` (one command for steps 1 and 2) and `destroy-tenant.sh` are stubs that exit with a message. They will replace the manual steps once they have created and removed a real tenant end to end.
+What the provisioning script does not do: a custom domain for the Portal (add it in Northflank and point `TENANT_PORTAL_URL` at it), staging weights from a model hub (it copies the model folder from a file server you name in `TENANT_WEIGHTS_SOURCE`, for example another tenant's weights server; without one it leaves the volume empty for you to fill), and other clouds.
+
+The secrets it generates are written to one local file (`.env.<project>` at the repository root, mode 600, ignored by git) and set on the control service's own environment. They are not put in a project-wide secret group: every service in a project inherits such a group, and the model server runs a third-party image.
+
+`destroy-tenant.sh` is a stub that exits with a message. Removing a tenant is done by hand, on purpose.
 
 ## Signing in to Northflank
 

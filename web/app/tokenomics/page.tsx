@@ -5,7 +5,7 @@ import { Section } from "@/components/Section";
 export const metadata: Metadata = {
   title: "Tokenomics",
   description:
-    "What a token costs on FlatClaw's two model classes, the flagship class on one H100-class card and the frontier class on an eight-GPU node, against the hosted API rate card of October 2026.",
+    "What a token costs on FlatClaw's flagship class, one H100-class card, against the hosted API rate card of October 2026, and where the other three model classes stand.",
 };
 
 /* Output-token prices per million, ranked: hosted list prices (October 2026, sources at the foot of the page)
@@ -23,26 +23,16 @@ const standardRates: RateRow[] = [
   { name: "Mistral Medium 3.5, hosted", price: "$7.50" },
   { name: "Claude Sonnet 5.5", price: "$10" },
 ];
-const frontierRates: RateRow[] = [
-  { name: "FlatClaw frontier class, fast node", price: "$0.54", note: "GLM-5.2 on eight B200s, NVFP4 with multi-token prediction", ours: true },
-  { name: "FlatClaw frontier class", price: "$1.04", note: "GLM-5.2 on eight H200s, FP8 with multi-token prediction", ours: true },
-  { name: "GLM-5.2, rented from Z.ai", price: "$4.40", note: "the same open weights, hosted" },
-  { name: "Gemini 3.1 Pro", price: "$12", note: "$18 above 200K-token prompts" },
-  { name: "GPT-5.6 Terra", price: "$12" },
-  { name: "Claude Opus 5.5", price: "$20" },
-  { name: "GPT-5.6 Sol", price: "$20", note: "promotional, $30 list" },
-  { name: "GPT-5.5", price: "$30" },
-  { name: "Claude Fable 5.1", price: "$50" },
-];
 
-/* Both classes, all-in (node, control plane, weights volume) at October 2026 list prices, at full utilization. */
+/* The flagship class has a measured throughput, so it has a cost per token. The frontier class does not yet:
+   Amazon Ergo was released on December 1, 2026 and nothing is published or measured for the nodes we size it on. */
 const classRows: { k: string; standard: string; frontier: string }[] = [
-  { k: "Model", standard: "Gemma 4 31B at FP8, 256K context", frontier: "GLM-5.2, 744B mixture of experts, 1M context" },
-  { k: "Cloud node", standard: "1 × H100 80 GB", frontier: "8 × H200 at FP8, or 8 × B200 at NVFP4 (fast)" },
-  { k: "Flat rate, held warm", standard: "about $2,200 a month", frontier: "about $18,700 (H200) or $34,700 (B200) a month" },
-  { k: "Aggregate output, measured", standard: "about 1,260 tokens/s at concurrency 128", frontier: "about 6,800 tokens/s (H200) or 24,000 tokens/s (B200)" },
-  { k: "Output tokens per month", standard: "about 3.3 billion", frontier: "about 18 billion (H200) or 64 billion (B200)" },
-  { k: "Per 1M output tokens", standard: "about $0.66", frontier: "about $1.04 (H200) or $0.54 (B200)" },
+  { k: "Model", standard: "Gemma 4 31B at FP8, 256K context", frontier: "Amazon Ergo, 1.1T mixture of experts, 1M context" },
+  { k: "Cloud node", standard: "1 × H100 80 GB", frontier: "8 × H200, or 8 × B200" },
+  { k: "Cloud bill on the reference lane, held warm all month", standard: "about $2,200", frontier: "about $18,700 (H200) or $34,700 (B200)" },
+  { k: "Aggregate output", standard: "about 1,260 tokens/s at concurrency 128", frontier: "not yet measured" },
+  { k: "Output tokens per month", standard: "about 3.3 billion", frontier: "not yet measured" },
+  { k: "Per 1M output tokens", standard: "about $0.66", frontier: "not yet measured" },
 ];
 
 /* The same month of output, billed by the token at hosted list rates. */
@@ -57,40 +47,19 @@ const sameMonth: { node: string; tokens: string; flat: string; rows: [string, st
       ["GPT-5.5 at $30", "$99,000"],
     ],
   },
-  {
-    node: "Frontier class, eight H200s",
-    tokens: "18 billion output tokens a month",
-    flat: "$18,700 flat",
-    rows: [
-      ["GLM-5.2 rented at $4.40", "$79,000"],
-      ["Claude Opus 5.5 at $20", "$360,000"],
-      ["Claude Fable 5.1 at $50", "$900,000"],
-    ],
-  },
-  {
-    node: "Frontier class, eight B200s",
-    tokens: "64 billion output tokens a month",
-    flat: "$34,700 flat",
-    rows: [
-      ["GLM-5.2 rented at $4.40", "$282,000"],
-      ["Claude Opus 5.5 at $20", "$1.28 million"],
-      ["Claude Fable 5.1 at $50", "$3.2 million"],
-    ],
-  },
 ];
 
-/* Published head-to-head results for GLM-5.2 against the frontier labs (sources at the foot of the page).
-   Bars are drawn relative to the best score in each row. */
+/* Published head-to-head results (sources at the foot of the page). Bars are drawn relative to the best score in each row. */
 type Who = "ours" | "openai" | "anthropic" | "google" | "meta" | "mistral";
 type Bench = { name: string; unit: string; note?: string; scores: { model: string; value: number; who: Who }[] };
-const frontierHeadToHead: Bench[] = [
-  { name: "SWE-bench Pro", unit: "% resolved", note: "real-world bug fixes", scores: [{ model: "GLM-5.2", value: 62.1, who: "ours" }, { model: "GPT-5.5", value: 58.6, who: "openai" }] },
-  { name: "MCP-Atlas", unit: "% tool-use tasks", note: "agentic tool use", scores: [{ model: "GLM-5.2", value: 77.0, who: "ours" }, { model: "Claude Opus 4.8", value: 77.8, who: "anthropic" }, { model: "GPT-5.5", value: 75.3, who: "openai" }] },
-  { name: "Humanity's Last Exam", unit: "% with tools", scores: [{ model: "GLM-5.2", value: 54.7, who: "ours" }, { model: "GPT-5.5", value: 52.2, who: "openai" }] },
-  { name: "SWE-bench Verified", unit: "% resolved", scores: [{ model: "GLM-5.2", value: 78.7, who: "ours" }, { model: "GPT-5.5", value: 80.6, who: "openai" }] },
-  { name: "GPQA Diamond", unit: "% graduate science", scores: [{ model: "GLM-5.2", value: 91.2, who: "ours" }, { model: "GPT-5.5", value: 94.0, who: "openai" }] },
-  { name: "Text Arena, coding", unit: "Elo", note: "human preference", scores: [{ model: "GLM-5.2", value: 1593, who: "ours" }, { model: "Claude Fable 5", value: 1654, who: "anthropic" }] },
-  { name: "AIME 2026", unit: "% solved", scores: [{ model: "GLM-5.2", value: 99.2, who: "ours" }] },
+/* What Amazon publishes for Ergo on its model card. Its own runs; we have run none. */
+const ergoPublished: [string, string][] = [
+  ["Size", "1.1 trillion parameters, 55 billion active for any token"],
+  ["Context", "1M tokens in, up to 128K out"],
+  ["DeepSWE", "74.2% pass@1"],
+  ["FrontierSWE v2", "31.5"],
+  ["Terminal-Bench 4.0", "46.2% pass@1"],
+  ["License", "Amazon Ergo Open-Weights License"],
 ];
 const standardHeadToHead: Bench[] = [
   { name: "LMArena", unit: "Elo", note: "human preference, all models", scores: [{ model: "Gemma 4 31B", value: 1451, who: "ours" }, { model: "Claude Haiku 4.5", value: 1240, who: "anthropic" }] },
@@ -109,8 +78,8 @@ const whoColor: Record<Who, string> = {
 
 const beyondPrice: [string, string][] = [
   [
-    "No gate on what you may research or build.",
-    "A hosted frontier model decides what it will help with, and the vendor's policy sits between your people and the model. Claude Fable 5.1 ships with additional safety measures on dual-use capabilities, and the ungated variant is sold only to approved organizations. GLM-5.2 is open weights running in your tenancy: security research, red-team tooling, vulnerability analysis, chemistry, legal, whatever your business is, runs under your rule books, your approvals and your audit trail, with no provider-side classifier in the loop and no account to lose.",
+    "Your rule books, your approvals, your audit trail.",
+    "A hosted model's vendor policy sits between your people and the model, and the vendor can change the model or close the account. A model whose weights run in your tenancy answers to your own rule books, approvals and audit trail, within the license its maker published. There is no provider-side classifier in the loop and no account to lose.",
   ],
   [
     "Nothing leaves the tenancy.",
@@ -128,16 +97,16 @@ const beyondPrice: [string, string][] = [
 
 const whichClass: [string, string][] = [
   [
+    "Small and mid classes",
+    "A specialist model for one job: a support agent, an intake parser, a phone line. One small or mid-size card, built per deployment.",
+  ],
+  [
     "Flagship class",
-    "The default tenant. One H100-class card, a flat rate, and the cheapest private token on the market for the work most teams actually do all day.",
+    "The default. One H100-class card to itself and the model a whole team shares, for the work most teams do all day. It is the class tenants run today and the one with a measured cost per token.",
   ],
   [
     "Frontier class",
-    "For tenants whose hardest work must run on a frontier-grade model inside the tenancy: deep reasoning, long agentic runs, research the hosted models will not touch. Eight GPUs, one flat rate, no meter.",
-  ],
-  [
-    "Both",
-    "The flagship class as the floor and the frontier node for the hardest work, behind the same endpoint. Same platform, same agents, same front door.",
+    "For the hardest work that must stay inside the tenancy: deep reasoning, long agentic runs, whole document sets in one context. Eight GPUs as one service, beside the flagship, sized per deployment.",
   ],
 ];
 
@@ -145,13 +114,10 @@ const sources: { label: string; href: string }[] = [
   { label: "Anthropic API pricing", href: "https://www.anthropic.com/pricing" },
   { label: "OpenAI API pricing", href: "https://openai.com/api/pricing/" },
   { label: "Gemini API pricing", href: "https://ai.google.dev/gemini-api/docs/pricing" },
-  { label: "Z.ai GLM-5.2 pricing", href: "https://z.ai/model-api" },
   { label: "Gemma 4 31B hosted providers (Artificial Analysis)", href: "https://artificialanalysis.ai/models/gemma-4-31b/providers" },
-  { label: "GLM-5 on B200 and H200 with multi-token prediction (SemiAnalysis InferenceX)", href: "https://inferencex.semianalysis.com/blog/b200-glm5-nvfp4-vs-h200-fp8-3-6x-perf-per-dollar" },
-  { label: "GLM-5.2 serving recipe (SGLang docs)", href: "https://lmsysorg.mintlify.app/cookbook/autoregressive/GLM/GLM-5.2" },
-  { label: "GLM-5.2 benchmarks: SWE-bench Pro, MCP-Atlas, HLE, GPQA, AIME (apidog)", href: "https://apidog.com/blog/glm-5-2-benchmarks/" },
-  { label: "SWE-bench Verified and coding arena leaderboards (LM Council)", href: "https://lmcouncil.ai/benchmarks" },
-  { label: "SWE-bench Pro leaderboard (Morph)", href: "https://www.morphllm.com/swe-bench-pro" },
+  { label: "Amazon Ergo model card (Hugging Face)", href: "https://huggingface.co/Amazon-FMR/Ergo" },
+  { label: "Amazon Ergo serving recipe (SGLang docs)", href: "https://docs.sglang.io/cookbook/autoregressive/Amazon/Ergo" },
+  { label: "Amazon Ergo serving recipe (vLLM recipes)", href: "https://recipes.vllm.ai/Amazon-FMR/Ergo" },
   { label: "Gemma 4 31B vs Claude Haiku 4.5 (Artificial Analysis)", href: "https://artificialanalysis.ai/models/comparisons/gemma-4-31b-vs-claude-4-5-haiku-reasoning" },
   { label: "Gemma 4 benchmarks and arena Elo", href: "https://gemma4all.com/blog/gemma-4-benchmarks-performance" },
   { label: "Llama 4 Maverick (Artificial Analysis)", href: "https://artificialanalysis.ai/models/llama-4-maverick" },
@@ -236,21 +202,22 @@ export default function TokenomicsPage() {
             Tokenomics
           </div>
           <h1 className="text-4xl md:text-5xl font-bold tracking-tight max-w-4xl">
-            Two model classes, one flat rate each.
+            Four model classes, and what a token costs on the one we have measured.
           </h1>
           <p className="mt-5 text-lg max-w-3xl leading-relaxed text-[hsl(var(--brand-accent-fg))/0.9]">
-            A FlatClaw tenant pays for a node held warm, not for tokens. The flagship class turns one H100-class card
-            into output at about 66 cents per million tokens. The frontier class runs a frontier-grade open model on
-            eight GPUs inside the tenancy at about a dollar per million, a twentieth of frontier-lab list rates. Here
-            is the math, refreshed October 2026.
+            A FlatClaw customer pays its cloud provider for the GPU footprint of each model class it runs, not for
+            tokens. The flagship class turns one H100-class card into output at about 66 cents per million tokens on
+            the reference lane. The small and mid classes are built per deployment, and the frontier class now runs
+            Amazon Ergo, released in December 2026, which we have not yet measured. Here is the math for the
+            flagship, with the rate card of October 2026.
           </p>
         </div>
       </div>
 
       <Section
         eyebrow="01 · Ability and price"
-        title="Each class against the hosted models it competes with."
-        lede="October 2026 list prices per million output tokens, one table per class, next to published head-to-head results. The flagship class is priced with the cheapest hosted models and outscores the mid-tier ones; the frontier class is priced with the cheapest hosted models and plays in the frontier tier."
+        title="The flagship class against the hosted models it competes with."
+        lede="October 2026 list prices per million output tokens, next to published head-to-head results. The flagship class is priced with the cheapest hosted models and outscores the mid-tier ones. The frontier class has no figure of ours yet, so it has no row in a price table."
       >
         <div className="space-y-10">
           <div>
@@ -273,21 +240,22 @@ export default function TokenomicsPage() {
           </div>
 
           <div>
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--brand-primary))] mb-3">Frontier class · GLM-5.2</div>
-            <div className="grid lg:grid-cols-2 gap-8 items-start">
-              <PriceCard
-                title="Price, per 1M output tokens"
-                intro="The frontier-tier hosted models, and the same GLM-5.2 weights rented from a hosted API."
-                rows={frontierRates}
-              />
-              <BenchCard
-                title="Ability: GLM-5.2 against the frontier labs"
-                intro="Published head-to-head results. GLM-5.2 leads GPT-5.5 on real-world bug fixing and Humanity's Last Exam, ties Opus-class models on agentic tool use, and sits within a few points everywhere else."
-                ours="GLM-5.2, FlatClaw frontier class"
-                legend={["anthropic", "openai"]}
-                rows={frontierHeadToHead}
-                foot="Bars are drawn relative to the best score in each row. Figures as published by the labs and the LM Council and Morph leaderboards; see sources."
-              />
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--brand-primary))] mb-3">Frontier class · Amazon Ergo</div>
+            <div className="bg-[hsl(var(--fc-bg-surface))] rounded-xl ring-1 ring-[hsl(var(--fc-bg-tertiary))] p-6 shadow-sm max-w-3xl">
+              <p className="text-sm leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
+                Amazon released Ergo on December 1, 2026. These are the figures on its model card, from Amazon&apos;s own
+                runs. Amazon also says the model trails the strongest closed models on first-attempt accuracy. No
+                throughput is published for the eight-GPU nodes we size it on and we have not measured one, so we
+                publish no cost per token for this class yet.
+              </p>
+              <dl className="mt-4 grid sm:grid-cols-2 gap-x-8 gap-y-2 text-sm">
+                {ergoPublished.map(([k, v]) => (
+                  <div key={k} className="flex justify-between gap-4 border-b border-[hsl(var(--fc-bg-tertiary))] py-1.5">
+                    <dt className="text-[hsl(var(--fc-fg-muted))]">{k}</dt>
+                    <dd className="font-semibold text-right text-[hsl(var(--fc-fg-primary))]">{v}</dd>
+                  </div>
+                ))}
+              </dl>
             </div>
           </div>
         </div>
@@ -324,9 +292,9 @@ export default function TokenomicsPage() {
       </Section>
 
       <Section
-        eyebrow="02 · The two classes"
+        eyebrow="02 · The classes"
         title="What a token costs on each node."
-        lede="All-in figures: the GPU node, the control plane and the weights volume, at indicative list prices on our reference lane, the same classes on Azure, AWS and Google Cloud landing in the same band on reserved terms."
+        lede="All-in figures on our reference lane at list: the GPU node, the control plane and the weights volume. Other clouds price the same footprint differently, and the Builds page carries dated estimates for Azure and AWS. The small and mid classes are sized per deployment and have no measured figure yet."
         variant="soft"
       >
         <div className="bg-[hsl(var(--fc-bg-surface))] rounded-xl ring-1 ring-[hsl(var(--fc-bg-tertiary))] p-5 md:p-6 shadow-sm overflow-x-auto">
@@ -349,10 +317,9 @@ export default function TokenomicsPage() {
             </tbody>
           </table>
           <p className="mt-4 text-xs text-[hsl(var(--fc-fg-muted))] leading-relaxed">
-            Throughput references: Gemma 4 31B at FP8 on one H100 with SGLang, about 1,260 output tokens per second
-            aggregate at concurrency 128. GLM-5 with multi-token prediction as measured by SemiAnalysis InferenceX,
-            about 850 output tokens per second per H200 at FP8 and about 3,000 per B200 at NVFP4, eight of each per
-            node. It is the batched aggregate that pays the bill, which is what naive comparisons miss.
+            Throughput reference: Gemma 4 31B at FP8 on one H100 with SGLang, about 1,260 output tokens per second
+            aggregate at concurrency 128, with the node in use all month. It is the batched aggregate that pays the
+            bill. A node that is used less costs more per token.
           </p>
         </div>
 
@@ -368,10 +335,8 @@ export default function TokenomicsPage() {
           <div className="bg-[hsl(var(--brand-primary))/0.07] rounded-xl p-6 ring-1 ring-[hsl(var(--brand-primary))/0.25]">
             <h3 className="font-semibold text-base mb-2 text-[hsl(var(--brand-primary))]">Frontier class, in one line</h3>
             <p className="text-sm leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
-              About $1.04 per million output tokens on the H200 node, $0.54 on the B200 node. Against Opus 5.5 at
-              $20, GPT-5.5 at $30 and Fable 5.1 at $50 that is 19–93× cheaper for a model in the same tier, running
-              inside the tenancy, and a quarter to an eighth of what renting the same weights from Z.ai costs. The
-              fast node is both the cheaper token and the faster stream.
+              About $18,700 a month on the reference lane for eight H200s, or about $34,700 for eight B200s, to run
+              Amazon Ergo inside the tenancy. The cost per token waits for a measurement on those nodes.
             </p>
           </div>
         </div>
@@ -379,8 +344,8 @@ export default function TokenomicsPage() {
 
       <Section
         eyebrow="03 · Beyond price"
-        title="What the frontier class buys that a rate card cannot show."
-        lede="A frontier-grade model inside the tenancy is a different product from a frontier-grade API, even at the same price per token."
+        title="What a model inside the tenancy buys that a rate card cannot show."
+        lede="A model inside the tenancy is a different product from a hosted API, even at the same price per token."
       >
         <div className="grid md:grid-cols-2 gap-4">
           {beyondPrice.map(([k, v]) => (
@@ -409,7 +374,7 @@ export default function TokenomicsPage() {
         <p className="mt-8 text-base italic text-[hsl(var(--fc-fg-secondary))] max-w-3xl leading-relaxed">
           The numbers move as open weights improve, as serving stacks improve, as providers reprice, and as GPU rates
           change. We re-run the math quarterly and ship whichever shape is cheapest per resolved task. Rate card
-          refreshed October 8, 2026; hardware prices are live on the{" "}
+          refreshed October 8, 2026; hardware prices, with the date each was read, are on the{" "}
           <Link href="/builds" className="font-semibold not-italic text-[hsl(var(--brand-primary))] hover:text-[hsl(var(--brand-accent))]">builds page</Link>.
         </p>
         <div className="mt-8">

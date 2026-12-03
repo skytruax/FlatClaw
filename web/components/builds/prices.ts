@@ -1,11 +1,17 @@
 "use client";
 
 /**
- * Live Newegg prices for the Builds page. The static site has no server, so a
- * scheduled job (web/scripts/price-watch.mjs) writes /builds/prices.json and
- * /builds/price-history.json next to the page; this module fetches them with a
- * cache-busting query, recomputes on an interval, and derives the change since
- * the previous recorded price for each item.
+ * Dated prices for the Builds page. The static site has no server, so
+ * web/scripts/price-watch.mjs writes /builds/prices.json and
+ * /builds/price-history.json next to the page and this module fetches them.
+ *
+ * Two kinds of price live in the file, and each carries the date it was read:
+ *   items  hardware parts, read by a person at the retailer's page (the
+ *          retailer does not allow automated reads) and recorded with
+ *          `price-watch.mjs --record`;
+ *   cloud  each provider's published on-demand list price, read by the
+ *          scheduled job from the providers' own price APIs.
+ * Nothing here is "live": the page always shows the date beside the price.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -20,10 +26,18 @@ export interface PriceEntry {
   checkedAt: string | null;
   lastError?: string;
 }
+export interface CloudPrice {
+  hourly: number;
+  /** when this price was read from the provider's price list */
+  readAt: string;
+  source: string;
+}
 export interface PricesFile {
   updatedAt: string;
   source: string;
   items: Record<string, PriceEntry>;
+  /** on-demand list prices keyed like "azure:Standard_NC40ads_H100_v5:eastus"; absent in files written before December 2026 */
+  cloud?: Record<string, CloudPrice>;
 }
 export type History = Record<string, [number, number][]>;
 
@@ -93,6 +107,30 @@ export function priceDelta(points: [number, number][] | undefined, current: numb
 export function usd(n: number, cents = false): string {
   return n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: cents ? 2 : 0, minimumFractionDigits: cents ? 2 : 0 });
 }
+
+/** "October 14, 2026" for an ISO date or date-time; "no date" when there is none. */
+export function longDate(iso: string | null | undefined): string {
+  if (!iso) return "no date";
+  const d = new Date(iso.length === 10 ? `${iso}T12:00:00Z` : iso);
+  return d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+}
+
+/** Whole days between an ISO date and now. */
+export function ageDays(iso: string | null | undefined, now = Date.now()): number | null {
+  if (!iso) return null;
+  return Math.max(0, Math.floor((now - new Date(iso).getTime()) / 86_400_000));
+}
+
+/** The oldest and newest read dates among a set of entries. */
+export function readRange(entries: (PriceEntry | null | undefined)[]): { oldest: string; newest: string } | null {
+  const dates = entries.map((e) => e?.checkedAt).filter((d): d is string => !!d).sort();
+  return dates.length ? { oldest: dates[0], newest: dates[dates.length - 1] } : null;
+}
+
+/** A hardware price older than this many days is called out as old. */
+export const HARDWARE_STALE_DAYS = 30;
+/** A cloud list price older than this many days is called out as old (the job reads it daily). */
+export const CLOUD_STALE_DAYS = 7;
 
 export function relativeTime(iso: string | null | undefined, now = Date.now()): string {
   if (!iso) return "never";

@@ -7,7 +7,7 @@ import data from "@/data/builds.json";
 export const metadata: Metadata = {
   title: "Build recipes",
   description:
-    "What FlatClaw actually runs and what it costs: the flagship tenant on one H100, the control plane, the second-card question, the frontier class on eight H200s, and the local workstation — with live Newegg prices and cloud plans side by side.",
+    "A reference build for each FlatClaw model class, small, mid, flagship and frontier: the machine a customer buys and the cloud node that runs the same checkpoint, with dated prices and list-price estimates for Azure and AWS.",
   openGraph: { images: ["/builds/hero-share.jpg"] },
   twitter: { images: ["/builds/hero-share.jpg"] },
 };
@@ -20,11 +20,12 @@ export default function BuildsPage() {
         <div className="mx-auto max-w-6xl px-5 py-14 md:py-20 grid lg:grid-cols-[1.1fr_1fr] gap-10 items-center">
           <div>
             <div className="text-[11px] font-semibold uppercase tracking-widest text-[hsl(var(--brand-accent))] mb-3">Build recipes</div>
-            <h1 className="text-4xl md:text-5xl font-bold tracking-tight">What we actually run, and what it costs.</h1>
+            <h1 className="text-4xl md:text-5xl font-bold tracking-tight">A build for each model class, and what it costs.</h1>
             <p className="mt-5 text-lg max-w-2xl leading-relaxed text-[hsl(var(--brand-accent-fg))/0.9]">
-              Two model classes, each with a local build you can order today and the cloud node that runs the same checkpoint,
-              side by side. Parts carry live Newegg prices. Cloud nodes carry indicative list prices, the same class on Azure,
-              AWS, Google Cloud or our reference lane. The recipes are the configurations behind them and the lessons that came with them.
+              Four model classes, small, mid, flagship and frontier, each with the machine a customer buys and the cloud node
+              that runs the same checkpoint, side by side. Parts carry the price and the date it was read. Cloud nodes carry
+              the list price on our reference lane and dated estimates for Azure and AWS. The flagship class runs on tenants
+              today; each recipe says what we have run and what we have not.
             </p>
           </div>
           <div className="relative rounded-xl overflow-hidden ring-1 ring-white/10 shadow-2xl">
