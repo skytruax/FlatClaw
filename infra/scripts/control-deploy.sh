@@ -51,7 +51,7 @@ for i in $(seq 1 180); do
   STATUS=$(nf_api GET "/projects/$PROJECT/services/$SVC/build?perPage=10" | jqpy "next((b['status'] for b in d['data']['builds'] if b['id']=='$BUILD_ID'), 'UNKNOWN')")
   case "$STATUS" in
     SUCCESS) echo "  build succeeded"; break ;;
-    FAILED|ABORTED|CANCELLED|CRASHED) echo "  build $STATUS (read its log in the Northflank UI: $PROJECT, $SVC, Builds)"; exit 1 ;;
+    FAILURE|FAILED|ABORTED|CANCELLED|CRASHED) echo "  build $STATUS (read its log in the Northflank UI: $PROJECT, $SVC, Builds)"; exit 1 ;;
     *) printf '  %s… (%ds)\r' "$STATUS" $((i*10)); sleep 10 ;;
   esac
 done

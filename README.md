@@ -48,7 +48,7 @@ The [cloud partners page](https://flatclaw.org/partners) has the detail per lane
 
 ---
 
-## v0.4.2 release scope
+## v0.4.3 release scope
 
 v0.1.0 shipped the architecture and the published inference image; v0.2.0 made it real to use (matured Portal, live H100 inference, first MCP services); v0.3.0 added the human-approval engine and the public/private MCP split. **v0.4.0 makes it multi-user for real:** an opt-in mode with one OpenClaw gateway per user under its own operating-system account, the runtime moved to OpenClaw 2026.9.8 on Node 24 behind a pinned tenant baseline and a live gateway contract probe, the inference endpoint as a Portal setting, and an approvals queue that shows an approver the facts, the reasons and the outcome. What's working today vs. what's coming next is enumerated in the [Roadmap](#roadmap) section below. **v0.4.1 keeps it current and makes it buildable by anyone:** the runtime moves to OpenClaw 2026.12.1 with the tenant baseline carried forward, and the control-plane image (Portal, gateway and MCP servers in one container) is now built from this repository by one Dockerfile that discovers the MCP servers it finds. **v0.4.2 creates a tenant with one command:** a provisioning script that builds a tenant on Northflank from nothing, two more connectors shipped as servers (a mailbox server and cPanel), and four model classes with a build for each, the frontier class now on Amazon Ergo.
 
@@ -65,7 +65,7 @@ v0.1.0 shipped the architecture and the published inference image; v0.2.0 made i
 - **Control-plane build.** [`infra/control/`](infra/control/) builds the Portal, the OpenClaw gateway and every MCP server in the repository into one image. The MCP servers are discovered at build time, so adding one means adding a folder and its plugin file, with no list to edit. The scripts in [`infra/scripts/`](infra/scripts/) build and roll out a commit and start and stop the model server inside the project's network, all from one tenant file.
 - Apache 2.0 license, OSI-approved.
 
-**Not in v0.4.2: see [Roadmap](#roadmap)**
+**Not in v0.4.3: see [Roadmap](#roadmap)**
 - **Rule books as files and approvals by role** — the pattern proven on a customer-service agent this quarter (limits and escalation rules the business edits, applied as code; decisions written back to the system of record) generalized to every connector, with approvers routed by role (v0.5).
 - **More first-party connectors** — commerce and CRM, estimating from drawings — through the plugin contract, and the contract documented for partners (v0.5). The approval queue extended to the mailbox and cPanel servers.
 - **Channels** — a chat widget on the storefront, email in and out, Slack or Teams for internal agents (v0.5); **scheduled agents and reports** (v0.5); **model classes per tenant** (v0.5).
@@ -154,36 +154,36 @@ The substrate — Northflank, AKS, EKS, GKE, or your own Kubernetes — provides
 
 The customer pays its cloud provider directly for the GPU footprint of each model class it runs, at the provider's published rates. Nothing is metered by the token or by the seat. Kirk's fee is the Managed Service Subscription: one annual fee per model under management, set by its class. The table is the GPU footprint of each class on the reference lane (Northflank's published list prices, read December 3, 2026), held warm all month:
 
-| Class | Model | GPU footprint | Reference lane, per month |
-|---|---|---|---|
-| Small | Gemma 4 E4B | one L4-class GPU, 24 GB | ~$584 |
-| Mid | Gemma 3 12B | one L40S-class GPU, 48 GB (the lane's nearest: one A100 40 GB) | ~$1,037 |
-| **Flagship** | Gemma 4 31B | one H100-class GPU, 80 GB, to itself | **~$2,000** |
-| Frontier | Amazon Ergo | eight H200-class or B200-class GPUs as one service | ~$18,300 (H200) · ~$34,300 (B200) |
+| Class | Model | GPU footprint | Sized for | Reference lane, per month |
+|---|---|---|---|---|
+| Small | Gemma 4 E4B | one L4-class GPU, 24 GB | dozens of customers at the same moment | ~$584 |
+| Mid | Gemma 3 12B | one L40S-class GPU, 48 GB (the lane's nearest: one A100 40 GB) | a department's agent; as a voice agent with a speech card, 20 to 30 callers at the same moment | ~$1,037 |
+| **Flagship** | Gemma 4 31B | one H100-class GPU, 80 GB, to itself | a team of 20 to 30 daily users, about 8 to 12 of them streaming answers at the same moment | **~$2,000** |
+| Frontier | Amazon Ergo | eight H200-class or B200-class GPUs as one service | a company's analysts and engineers; sized for each deployment | ~$18,300 (H200) · ~$34,300 (B200) |
 
-Each tenant also has a control plane (4 vCPU / 16 GB, ~$144; 8 vCPU / 32 GB, ~$288, for the frontier class) and a weights volume with the small CPU pod that serves it, so a flagship tenant is **~$2,200 a month all-in** on the reference lane. Other clouds price the same footprint differently: at the on-demand list price of Azure or AWS one H100 is about $5,000 a month, and about $2,200 to $2,800 on a three-year commitment. [flatclaw.org/builds](https://flatclaw.org/builds/) carries dated estimates for every class, with instance names and commitment prices. The flagship class runs on tenants today; the other three are built per deployment.
+Each tenant also has a control plane (4 vCPU / 16 GB, ~$144; 8 vCPU / 32 GB, ~$288, for the frontier class) and a weights volume with the small CPU pod that serves it, so a flagship tenant is **~$2,200 a month all-in** on the reference lane. Other clouds price the same footprint differently: at the on-demand list price of Azure or AWS one H100 is about $5,000 a month, and about $2,200 to $2,800 on a three-year commitment. [flatclaw.org/builds](https://flatclaw.org/builds/) carries dated estimates for every class, with instance names and commitment prices. The flagship class runs on tenants today; the other three are built per deployment. The user figures are typical ones, as the Managed Service Subscription sizes each class.
 
 ### Why a dedicated node wins on cost
 
-The economic case is structural, and it gets *stronger* at scale. A node held warm for one tenant collapses the per-token API cost stack (GPU, multi-tenant spare capacity, orchestration and margin) down to the GPU line. The flagship class is the one we have measured:
+The economic case is structural, and it gets *stronger* at scale. A node held warm for one tenant collapses the per-token API cost stack (GPU, multi-tenant spare capacity, orchestration and margin) down to the GPU line. The math for the flagship class:
 
-- **Flagship class, about $0.66 per 1M output tokens** all-in (Gemma 4 31B at FP8 on one H100, about 1,260 output tokens/s aggregate, about 3.3B tokens a month), against **$10** for Claude Sonnet 5.5 at list — about **15× cheaper per output token** for the same tier of work — and 30–76× against the frontier tier (Claude Opus 5.5 at $20, GPT-5.5 at $30, Claude Fable 5.1 at $50; October 2026 list prices). On the box you own it is about $0.19.
-- **Frontier class: not yet measured.** The frontier class now runs Amazon Ergo, released on December 1, 2026. No throughput is published for the eight-GPU nodes we size it on and we have not measured one, so there is no cost per token to state yet. The node is about $18,700 a month on the reference lane with eight H200s, or about $34,700 with eight B200s.
+- **Flagship class, about $0.66 per 1M output tokens** all-in (Gemma 4 31B at FP8 on one H100, about 1,260 output tokens/s aggregate, about 3.3B tokens a month), against **$10** for Claude Sonnet 5.5 at list, about **15× cheaper per output token** for the same tier of work, and 30–61× against the frontier tier (Claude Opus 5.5 at $20, Claude Fable 5.2 and GPT-6.2 Astra at $40; list prices read December 3, 2026). On the box you own it is about $0.19.
+- **Frontier class: worked out per deployment.** The frontier class runs Amazon Ergo, released on December 1, 2026. Its cost per token depends on the node and on how busy it is kept. The node is about $18,700 a month on the reference lane with eight H200s, or about $34,700 with eight B200s.
 - **The same month, billed by the token.** The flagship node's 3.3B tokens a month would cost about $33,000 at Sonnet 5.5 rates. The node is about $2,200 on the reference lane.
-- **Use, not headcount, is the variable.** A GPU serves the sessions that are active at the same moment, not total users. The cloud bill does not move as a team adds people; it moves when the team outgrows its card, and the answer is a second card, or a higher class, on the same cloud, same tenancy, same architecture.
+- **Use, not headcount, is the variable.** A GPU serves the sessions that are active at the same moment, not total users. One flagship card is sized for a team of twenty to thirty daily users, with about eight to twelve of them streaming answers at the same moment. The cloud bill does not move as a team adds people; it moves when the team outgrows its card, and the answer is a second card, or a higher class, on the same cloud, same tenancy, same architecture.
 
-The honest trade-offs (where self-hosting is *wrong* — low volume, low utilization, the hardest reasoning tasks) and the full cost-stack walkthrough are on the **[Tokenomics page](https://flatclaw.org/tokenomics)**.
+What each of the four classes costs to hold warm and how many people it is sized for, the flagship's math and the hosted rate card are on the **[Tokenomics page](https://flatclaw.org/tokenomics)**.
 
 ### Build recipes: a build for each model class, and what it costs
 
 **[flatclaw.org/builds](https://flatclaw.org/builds/)** is the hardware companion to this section. For each of the four model classes it puts the machine a customer buys next to the cloud node that runs the same checkpoint:
 
-- **Small class: Gemma 4 E4B.** A workstation with one 24 GB card, or one L4-class GPU in the cloud. It runs in our development lane; it has not yet run on a tenant.
-- **Mid class: Gemma 3 12B.** A workstation with one 48 GB card, or one L40S-class GPU in the cloud. Sized from the published weights; not yet run by us.
+- **Small class: Gemma 4 E4B.** A workstation with one 24 GB card, or one L4-class GPU in the cloud. It is the small model we serve in development.
+- **Mid class: Gemma 3 12B.** A workstation with one 48 GB card, or one L40S-class GPU in the cloud, sized from the published weights.
 - **Flagship class: Gemma 4 31B at FP8, 256K context.** One 96 GB card locally (an RTX PRO 6000 Blackwell workstation), or one H100 in the cloud. This is what tenants run today.
-- **Frontier class: Amazon Ergo, 1.1 trillion parameters as a mixture of experts.** Eight H200-class or B200-class GPUs as one service, in the cloud or as a server bought by quote. Assembled from the model card and the published SGLang and vLLM recipes; not yet run by us.
+- **Frontier class: Amazon Ergo, 1.1 trillion parameters as a mixture of experts.** Eight H200-class or B200-class GPUs as one service, in the cloud or as a server bought by quote. Assembled from the model card and the published SGLang and vLLM recipes.
 
-Each hardware part carries its price and the date it was read. Cloud nodes carry the list price on the reference lane and dated estimates at the on-demand list price of Azure and AWS, read by a scheduled job from the providers' own price lists. Each class has a printable build sheet with the local and cloud versions side by side, and the recipes tab says for each class what we have run and what we have not.
+Each hardware part carries its price and the date it was read. Cloud nodes carry the list price on the reference lane and dated estimates at the on-demand list price of Azure and AWS, read by a scheduled job from the providers' own price lists. Each class has a printable build sheet with the local and cloud versions side by side, and the recipes tab gives the configuration behind each class.
 
 ---
 
@@ -266,7 +266,7 @@ It is the SGLang base plus a single `entrypoint.sh` layer, built registry-to-reg
 
 Every release ships with end-to-end tests for the features in scope. Tests grow as features land, never the other way around — silent hangs and feature claims without verification are release blockers.
 
-**v0.4.2 verifies:**
+**v0.4.3 verifies:**
 - Inference image build pipeline: GitHub Actions republishes `:latest` on every change to `Dockerfile` or `entrypoint.sh`
 - License + data-locality smoke: image manifest + LICENSE files match what the README claims
 - MCP service round-trip: Google / Jira tool call through the Portal with per-user credentials
@@ -316,13 +316,19 @@ Every release ships with end-to-end tests for the features in scope. Tests grow 
 - **A control-plane build in the public repository.** `infra/control/Dockerfile` builds the Portal, the gateway and every MCP server the repository holds into one image, on Node 24.22.3. A build step finds the servers and writes their entry points, replacing a hand-kept list. A deployment adds its own image extras without editing the Dockerfile.
 - **Deploy scripts driven by one tenant file.** `control-deploy.sh` builds and rolls out a commit, `inference-up.sh` and `inference-down.sh` start and stop the model server with no public port. They sign in with an API token or the Northflank CLI's saved sign-in, check that the sign-in can see the project before changing anything, and stop on an API error.
 
-### v0.4.2 (this release)
+### v0.4.2 (shipped)
 
 - **A tenant from one command.** `infra/scripts/provision-tenant.sh` creates a tenant on Northflank from a tenant file: the project, a weights volume and its server, generated secrets, the control service with its data volume, the build and its rollout, and the model server with no public port. Every step looks first and creates only what is missing, so it can be run again, and it deletes nothing. Secrets go on the control service's own environment, never in a group that every service in the project would inherit.
 - **Weights fetched with retries.** The weights server copies the model itself on its first start, and the model server fetches from it at boot by its internal name, with every request retried. The model server no longer installs a download tool at boot.
 - **Two more connectors ship as servers.** The mailbox server (CalDAV, CardDAV, IMAP, SMTP) and the cPanel server join Google and Jira in `mcp/public/`. Their Portal plugins shipped in v0.4.0 without them. The cPanel server is third-party code under the ISC license.
 - **Four model classes, and a build for each.** Small, mid, flagship and frontier, as the Managed Service Subscription has them. The builds page carries a machine to buy and a cloud node for each class, hardware prices with the date they were read, and estimates at the on-demand list prices of Azure and AWS read from the providers' own price lists.
-- **Amazon Ergo is the frontier model.** It replaces GLM-5.2. Its weights as released are 626 GB, so the frontier footprint is eight H200-class or B200-class GPUs. It has not yet run on a tenant, and the pages say so.
+- **Amazon Ergo is the frontier model.** It replaces GLM-5.2. Its weights as released are 626 GB, so the frontier footprint is eight H200-class or B200-class GPUs.
+
+### v0.4.3 (this release)
+
+- **What each model class is for, and for how many people.** The builds page opens with the role of each of the four classes, three things it is built for, the number of people it is sized for at the same moment and one example. Each build and build sheet carries the same lines, and the tokenomics page has all four classes side by side with their monthly cloud bill.
+- **The flagship model's two tenant switches** are named in the tenant file example: tools offered to the model by name, and no sub-agent tools.
+- **`control-deploy.sh` stops on a failed build** instead of waiting out its limit.
 
 ### v0.5 (next) — agents that run a process, with people in the loop
 

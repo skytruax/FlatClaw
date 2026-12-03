@@ -1,9 +1,10 @@
 const milestones = [
   {
-    version: "v0.4.2",
+    version: "v0.4.3",
     status: "This release",
     points: [
-      "A tenant from one command: a provisioning script creates the project, the weights volume and its server, generated secrets, the control service, the build and the model server, and can be run again after a failure",
+      "What each model class is for: the builds page opens with the role of each class, what it is built for and an example, and each build sheet carries the same list",
+      "A tenant from one command (since v0.4.2): a provisioning script creates the project, the weights volume and its server, generated secrets, the control service, the build and the model server, and can be run again after a failure",
       "Two more connectors ship as servers: a mailbox server (CalDAV, CardDAV, IMAP, SMTP) and cPanel hosting join Google and Jira",
       "Four model classes with a build for each: small, mid, flagship and frontier, with dated hardware prices and estimates at the list prices of Azure and AWS",
       "Amazon Ergo as the frontier model, on eight H200-class or B200-class GPUs",

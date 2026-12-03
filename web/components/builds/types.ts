@@ -65,6 +65,8 @@ export interface Build {
   klass: string;
   title: string;
   subtitle: string;
+  /** What the class is for and how many people it is sized for at the same moment, in the Managed Service Subscription's words. */
+  use?: { band: string; role: string; for: string[]; users: string; example: string };
   model: Record<string, string>;
   glance: { v: string; l: string }[];
   quantLadder?: { tier: string; footprint: string; fits: string }[];

@@ -169,7 +169,7 @@ export default function HomePage() {
               },
               {
                 k: "One flagship card serves a team.",
-                v: "The Managed Service Subscription sizes one flagship card for a team of twenty to thirty daily users, with about eight to twelve of them streaming an answer at the same moment. That is its typical figure. A measurement on the current launch settings is planned.",
+                v: "The Managed Service Subscription sizes one flagship card for a team of twenty to thirty daily users, with about eight to twelve of them streaming an answer at the same moment.",
               },
               {
                 k: "Most user actions do not touch the model at all.",

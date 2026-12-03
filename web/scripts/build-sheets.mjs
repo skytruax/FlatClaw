@@ -256,6 +256,8 @@ function sheetFor(build) {
   const blocks = [];
   blocks.push(blk(`<div class="eyebrow">${esc(build.klass)}</div><h1>${esc(title)}</h1>
 <p class="deck">${esc(build.subtitle)} <b>Model:</b> ${esc(build.model.name)} · ${esc(build.model.params)} · ${esc(build.model.license)} · ${esc(build.model.context)} · ${esc(build.model.footprint)}.</p>
+${build.use ? `<p class="deck"><b>Built for:</b> ${build.use.for.map((f) => esc(f)).join("; ")}.</p>
+<p class="deck"><b>Sized for:</b> ${esc(build.use.users)}</p>` : ""}
 <div class="glance">${build.glance.map((g) => `<div class="gc"><div class="v">${esc(g.v)}</div><div class="l">${esc(g.l)}</div></div>`).join("")}</div>
 <div class="vs"><div class="side"><div class="k">Local · bought once</div><div class="n">${local.total}</div><div class="d">${localLine}</div></div>
 <div class="side cloud"><div class="k">Cloud · held warm all month</div><div class="n">${usd(gpuNode.monthlyWarm)}<small>/mo</small></div><div class="d">${esc(gpuNode.name)}, ${esc(gpuNode.spec)}, on the reference lane at list. Azure and AWS estimates are in the cloud section.</div></div></div>`));

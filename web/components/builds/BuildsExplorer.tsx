@@ -18,7 +18,7 @@ export function BuildsExplorer({ data }: { data: BuildsData }) {
         <div className="mx-auto max-w-6xl flex flex-wrap items-center gap-x-2 gap-y-3">
           <div className="flex w-full gap-2 sm:w-auto">
             <TabButton active={tab === "references"} onClick={() => go("references")} icon={<Cpu className="w-4 h-4" />} label="Local and cloud references" short="References" sub="parts, dated prices, cloud estimates, side by side" />
-            <TabButton active={tab === "recipes"} onClick={() => go("recipes")} icon={<Server className="w-4 h-4" />} label="Build recipes" short="Recipes" sub="one per model class, and what we have run" />
+            <TabButton active={tab === "recipes"} onClick={() => go("recipes")} icon={<Server className="w-4 h-4" />} label="Build recipes" short="Recipes" sub="one per model class" />
           </div>
           <div className="order-first w-full md:order-none md:w-auto md:ml-auto">
             <PriceStatus live={live} cloudRead={data.builds[0]?.cloud.estimates?.read ?? null} />
@@ -198,6 +198,20 @@ function BuildSheet({ build, live }: { build: Build; live: LivePrices }) {
       <div className="text-[11px] font-semibold uppercase tracking-widest text-[hsl(var(--brand-primary))]">{build.klass}</div>
       <h2 className="mt-1 text-2xl md:text-3xl font-bold tracking-tight text-[hsl(var(--fc-fg-primary))]">{build.title}</h2>
       <p className="mt-2 max-w-3xl text-[hsl(var(--fc-fg-secondary))] leading-relaxed">{build.subtitle}</p>
+      {build.use ? (
+        <div className="mt-4 max-w-3xl rounded-lg border-l-4 border-[hsl(var(--brand-accent))] bg-[hsl(var(--fc-bg-surface))] px-4 py-3">
+          <div className="text-[11px] font-semibold uppercase tracking-widest text-[hsl(var(--fc-fg-muted))]">Built for</div>
+          <ul className="mt-1.5 space-y-1 text-sm text-[hsl(var(--fc-fg-primary))]">
+            {build.use.for.map((f) => (
+              <li key={f} className="flex gap-2"><span aria-hidden className="text-[hsl(var(--brand-accent))]">•</span><span>{f}</span></li>
+            ))}
+          </ul>
+          <div className="mt-3 text-[11px] font-semibold uppercase tracking-widest text-[hsl(var(--fc-fg-muted))]">Sized for</div>
+          <p className="mt-1.5 text-sm text-[hsl(var(--fc-fg-primary))]">{build.use.users}</p>
+          <div className="mt-3 text-[11px] font-semibold uppercase tracking-widest text-[hsl(var(--fc-fg-muted))]">In practice</div>
+          <p className="mt-1.5 text-sm text-[hsl(var(--fc-fg-secondary))]">{build.use.example}</p>
+        </div>
+      ) : null}
 
       <div className="mt-5 grid grid-cols-2 sm:grid-cols-5 gap-px bg-[hsl(var(--brand-primary))] rounded-xl overflow-hidden">
         {build.glance.map((g) => (

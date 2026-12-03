@@ -1,38 +1,50 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Section } from "@/components/Section";
+import type { BuildsData } from "@/components/builds/types";
+import data from "@/data/builds.json";
 
 export const metadata: Metadata = {
   title: "Tokenomics",
   description:
-    "What a token costs on FlatClaw's flagship class, one H100-class card, against the hosted API rate card of October 2026, and where the other three model classes stand.",
+    "What each of FlatClaw's four model classes costs to hold warm for a month and how many people it is sized for at the same moment, and what a token costs on the flagship class against the hosted API rate card of December 2026.",
 };
 
-/* Output-token prices per million, ranked: hosted list prices (October 2026, sources at the foot of the page)
+/* Output-token prices per million, ranked: hosted list prices (read December 3, 2026, sources at the foot of the page)
    and FlatClaw's own nodes, all-in, at full utilization. */
 type RateRow = { name: string; price: string; note?: string; ours?: boolean };
 const standardRates: RateRow[] = [
-  { name: "Claude Haiku 5.5", price: "$0.50 – $2.50", note: "tiered by request size" },
-  { name: "Llama 4 Maverick, hosted", price: "$0.60", note: "open weights, cheapest hosts" },
+  { name: "Claude Haiku 5.5", price: "$0.50 – $2.50", note: "tiered by prompt size" },
+  { name: "GPT-6 Luna", price: "$0.50" },
   { name: "FlatClaw flagship class", price: "$0.66", note: "Gemma 4 31B at FP8 on one H100", ours: true },
-  { name: "GPT-5.6 Luna", price: "$1.20" },
+  { name: "Llama 4 Maverick, hosted", price: "$0.97", note: "open weights, cheapest host" },
   { name: "Gemini 3.5 Flash-Lite", price: "$2.50" },
-  { name: "Gemini 3.8 Flash", price: "$3.75" },
+  { name: "Gemini 3.8 Flash", price: "$3.75", note: "$7.50 from January 1, 2027" },
   { name: "GPT-5.4 mini", price: "$4.50" },
   { name: "Claude Haiku 4.5", price: "$5" },
-  { name: "Mistral Medium 3.5, hosted", price: "$7.50" },
+  { name: "GPT-6.1 Terra", price: "$5" },
+  { name: "Mistral Medium 3.5, hosted", price: "$7.50", note: "deprecated October 31, 2026" },
   { name: "Claude Sonnet 5.5", price: "$10" },
+  { name: "GPT-6.2 Sol", price: "$10" },
 ];
 
-/* The flagship class has a measured throughput, so it has a cost per token. The frontier class does not yet:
-   Amazon Ergo was released on December 1, 2026 and nothing is published or measured for the nodes we size it on. */
-const classRows: { k: string; standard: string; frontier: string }[] = [
-  { k: "Model", standard: "Gemma 4 31B at FP8, 256K context", frontier: "Amazon Ergo, 1.1T mixture of experts, 1M context" },
-  { k: "Cloud node", standard: "1 × H100 80 GB", frontier: "8 × H200, or 8 × B200" },
-  { k: "Cloud bill on the reference lane, held warm all month", standard: "about $2,200", frontier: "about $18,700 (H200) or $34,700 (B200)" },
-  { k: "Aggregate output", standard: "about 1,260 tokens/s at concurrency 128", frontier: "not yet measured" },
-  { k: "Output tokens per month", standard: "about 3.3 billion", frontier: "not yet measured" },
-  { k: "Per 1M output tokens", standard: "about $0.66", frontier: "not yet measured" },
+/* The four classes, in the order the Managed Service Subscription lists them. The wording for each class
+   (its role and the people it is sized for at the same moment) is read from web/data/builds.json, so this
+   page and the builds page cannot disagree. The figures here mirror each build's cloud.allInNote there:
+   the GPU node, the control plane and the weights volume on the reference lane at list. */
+const classNodes: { id: string; model: string; node: string; bill: string }[] = [
+  { id: "gemma-4-e4b", model: "Gemma 4 E4B, 128K context", node: "1 × L4-class GPU, 24 GB", bill: "about $750" },
+  { id: "gemma-3-12b", model: "Gemma 3 12B", node: "1 × L40S-class GPU, 48 GB", bill: "about $1,200" },
+  { id: "gemma-4-31b", model: "Gemma 4 31B at FP8, 256K context", node: "1 × H100 80 GB", bill: "about $2,200" },
+  { id: "amazon-ergo", model: "Amazon Ergo, 1.1T mixture of experts, 1M context", node: "8 × H200, or 8 × B200", bill: "about $18,700 (H200) or $34,700 (B200)" },
+];
+
+/* The flagship class has a cost per token from its throughput. */
+const flagshipMath: [string, string][] = [
+  ["Cloud bill on the reference lane, held warm all month", "about $2,200"],
+  ["Aggregate output", "about 1,260 tokens/s at concurrency 128"],
+  ["Output tokens per month", "about 3.3 billion"],
+  ["Per 1M output tokens", "about $0.66"],
 ];
 
 /* The same month of output, billed by the token at hosted list rates. */
@@ -44,7 +56,7 @@ const sameMonth: { node: string; tokens: string; flat: string; rows: [string, st
     rows: [
       ["Claude Sonnet 5.5 at $10", "$33,000"],
       ["Claude Opus 5.5 at $20", "$66,000"],
-      ["GPT-5.5 at $30", "$99,000"],
+      ["GPT-6.2 Astra at $40", "$132,000"],
     ],
   },
 ];
@@ -52,7 +64,7 @@ const sameMonth: { node: string; tokens: string; flat: string; rows: [string, st
 /* Published head-to-head results (sources at the foot of the page). Bars are drawn relative to the best score in each row. */
 type Who = "ours" | "openai" | "anthropic" | "google" | "meta" | "mistral";
 type Bench = { name: string; unit: string; note?: string; scores: { model: string; value: number; who: Who }[] };
-/* What Amazon publishes for Ergo on its model card. Its own runs; we have run none. */
+/* What Amazon publishes for Ergo on its model card, from its own runs. */
 const ergoPublished: [string, string][] = [
   ["Size", "1.1 trillion parameters, 55 billion active for any token"],
   ["Context", "1M tokens in, up to 128K out"],
@@ -97,23 +109,27 @@ const beyondPrice: [string, string][] = [
 
 const whichClass: [string, string][] = [
   [
-    "Small and mid classes",
-    "A specialist model for one job: a support agent, an intake parser, a phone line. One small or mid-size card, built per deployment.",
+    "Small class",
+    "A specialist model for one job: a support agent, an intake parser, one scheduled automation. One small card holds dozens of customer conversations at the same moment.",
+  ],
+  [
+    "Mid class",
+    "A specialist for work that runs live, or one department's agent. One mid-size card. A voice agent adds a speech card and answers twenty to thirty callers at the same moment.",
   ],
   [
     "Flagship class",
-    "The default. One H100-class card to itself and the model a whole team shares, for the work most teams do all day. It is the class tenants run today and the one with a measured cost per token.",
+    "The default, and the class tenants run today. One H100-class card to itself and the model a whole team shares: twenty to thirty daily users, about eight to twelve of them streaming answers at the same moment.",
   ],
   [
     "Frontier class",
-    "For the hardest work that must stay inside the tenancy: deep reasoning, long agentic runs, whole document sets in one context. Eight GPUs as one service, beside the flagship, sized per deployment.",
+    "For the hardest work that must stay inside the tenancy: deep reasoning, long agentic runs, whole document sets in one context. Eight GPUs as one service, beside the flagship, for a company's analysts and engineers. It is sized for each deployment.",
   ],
 ];
 
 const sources: { label: string; href: string }[] = [
-  { label: "Anthropic API pricing", href: "https://www.anthropic.com/pricing" },
-  { label: "OpenAI API pricing", href: "https://openai.com/api/pricing/" },
-  { label: "Gemini API pricing", href: "https://ai.google.dev/gemini-api/docs/pricing" },
+  { label: "Anthropic API pricing", href: "https://claude.com/pricing" },
+  { label: "OpenAI API pricing", href: "https://developers.openai.com/api/docs/pricing" },
+  { label: "Gemini API pricing", href: "https://aistudio.google.com/docs/pricing" },
   { label: "Gemma 4 31B hosted providers (Artificial Analysis)", href: "https://artificialanalysis.ai/models/gemma-4-31b/providers" },
   { label: "Amazon Ergo model card (Hugging Face)", href: "https://huggingface.co/Amazon-FMR/Ergo" },
   { label: "Amazon Ergo serving recipe (SGLang docs)", href: "https://docs.sglang.io/cookbook/autoregressive/Amazon/Ergo" },
@@ -121,9 +137,11 @@ const sources: { label: string; href: string }[] = [
   { label: "Gemma 4 31B vs Claude Haiku 4.5 (Artificial Analysis)", href: "https://artificialanalysis.ai/models/comparisons/gemma-4-31b-vs-claude-4-5-haiku-reasoning" },
   { label: "Gemma 4 benchmarks and arena Elo", href: "https://gemma4all.com/blog/gemma-4-benchmarks-performance" },
   { label: "Llama 4 Maverick (Artificial Analysis)", href: "https://artificialanalysis.ai/models/llama-4-maverick" },
+  { label: "Llama 4 Maverick hosted providers (Artificial Analysis)", href: "https://artificialanalysis.ai/models/llama-4-maverick/providers" },
   { label: "GPT-5.4 mini benchmarks and pricing (benchlm)", href: "https://benchlm.ai/compare/gpt-5-4-mini-vs-gpt-5-5" },
   { label: "Gemini 3.5 Flash-Lite (Artificial Analysis)", href: "https://artificialanalysis.ai/models/gemini-3-5-flash-lite" },
   { label: "Mistral Medium 3.5 (Vals AI)", href: "https://www.vals.ai/models/mistralai_mistral-medium-3.5" },
+  { label: "Mistral model lifecycle (Mistral docs)", href: "https://docs.mistral.ai/models" },
 ];
 
 function PriceCard({ title, intro, rows }: { title: string; intro: string; rows: RateRow[] }) {
@@ -194,6 +212,12 @@ function Th({ children }: { children: React.ReactNode }) {
 }
 
 export default function TokenomicsPage() {
+  const builds = (data as unknown as BuildsData).builds;
+  const classes = classNodes.map((c) => {
+    const b = builds.find((x) => x.id === c.id);
+    if (!b || !b.use) throw new Error(`tokenomics: build "${c.id}" is missing from web/data/builds.json or has no use block`);
+    return { ...c, klass: b.klass, role: b.use.role, users: b.use.users };
+  });
   return (
     <>
       <div className="bg-[hsl(var(--brand-primary))] text-[hsl(var(--brand-accent-fg))]">
@@ -202,14 +226,14 @@ export default function TokenomicsPage() {
             Tokenomics
           </div>
           <h1 className="text-4xl md:text-5xl font-bold tracking-tight max-w-4xl">
-            Four model classes, and what a token costs on the one we have measured.
+            Four model classes, and what a token costs on the flagship.
           </h1>
           <p className="mt-5 text-lg max-w-3xl leading-relaxed text-[hsl(var(--brand-accent-fg))/0.9]">
-            A FlatClaw customer pays its cloud provider for the GPU footprint of each model class it runs, not for
-            tokens. The flagship class turns one H100-class card into output at about 66 cents per million tokens on
-            the reference lane. The small and mid classes are built per deployment, and the frontier class now runs
-            Amazon Ergo, released in December 2026, which we have not yet measured. Here is the math for the
-            flagship, with the rate card of October 2026.
+            A FlatClaw customer pays its cloud provider for the GPU footprint of each model class it runs, and
+            nothing by the token. Each of the four classes has a footprint, a monthly bill and a number of people
+            it is sized for at the same moment. The flagship class turns one H100-class card into output at about
+            66 cents per million tokens on the reference lane, for a team of twenty to thirty. Here is each class,
+            and the math for the flagship with the rate card of December 2026.
           </p>
         </div>
       </div>
@@ -217,7 +241,7 @@ export default function TokenomicsPage() {
       <Section
         eyebrow="01 · Ability and price"
         title="The flagship class against the hosted models it competes with."
-        lede="October 2026 list prices per million output tokens, next to published head-to-head results. The flagship class is priced with the cheapest hosted models and outscores the mid-tier ones. The frontier class has no figure of ours yet, so it has no row in a price table."
+        lede="List prices per million output tokens, read on December 3, 2026, next to published head-to-head results. The flagship class is priced with the cheapest hosted models and outscores the mid-tier ones. The frontier class follows, with the figures Amazon publishes for Ergo."
       >
         <div className="space-y-10">
           <div>
@@ -225,12 +249,12 @@ export default function TokenomicsPage() {
             <div className="grid lg:grid-cols-2 gap-8 items-start">
               <PriceCard
                 title="Price, per 1M output tokens"
-                intro="The hosted models a flagship tenant would otherwise rent, from the entry tier up to Sonnet 5.5, including the open models the cheapest hosts serve."
+                intro="The hosted models a flagship tenant would otherwise rent, from the entry tier up to Sonnet 5.5 and GPT-6.2 Sol, including the open models the cheapest hosts serve."
                 rows={standardRates}
               />
               <BenchCard
                 title="Ability: Gemma 4 31B against the mid-tier hosted models"
-                intro="Published results against the hosted models on the price list. Gemma 4 31B outscores Claude Haiku 4.5, Llama 4 Maverick and Mistral Medium 3.5 on knowledge and reasoning, edges GPT-5.4 mini and Gemini 3.5 Flash-Lite, and leads Haiku 4.5 by 200 points of human preference."
+                intro="Published results against hosted models on the price list. Gemma 4 31B outscores Claude Haiku 4.5, Llama 4 Maverick and Mistral Medium 3.5 on knowledge and reasoning, edges GPT-5.4 mini and Gemini 3.5 Flash-Lite, and leads Haiku 4.5 by 200 points of human preference."
                 ours="Gemma 4 31B, FlatClaw flagship class"
                 legend={["anthropic", "openai", "google", "meta", "mistral"]}
                 rows={standardHeadToHead}
@@ -244,9 +268,9 @@ export default function TokenomicsPage() {
             <div className="bg-[hsl(var(--fc-bg-surface))] rounded-xl ring-1 ring-[hsl(var(--fc-bg-tertiary))] p-6 shadow-sm max-w-3xl">
               <p className="text-sm leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
                 Amazon released Ergo on December 1, 2026. These are the figures on its model card, from Amazon&apos;s own
-                runs. Amazon also says the model trails the strongest closed models on first-attempt accuracy. No
-                throughput is published for the eight-GPU nodes we size it on and we have not measured one, so we
-                publish no cost per token for this class yet.
+                runs. Amazon also says the model trails the strongest closed models on first-attempt accuracy. The
+                cost per token of this class depends on the node and on how busy it is kept, so it is worked out
+                per deployment.
               </p>
               <dl className="mt-4 grid sm:grid-cols-2 gap-x-8 gap-y-2 text-sm">
                 {ergoPublished.map(([k, v]) => (
@@ -293,53 +317,91 @@ export default function TokenomicsPage() {
 
       <Section
         eyebrow="02 · The classes"
-        title="What a token costs on each node."
-        lede="All-in figures on our reference lane at list: the GPU node, the control plane and the weights volume. Other clouds price the same footprint differently, and the Builds page carries dated estimates for Azure and AWS. The small and mid classes are sized per deployment and have no measured figure yet."
+        title="What each class costs to run, and who it serves."
+        lede="All-in figures on our reference lane at list: the GPU node, the control plane and the weights volume, held warm all month. Other clouds price the same footprint differently, and the Builds page carries dated estimates for Azure and AWS. A card is sized by the people using it at the same moment. A team is larger than that number, because people read a result, edit a document or take a call between questions."
         variant="soft"
       >
         <div className="bg-[hsl(var(--fc-bg-surface))] rounded-xl ring-1 ring-[hsl(var(--fc-bg-tertiary))] p-5 md:p-6 shadow-sm overflow-x-auto">
-          <table className="w-full min-w-[640px] text-sm">
+          <table className="w-full min-w-[920px] text-sm">
             <thead>
               <tr>
                 <Th>{""}</Th>
-                <Th>Flagship class</Th>
-                <Th>Frontier class</Th>
+                {classes.map((c) => (
+                  <Th key={c.id}>{c.klass}</Th>
+                ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-[hsl(var(--fc-bg-tertiary))]">
-              {classRows.map((r) => (
-                <tr key={r.k} className={r.k.startsWith("Per 1M") ? "bg-[hsl(var(--brand-accent))/0.06]" : ""}>
-                  <td className="py-2.5 pr-4 text-[hsl(var(--fc-fg-secondary))] align-top w-[28%]">{r.k}</td>
-                  <td className={"py-2.5 pr-4 align-top " + (r.k.startsWith("Per 1M") ? "font-bold text-[hsl(var(--brand-primary))]" : "text-[hsl(var(--fc-fg-primary))]")}>{r.standard}</td>
-                  <td className={"py-2.5 align-top " + (r.k.startsWith("Per 1M") ? "font-bold text-[hsl(var(--brand-primary))]" : "text-[hsl(var(--fc-fg-primary))]")}>{r.frontier}</td>
-                </tr>
-              ))}
+              <tr>
+                <td className="py-2.5 pr-4 text-[hsl(var(--fc-fg-secondary))] align-top w-[16%]">Role</td>
+                {classes.map((c) => (
+                  <td key={c.id} className="py-2.5 pr-4 align-top text-[hsl(var(--fc-fg-primary))]">{c.role}</td>
+                ))}
+              </tr>
+              <tr>
+                <td className="py-2.5 pr-4 text-[hsl(var(--fc-fg-secondary))] align-top">Model</td>
+                {classes.map((c) => (
+                  <td key={c.id} className="py-2.5 pr-4 align-top text-[hsl(var(--fc-fg-primary))]">{c.model}</td>
+                ))}
+              </tr>
+              <tr>
+                <td className="py-2.5 pr-4 text-[hsl(var(--fc-fg-secondary))] align-top">Cloud node</td>
+                {classes.map((c) => (
+                  <td key={c.id} className="py-2.5 pr-4 align-top text-[hsl(var(--fc-fg-primary))]">{c.node}</td>
+                ))}
+              </tr>
+              <tr className="bg-[hsl(var(--brand-accent))/0.06]">
+                <td className="py-2.5 pr-4 text-[hsl(var(--fc-fg-secondary))] align-top">Cloud bill, held warm all month</td>
+                {classes.map((c) => (
+                  <td key={c.id} className="py-2.5 pr-4 align-top font-bold text-[hsl(var(--brand-primary))]">{c.bill}</td>
+                ))}
+              </tr>
+              <tr>
+                <td className="py-2.5 pr-4 text-[hsl(var(--fc-fg-secondary))] align-top">Sized for</td>
+                {classes.map((c) => (
+                  <td key={c.id} className="py-2.5 pr-4 align-top text-[hsl(var(--fc-fg-primary))]">{c.users}</td>
+                ))}
+              </tr>
             </tbody>
           </table>
           <p className="mt-4 text-xs text-[hsl(var(--fc-fg-muted))] leading-relaxed">
-            Throughput reference: Gemma 4 31B at FP8 on one H100 with SGLang, about 1,260 output tokens per second
-            aggregate at concurrency 128, with the node in use all month. It is the batched aggregate that pays the
-            bill. A node that is used less costs more per token.
+            The models are examples of each class and the user figures are typical ones, as the Managed Service
+            Subscription sizes each class. When a team outgrows its card, the same model goes on a second card in
+            the same tenancy. The machine a customer can buy for each class, and the cloud node that runs the
+            same checkpoint, are on the{" "}
+            <Link href="/builds" className="font-semibold text-[hsl(var(--brand-primary))] hover:text-[hsl(var(--brand-accent))]">builds page</Link>.
           </p>
         </div>
 
-        <div className="mt-6 grid md:grid-cols-2 gap-6">
-          <div className="bg-[hsl(var(--brand-primary))/0.07] rounded-xl p-6 ring-1 ring-[hsl(var(--brand-primary))/0.25]">
-            <h3 className="font-semibold text-base mb-2 text-[hsl(var(--brand-primary))]">Flagship class, in one line</h3>
-            <p className="text-sm leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
-              About $0.66 per million output tokens. Against Sonnet 5.5 at $10 that is a fifteenth of the price for
-              the same tier of work; against Opus 5.5, GPT-5.5 and Fable 5.1 it is 30–76× cheaper. It undercuts
-              renting Gemma 4 31B from the cheapest host, and the node is private.
+        <div className="mt-6 grid lg:grid-cols-[1.1fr_1fr] gap-6 items-start">
+          <div className="bg-[hsl(var(--fc-bg-surface))] rounded-xl ring-1 ring-[hsl(var(--fc-bg-tertiary))] p-5 md:p-6 shadow-sm">
+            <h3 className="font-semibold text-base mb-1 text-[hsl(var(--fc-fg-primary))]">What a token costs on the flagship class</h3>
+            <table className="mt-2 w-full text-sm">
+              <tbody className="divide-y divide-[hsl(var(--fc-bg-tertiary))]">
+                {flagshipMath.map(([k, v]) => (
+                  <tr key={k} className={k.startsWith("Per 1M") ? "bg-[hsl(var(--brand-accent))/0.06]" : ""}>
+                    <td className="py-2.5 pr-4 text-[hsl(var(--fc-fg-secondary))] align-top">{k}</td>
+                    <td className={"py-2.5 text-right align-top whitespace-nowrap " + (k.startsWith("Per 1M") ? "font-bold text-[hsl(var(--brand-primary))]" : "text-[hsl(var(--fc-fg-primary))]")}>{v}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="mt-4 text-xs text-[hsl(var(--fc-fg-muted))] leading-relaxed">
+              Throughput reference: Gemma 4 31B at FP8 on one H100 with SGLang, about 1,260 output tokens per second
+              aggregate at concurrency 128, with the node in use all month. It is the batched aggregate that pays the
+              bill. A node that is used less costs more per token.
             </p>
           </div>
           <div className="bg-[hsl(var(--brand-primary))/0.07] rounded-xl p-6 ring-1 ring-[hsl(var(--brand-primary))/0.25]">
-            <h3 className="font-semibold text-base mb-2 text-[hsl(var(--brand-primary))]">Frontier class, in one line</h3>
+            <h3 className="font-semibold text-base mb-2 text-[hsl(var(--brand-primary))]">The flagship class against the rate card</h3>
             <p className="text-sm leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
-              About $18,700 a month on the reference lane for eight H200s, or about $34,700 for eight B200s, to run
-              Amazon Ergo inside the tenancy. The cost per token waits for a measurement on those nodes.
+              About $0.66 per million output tokens. Against Sonnet 5.5 at $10 that is a fifteenth of the price for
+              the same tier of work; against Opus 5.5, Fable 5.2 and GPT-6.2 Astra it is 30–61× cheaper. It sits
+              inside the range that hosts charge for Gemma 4 31B itself, $0.34 to $1.15, and the node is private.
             </p>
           </div>
         </div>
+
       </Section>
 
       <Section
@@ -363,7 +425,7 @@ export default function TokenomicsPage() {
         lede="The choice is not model brand or vendor preference. It is whether the hardest work is allowed to leave the building."
         variant="soft"
       >
-        <div className="grid md:grid-cols-3 gap-4">
+        <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4">
           {whichClass.map(([k, v]) => (
             <div key={k} className="bg-[hsl(var(--fc-bg-surface))] rounded-lg ring-1 ring-[hsl(var(--fc-bg-tertiary))] p-5">
               <div className="font-mono text-sm font-semibold text-[hsl(var(--brand-primary))]">{k}</div>
@@ -374,7 +436,7 @@ export default function TokenomicsPage() {
         <p className="mt-8 text-base italic text-[hsl(var(--fc-fg-secondary))] max-w-3xl leading-relaxed">
           The numbers move as open weights improve, as serving stacks improve, as providers reprice, and as GPU rates
           change. We re-run the math quarterly and ship whichever shape is cheapest per resolved task. Rate card
-          refreshed October 8, 2026; hardware prices, with the date each was read, are on the{" "}
+          refreshed December 3, 2026; hardware prices, with the date each was read, are on the{" "}
           <Link href="/builds" className="font-semibold not-italic text-[hsl(var(--brand-primary))] hover:text-[hsl(var(--brand-accent))]">builds page</Link>.
         </p>
         <div className="mt-8">

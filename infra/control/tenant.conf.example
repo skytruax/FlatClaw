@@ -42,6 +42,12 @@ TENANT_ADMIN_EMAIL=admin@example.com
 # Any TENANT_ENV_<NAME>=value line is set as <NAME>=value on the control service.
 # infra/control/README.md lists the switches the control image reads.
 # TENANT_ENV_FLATCLAW_GATEWAY_MODE=per-user
+#
+# With the flagship model (Gemma 4 31B) set the next two. The model does worse
+# with OpenClaw's Tool Search on: the same scripted walkthrough passed 8 of 12
+# checks with it on and 14 of 14 with it off (OpenClaw 2026.12.1, December 2026).
+# TENANT_ENV_FLATCLAW_TOOL_SEARCH=0
+# TENANT_ENV_FLATCLAW_SUBAGENT_TOOLS=0
 
 # Defaults, shown here with their values. Change them before the first run:
 # the script never alters something that already exists.

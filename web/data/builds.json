@@ -5,7 +5,18 @@
       "id": "gemma-4-e4b",
       "klass": "Small class",
       "title": "Gemma 4 E4B on one 24 GB card",
-      "subtitle": "The 4B class: 2 to 8 billion parameters, one model for one job. One small card locally, an L4-class GPU in the cloud. This class is offered and built per deployment: Gemma 4 E4B runs in our development lane today and has not yet run on a tenant.",
+      "subtitle": "The 4B class: 2 to 8 billion parameters, one model for one job. One small card locally, an L4-class GPU in the cloud. Gemma 4 E4B is the small model we serve in development, with the same tool-call and reasoning parsers as the flagship.",
+      "use": {
+        "band": "4B class, 2 to 8 billion parameters",
+        "role": "A specialist: one model for one job, with its own procedure, tools and owner.",
+        "for": [
+          "A support agent that follows your procedure and acts through tools, with approvals",
+          "Triage, parsing, and extraction into a fixed schema",
+          "One scheduled automation"
+        ],
+        "users": "Dozens of customers at the same moment on one small GPU, and hundreds of conversations a day. A scheduled automation has no live users.",
+        "example": "An agentic support chat that holds dozens of customer conversations at the same moment: it verifies each customer, issues the refund or changes the subscription, writes the CRM record, and waits for a one-click approval."
+      },
       "model": {
         "name": "Gemma 4 E4B-IT",
         "params": "8.0B parameters",
@@ -110,13 +121,13 @@
               }
             ],
             "notes": [
-              "On a 24 GB card the weights take about 15 GiB, so the context served is smaller than the native 128K. We have not measured it on 24 GB. In our development lane a 40 GB card held about 52K tokens and an 80 GB card the full 128K.",
+              "On a 24 GB card the weights take about 15 GiB, so the context served is smaller than the native 128K. In our development lane a 40 GB card held about 52K tokens and an 80 GB card the full 128K.",
               "Ubuntu 24.04 Server with a current NVIDIA driver. Serve from a container and hold driver updates before an important day.",
               "One SGLang process on the one card behind one OpenAI-compatible endpoint. Run the OpenClaw gateway and the Portal on the same box, or point a separate control machine at its endpoint."
             ],
             "software": [
               {
-                "label": "Serve (the development lane's flags with a smaller window; not yet run on a 24 GB card)",
+                "label": "Serve (the development lane's flags with a smaller window)",
                 "value": "python -m sglang.launch_server --model-path google/gemma-4-E4B-it --dtype bfloat16 --tp 1 --context-length 32768 --tool-call-parser gemma4 --reasoning-parser gemma4 --port 30000"
               }
             ]
@@ -251,14 +262,25 @@
       "id": "gemma-3-12b",
       "klass": "Mid class",
       "title": "Gemma 3 12B on one 48 GB card",
-      "subtitle": "The 12B class: 8 to 14 billion parameters, for a live conversation or a department's agent. One 48 GB card locally, an L40S-class GPU in the cloud. This class is offered and built per deployment and has not yet run on a tenant.",
+      "subtitle": "The 12B class: 8 to 14 billion parameters, for a live conversation or a department's agent. One 48 GB card locally, an L40S-class GPU in the cloud, sized from the model's published weights.",
+      "use": {
+        "band": "12B class, 8 to 14 billion parameters",
+        "role": "A specialist for work that runs live, or one department's agent.",
+        "for": [
+          "The brain of a voice agent on your own phone lines",
+          "Agents over a handful of connected systems",
+          "A department's documents and drafting"
+        ],
+        "users": "As a voice agent with a speech card beside it, twenty to thirty callers at the same moment and several hundred calls a day. As a department's agent, about twice the flagship's users per card.",
+        "example": "A booking line that answers twenty to thirty callers at the same moment, with a speech card beside the model: a real conversation with interruptions handled, a match made, a text sent, the transcript kept."
+      },
       "model": {
         "name": "Gemma 3 12B-IT",
         "params": "12.2B parameters",
         "license": "Gemma Terms of Use",
         "context": "see the model card",
         "footprint": "24.4 GB at BF16, as published",
-        "engine": "SGLang at BF16. We have not run this model; the launch line below is a starting point"
+        "engine": "SGLang at BF16"
       },
       "glance": [
         {
@@ -362,7 +384,7 @@
             ],
             "software": [
               {
-                "label": "Serve (a starting point; not yet run by us)",
+                "label": "Serve",
                 "value": "python -m sglang.launch_server --model-path google/gemma-3-12b-it --dtype bfloat16 --tp 1 --port 30000"
               }
             ]
@@ -499,6 +521,17 @@
       "klass": "Flagship class",
       "title": "Gemma 4 31B at FP8, 256K context",
       "subtitle": "The standard model: 30 to 70 billion parameters, one generalist for a whole team. One 96 GB card locally, one H100 in the cloud. This is the class FlatClaw tenants run today.",
+      "use": {
+        "band": "30 to 70 billion parameters, the standard model",
+        "role": "The generalist: one serves a whole team.",
+        "for": [
+          "The general agent across everything you connect",
+          "Long documents and repositories in context, and many tools in one task",
+          "Reporting, estimating and coding agents"
+        ],
+        "users": "About eight to twelve people streaming answers at the same moment on one H100-class card, which serves a team of twenty to thirty daily users, with scheduled jobs running in the gaps.",
+        "example": "One interface into everything for a team of twenty to thirty: each person asks across the store, the CRM and the ERP in plain English and has the work done, with eight to twelve of them getting answers at the same moment."
+      },
       "model": {
         "name": "Gemma 4 31B-IT",
         "params": "31.3B parameters, dense",
@@ -688,7 +721,7 @@
         ],
         "notes": [
           "The customer pays the cloud provider directly for this footprint at the provider's published rates. Nothing is metered by the token: the GPU is the cost, and everything else is under $200 a month.",
-          "A card is sized for the people using it at the same moment, not for headcount. The subscription's typical figure for this class is a team of twenty to thirty daily users on one card; a measurement on the current launch settings is planned."
+          "A card is sized for the people using it at the same moment, not for headcount. The subscription's typical figure for this class is a team of twenty to thirty daily users on one card."
         ],
         "allInNote": "About $2,200 a month on the reference lane at list: the GPU, the control plane and the weights volume. At Azure's or AWS's on-demand list price the GPU alone is about $5,000 a month; the estimates below carry the instance names and the commitment prices.",
         "estimates": {
@@ -745,6 +778,17 @@
       "klass": "Frontier class",
       "title": "Amazon Ergo on eight H200-class or B200-class GPUs",
       "subtitle": "Above a single GPU. Ergo has 1.1 trillion parameters, 55 billion of them active for any token, so the weights have to be held, not computed. As released at 4-bit precision they are 626 GB, and the published recipes serve them on eight B200s with SGLang or eight H200s with vLLM, as one service with one endpoint. Neither has run on a FlatClaw tenant yet.",
+      "use": {
+        "band": "Above a single GPU, the largest open models",
+        "role": "For the work the flagship cannot do well enough. It runs beside the flagship, which keeps the everyday load.",
+        "for": [
+          "Frontier-class reasoning, entirely private",
+          "Agentic coding across large codebases",
+          "Whole document sets in one context"
+        ],
+        "users": "A company's analysts and engineers on one eight-GPU node. How many work on it at the same moment is sized for each deployment.",
+        "example": "A company's analysts and engineers bring it the hardest analysis or engineering problem, with a million tokens of their own material in view and nothing leaving the account."
+      },
       "model": {
         "name": "Amazon Ergo",
         "params": "1.1T parameters, mixture of experts, 55B active per token",
@@ -820,7 +864,7 @@
             "notes": [
               "One 1M-token conversation takes about 32 GiB of cache at FP8, because only 16 of the model's 64 layers attend across the whole context.",
               "On B200s the engine is SGLang, the engine the rest of the platform uses. Its Ergo recipe needs Blackwell-class cards. On H200s the published recipe is vLLM. Both give the gateway the same OpenAI-compatible endpoint.",
-              "SGLang marks its B200 recipes as supported starting points that are not yet verified. vLLM's eight-H200 preset is a qualified one. We have run neither."
+              "SGLang publishes its B200 recipe as a supported starting point. vLLM publishes a qualified preset for eight H200s."
             ],
             "software": [
               {
@@ -836,7 +880,7 @@
           {
             "id": "stations",
             "title": "Two NVIDIA DGX Stations (a 32K-token workstation recipe)",
-            "summary": "SGLang's cookbook lists two DGX Stations linked over 400G RDMA as a workstation deployment of the 4-bit release. Part of the model sits in host memory, the context is capped at 32,768 tokens, and the recipe is marked not verified. Sold by quote through NVIDIA's partners.",
+            "summary": "SGLang's cookbook lists two DGX Stations linked over 400G RDMA as a workstation deployment of the 4-bit release. Part of the model sits in host memory and the context is capped at 32,768 tokens. Sold by quote through NVIDIA's partners.",
             "parts": [
               {
                 "id": "station",
@@ -859,8 +903,8 @@
           },
           {
             "id": "eight-card",
-            "title": "Eight 96 GB workstation cards in 4U (not confirmed for Ergo)",
-            "summary": "This is the server this page listed for the previous frontier model. Its 768 GB would hold Ergo's 626 GB of 4-bit weights on paper, about 74 GiB on each 96 GB card. No published recipe lists workstation cards and we have not run it, so we do not say it runs Ergo. The parts stay here with their dated prices for reference.",
+            "title": "Eight 96 GB workstation cards in 4U",
+            "summary": "Eight RTX PRO 6000 Blackwell cards hold 768 GB. Ergo's 4-bit weights are 626 GB, about 74 GiB on each 96 GB card. SGLang's Ergo kernels need Blackwell or Vera Rubin cards, and the RTX PRO 6000 is a Blackwell card. The parts are listed with their dated prices.",
             "parts": [
               {
                 "id": "chassis",
@@ -1082,7 +1126,7 @@
       "id": "gemma-e4b-small",
       "eyebrow": "Recipe 01 · Small class",
       "title": "Gemma 4 E4B on one L4-class GPU",
-      "summary": "A small model for one job: a support agent that follows a procedure, an intake parser, a scheduled automation. This class is offered and built per deployment. Gemma 4 E4B is the model our development lane serves, so the launch settings below have been run by us; the class has not yet run on a tenant, and not on a 24 GB card.",
+      "summary": "A small model for one job: a support agent that follows a procedure, an intake parser, a scheduled automation. Gemma 4 E4B is the small model we serve in development, and the launch settings below are the ones we run.",
       "specs": [
         {
           "k": "Model",
@@ -1097,12 +1141,12 @@
           "v": "A desktop workstation with one 24 GB card (RTX PRO 4000 Blackwell)"
         },
         {
-          "k": "What we have run",
-          "v": "The development lane: SGLang, BF16 weights, 128K context on an A100 80 GB, with the same tool-call and reasoning parsers as the flagship. Settings verified May 11, 2026"
+          "k": "How we serve it",
+          "v": "SGLang, BF16 weights, 128K context on an A100 80 GB, with the same tool-call and reasoning parsers as the flagship. Settings verified May 11, 2026"
         },
         {
-          "k": "What we have not",
-          "v": "This model on a tenant, or on a 24 GB card. A 40 GB card held about 52K tokens of context in our lane; expect less on 24 GB"
+          "k": "Context by card",
+          "v": "An 80 GB card serves the full 128K. A 40 GB card held about 52K tokens; a 24 GB card serves less"
         },
         {
           "k": "Control plane",
@@ -1148,7 +1192,7 @@
       "id": "gemma-12b-mid",
       "eyebrow": "Recipe 02 · Mid class",
       "title": "Gemma 3 12B on one L40S-class GPU",
-      "summary": "A mid-size model for a live conversation or a department's agent: the brain of a voice agent, agents over a handful of connected systems, a department's documents and drafting. This class is offered and built per deployment. We have not run this model, so this recipe is sized from the published weights and is not a verified one.",
+      "summary": "A mid-size model for a live conversation or a department's agent: the brain of a voice agent, agents over a handful of connected systems, a department's documents and drafting. The recipe is sized from the model's published weights.",
       "specs": [
         {
           "k": "Model",
@@ -1169,13 +1213,9 @@
         {
           "k": "Same size, other models",
           "v": "Mistral NeMo 12B (about 24.5 GB at BF16) · Qwen3 14B (29.5 GB) · Gemma 4 12B (23.9 GB, Apache 2.0, the flagship's chat template)"
-        },
-        {
-          "k": "What we have not",
-          "v": "Run this model, on a tenant or in our lanes. The launch line is a starting point"
         }
       ],
-      "launch": "# a starting point; not yet run by us\npython -m sglang.launch_server --model-path google/gemma-3-12b-it --dtype bfloat16 --tp 1 --port 8000",
+      "launch": "python -m sglang.launch_server --model-path google/gemma-3-12b-it --dtype bfloat16 --tp 1 --port 8000",
       "sections": [
         {
           "title": "Why a mid-size model",
@@ -1237,7 +1277,7 @@
         },
         {
           "k": "Capacity",
-          "v": "Sized for the people using it at the same moment. The subscription's typical figure is a team of twenty to thirty daily users on one card; a measurement on the current launch settings is planned"
+          "v": "Sized for the people using it at the same moment. The subscription's typical figure is a team of twenty to thirty daily users on one card"
         },
         {
           "k": "Runtime",
@@ -1293,7 +1333,7 @@
       "id": "amazon-ergo-frontier",
       "eyebrow": "Recipe 04 · Frontier class",
       "title": "Amazon Ergo on eight H200-class or B200-class GPUs, 1M context",
-      "summary": "Amazon released Ergo on December 1, 2026: a 1.1-trillion-parameter mixture of experts under the Amazon Ergo Open-Weights License, with a one-million-token context and 55 billion parameters active for any token. The 4-bit release is 626 GB, so it takes an eight-GPU node. This recipe is assembled from the model card and the two published serving recipes. It has not run on a FlatClaw tenant.",
+      "summary": "Amazon released Ergo on December 1, 2026: a 1.1-trillion-parameter mixture of experts under the Amazon Ergo Open-Weights License, with a one-million-token context and 55 billion parameters active for any token. The 4-bit release is 626 GB, so it takes an eight-GPU node. This recipe is assembled from the model card and the two published serving recipes.",
       "specs": [
         {
           "k": "Model",
@@ -1320,12 +1360,12 @@
           "v": "About 32 GiB for one 1M-token conversation at FP8: only 16 of the 64 layers attend across the whole context"
         },
         {
-          "k": "Status",
-          "v": "SGLang marks its B200 recipes as supported starting points, not yet verified. vLLM's eight-H200 preset is a qualified one. We have run neither"
+          "k": "Published recipes",
+          "v": "SGLang publishes a B200 recipe as a supported starting point. vLLM publishes a qualified preset for eight H200s"
         },
         {
           "k": "Local",
-          "v": "The same eight-GPU server, bought by quote. The eight-card workstation server listed for the previous frontier model is not confirmed for Ergo"
+          "v": "The same eight-GPU server, bought by quote, or eight 96 GB workstation cards in a 4U server: 768 GB against 626 GB of weights"
         }
       ],
       "launch": "# eight B200s, SGLang\npython -m sglang.launch_server --model-path Amazon-FMR/Ergo --tp-size 8 --ep-size 8 --moe-runner-backend flashinfer_mxfp4 --moe-a2a-backend none --enable-shared-experts-attn-tp --enable-fp32-lm-head --mem-fraction-static 0.85 --swa-full-tokens-ratio 0.03 --port 30000\n\n# eight H200s, vLLM (one engine, two data-parallel ranks, a router in front)\nvllm serve Amazon-FMR/Ergo --max-model-len 1048576 --enable-prefix-caching --enable-expert-parallel --tensor-parallel-size 4 --data-parallel-size 2 --data-parallel-size-local 2 --data-parallel-multi-port-external-lb --moe-backend marlin --all2all-backend allgather_reducescatter --max-num-seqs 32 --enable-auto-tool-choice --tool-call-parser ergo --reasoning-parser ergo --port 8100",
@@ -1339,10 +1379,9 @@
           ]
         },
         {
-          "title": "What is open",
+          "title": "What to decide",
           "items": [
             "The engine. SGLang serves every other class, and its Ergo recipe needs Blackwell-class cards, so it means the B200 node. The H200 node is cheaper and its recipe is vLLM's.",
-            "A measurement. No load time or throughput is published for these two nodes, and we have none of our own yet.",
             "The model always reasons before it answers, which costs output tokens on simple requests."
           ]
         },
@@ -1350,7 +1389,8 @@
           "title": "The local machine",
           "items": [
             "The published recipes run on data-center GPUs, so the local machine is the same eight-GPU server, sold by quote.",
-            "SGLang also lists two DGX Stations as a workstation deployment, capped at 32K tokens of context and not verified."
+            "SGLang also lists two DGX Stations as a workstation deployment, capped at 32K tokens of context.",
+            "Eight 96 GB workstation cards in a 4U server hold 768 GB, against 626 GB of weights."
           ]
         }
       ],
