@@ -731,7 +731,7 @@ export default function ChatPanel({
       }
       if (stream === "tool" || stream === "exec") {
         // With Tool Search on, a target tool's events arrive under a
-        // `tool_call` wrapper AND again for the target itself (with
+        // `dispatch_action` wrapper AND again for the target itself (with
         // parentToolCallId). One card: the wrapper's, shown as the target.
         if (data.parentToolCallId !== undefined) return;
         const phase = String(data.phase ?? "");

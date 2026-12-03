@@ -4,7 +4,7 @@
  *
  * The portal applies the same baseline over RPC when it boots
  * (`ensureTenantBaseline`, lib/openclaw/skills.ts). This offline form is for
- * the tenant container: infra/kirk/start-control.sh runs it between the state
+ * the tenant container: infra/control/start-control.sh runs it between the state
  * migration and the gateway start, so that
  *
  *   - the gateway never serves a moment on OpenClaw's own defaults (cross-agent

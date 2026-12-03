@@ -1,10 +1,12 @@
 const milestones = [
   {
-    version: "v0.4.0",
+    version: "v0.4.1",
     status: "This release",
     points: [
-      "One gateway per user (opt-in) — each user's agent runs in its own OpenClaw gateway under its own operating-system account, state directory and token, created and supervised by the Portal; the Portal's secrets never reach a gateway",
-      "OpenClaw 2026.9.8 on Node 24 — backend-client handshake with a device identity, a pinned tenant baseline (every built-in tool decided by name, allowlisted plugins), and a live gateway contract probe on every pin bump",
+      "OpenClaw 2026.12.1 on Node 24: the tenant baseline carried forward, with every built-in tool the new runtime adds decided before it reaches an agent, checked by the gateway contract probe and by a run on the flagship model",
+      "A control-plane build in the public repository: one Dockerfile builds the Portal, the gateway and every MCP server it finds, so adding a connector means adding a folder, with no list to edit",
+      "Deploy scripts driven by one tenant file: build and roll out a commit, start and stop the model server inside the project's network, with a sign-in check before anything changes",
+      "One gateway per user (opt-in, since v0.4.0) — each user's agent runs in its own OpenClaw gateway under its own operating-system account, state directory and token, created and supervised by the Portal; the Portal's secrets never reach a gateway",
       "Approvals that explain themselves — the card shows the request's facts, the tool's reasons for not acting alone, and replay errors in place; the approver's identity reaches the service that executes",
       "Portal — inference endpoint as a setting, sessions named by the model, mid-run messages queued instead of injected, per-user gateway status in Admin",
     ],

@@ -23,7 +23,8 @@
  *   - toolCall blocks become entries in `bubble.tools`
  *   - toolResult messages match back to the originating tool by `toolCallId`
  *
- * With Tool Search on, MCP tools are called through `tool_call` and the
+ * With Tool Search on, MCP tools are called through `dispatch_action`
+ * (`tool_call` in sessions recorded before OpenClaw 2026.10.10) and the
  * transcript records the wrapper; tool-call-wrapper.ts turns it back into the
  * target tool. The gateway also records a `role: "custom"` display entry for
  * each target call; it is skipped here, like every other non-chat role.
@@ -183,7 +184,7 @@ export function transcriptToBubbles(messages: RawMessage[]): TranscriptBubble[] 
         if (t === "text") textParts.push(asText(b));
         else if (t === "thinking" || t === "reasoning") reasoningParts.push(asText(b));
         else if (TOOL_CALL_BLOCK_TYPES.has(t)) {
-          // Under Tool Search the block is `tool_call {id, args}`; show the
+          // Under Tool Search the block is `dispatch_action {id, args}`; show the
           // tool it targets, keep the wrapper's id for the result to attach.
           const call = unwrapToolCall(b.name ?? "tool", b.arguments ?? b.input);
           tools.push({
@@ -245,7 +246,7 @@ export function transcriptToBubbles(messages: RawMessage[]): TranscriptBubble[] 
           })
           .filter(Boolean)
           .join("\n");
-      // A tool_call result holds the target's result inside an envelope (and
+      // A dispatch result holds the target's result inside an envelope (and
       // the gateway's external-content markers); show the target's own text.
       const unwrapped = unwrapToolResult(msg.toolName ?? "", rawText);
       const isErr = msg.isError === true || unwrapped.error !== undefined;

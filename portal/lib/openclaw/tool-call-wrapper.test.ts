@@ -1,6 +1,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  TOOL_SEARCH_DIRECT_TOOLS,
+  TOOL_SEARCH_DISPATCH,
+  isDispatchControl,
+  isToolSearchControl,
   stripExternalContent,
   targetToolName,
   toolSearchEnabled,
@@ -60,6 +64,24 @@ describe("tool_call wrapper", () => {
     const failed = JSON.stringify({ status: "error", tool: "tool_call", error: "Unknown tool id: x. Did you mean: y?" });
     const out = unwrapToolResult("tool_call", failed);
     assert.equal(out.error, "Unknown tool id: x. Did you mean: y?");
+  });
+
+  it("unwraps the control under its current name, dispatch_action, the same way", () => {
+    assert.deepEqual(
+      unwrapToolCall("dispatch_action", { id: "mcp:srv-a:srv-a__send", args: { to: "x" } }),
+      { name: "srv-a__send", args: { to: "x" }, wrapped: true },
+    );
+    const ok = unwrapToolResult("dispatch_action", WRAP(SUCCESS));
+    assert.equal(ok.targetName, "zzts-zz-ts-owner__echo_approval");
+    assert.equal(JSON.parse(ok.text).status, "PENDING_HUMAN_APPROVAL");
+    const failed = JSON.stringify({ status: "error", tool: "dispatch_action", error: "Unknown tool id: x. Did you mean: y?" });
+    assert.equal(unwrapToolResult("dispatch_action", failed).error, "Unknown tool id: x. Did you mean: y?");
+    assert.equal(isDispatchControl("dispatch_action"), true);
+    assert.equal(isDispatchControl("tool_call"), true); // sessions recorded before 2026.10.10
+    assert.equal(isDispatchControl("tool_search"), false);
+    assert.equal(isToolSearchControl("dispatch_action"), true);
+    assert.ok((TOOL_SEARCH_DIRECT_TOOLS as readonly string[]).includes(TOOL_SEARCH_DISPATCH));
+    assert.ok(!(TOOL_SEARCH_DIRECT_TOOLS as readonly string[]).includes("tool_call"));
   });
 
   it("leaves a direct tool's result as it is, apart from the markers", () => {

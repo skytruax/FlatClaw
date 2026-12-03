@@ -239,6 +239,14 @@ export interface ManagedMcpService {
    */
   buildExtraEnv?: () => Record<string, string>;
   /**
+   * Optional hook called after files are saved into a user's workspace through
+   * the portal's upload route (`dir` = the workspace-relative folder, `files` =
+   * the saved names). A service can react to files landing in a folder it owns
+   * (e.g. tell the user's agent so it composes an approval-gated action). The
+   * upload never fails on the hook; errors are logged.
+   */
+  onWorkspaceUpload?: (ctx: { userId: string; agentId: string; dir: string; files: string[] }) => Promise<void>;
+  /**
    * Optional execution hook for the human-approval queue. When an approval
    * for THIS service is approved, the queue calls this with the action `kind`
    * and the `composedRequest` the tool returned, and the service performs the
@@ -258,6 +266,10 @@ export interface ManagedMcpService {
     requestedByAgentId?: string;
     /** Display name (or email) of the person who clicked Approve, for write-backs that record who signed off. */
     approverName?: string;
+    /** User id of the person who clicked Approve, for executors that deliver the effect into the approver's own workspace or chat. */
+    approverUserId?: string;
+    /** User whose queue the item was approved in (an admin may approve on another user's behalf from "Chat as"); executors deliver to this user when set. */
+    targetUserId?: string;
   }) => Promise<{ summary: string } | null>;
   /**
    * Persist a credential payload to the vault. Required only for

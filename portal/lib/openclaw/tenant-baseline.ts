@@ -15,12 +15,13 @@ import type { ConfigBlob } from "./agent-roster";
  *   - `tools.agentToAgent`         off  → on    (agents can message each other)
  *   - `tools.swarm`                —    → on    (up to 32 concurrent sub-agents)
  *   - `tools.toolSearch`           off  → on    (MCP tools reached through
- *     tool_search / tool_call; supported since 2026-10-06, still defaulted
- *     off until tried against the real model)
+ *     tool_search / dispatch_action; supported since 2026-10-06, on by default
+ *     since 2026-10-13 after the real-model check)
  *   - the `coding` tool profile grew from 23 offered tools to 40, including
  *     `gateway`, `plugins`, `secrets` and `terminal`
  *   - memory "dreaming" and the Skill Workshop's autonomous mode both on,
- *     each adding scheduled model calls per agent
+ *     each adding scheduled model calls per agent (2026.11 made the Workshop
+ *     a plugin and turned the heartbeat into an ordinary scheduled job)
  *   - memory search embedding each agent's files and transcripts after every
  *     turn, through whatever provider is registered as `openai`
  *   - an operator terminal (a host shell over RPC) on by default, an `/update`
@@ -53,6 +54,11 @@ export const DENIED_BUILTIN_TOOLS: readonly string[] = [
   "plugins", //   install / enable plugins
   "secrets", //   the gateway secret store
   "openclaw", //  setup-and-repair helper
+  // ClawHub discovery from inside the agent (2026.10): FlatClaw authors and
+  // seeds every skill a tenant runs, so there is nothing for an agent to
+  // search for or read from the registry.
+  "skills_search",
+  "skills_read",
   // Host and device reach.
   "terminal", //  persistent terminals (exec/process already cover shell use)
   "computer",
@@ -104,6 +110,11 @@ export const DENIED_BUILTIN_TOOLS: readonly string[] = [
   "decision_evaluate", // a separate "decision model"
   "pdf", //               native PDF reading; agents use exec + poppler today
   "transcripts", //       meeting transcript captures
+  // New in 2026.11 / 2026.12, same standing: nothing reaches a tenant's agents
+  // until someone has decided it should.
+  "sessions_create", //   an independent session, outside the caller's own session tree
+  "session_project", //   moves the conversation into a registered project's repository checkout; a tenant registers none
+  "skill_library", //     personal skill library; on a shared gateway every user arrives on the portal's one profile
 ].sort();
 
 /**
@@ -151,10 +162,21 @@ export const OPTIONAL_BUILTIN_TOOLS: readonly string[] = [
   "view_image",
 ].sort();
 
+/** The sub-agent tools a tenant may switch off (FLATCLAW_SUBAGENT_TOOLS=0). */
+export const SUBAGENT_TOOLS: readonly string[] = ["sessions_spawn", "sessions_yield", "subagents"];
+export function subagentToolsDenied(): boolean {
+  return process.env.FLATCLAW_SUBAGENT_TOOLS === "0";
+}
+/** The built-ins this tenant expects its agents to be offered, after the per-tenant switches. */
+export function expectedBuiltinTools(): readonly string[] {
+  return subagentToolsDenied() ? EXPECTED_BUILTIN_TOOLS.filter((t) => !SUBAGENT_TOOLS.includes(t)) : EXPECTED_BUILTIN_TOOLS;
+}
+
 /** Where a built-in tool stands, or "undecided" when it is in none of the lists. */
 export function builtinToolDecision(
   tool: string,
 ): "expected" | "optional" | "denied" | "undecided" {
+  if (SUBAGENT_TOOLS.includes(tool) && subagentToolsDenied()) return "denied";
   if (EXPECTED_BUILTIN_TOOLS.includes(tool)) return "expected";
   if (OPTIONAL_BUILTIN_TOOLS.includes(tool)) return "optional";
   if (DENIED_BUILTIN_TOOLS.includes(tool)) return "denied";
@@ -171,6 +193,7 @@ export const TENANT_PLUGINS: readonly string[] = [
   "document-extract",
   "duckduckgo",
   "memory-core",
+  "skill-workshop", // bundled plugin since 2026.11; carries the skill_workshop tool
   "web-readability",
 ];
 
@@ -217,6 +240,13 @@ export function applyTenantBaseline(cfg: ConfigBlob): void {
       : [],
   );
   for (const tool of DENIED_BUILTIN_TOOLS) deny.add(tool);
+  // Per tenant: the sub-agent tools. sessions_spawn / sessions_yield /
+  // subagents let an agent delegate work to children and yield its turn. A
+  // tenant whose agents answer people directly never
+  // needs them, and a hosted model that has them tends to "yield" every turn
+  // and deliver the previous answer one turn late (GPT Astra, 2026-10-13).
+  // FLATCLAW_SUBAGENT_TOOLS=0 denies them for every agent of the tenant.
+  for (const t of SUBAGENT_TOOLS) { if (subagentToolsDenied()) deny.add(t); else deny.delete(t); }
   tools.deny = [...deny].sort();
 
   // --- Enforced: no gateway control from a chat box or a shared connection ---
@@ -249,11 +279,46 @@ export function applyTenantBaseline(cfg: ConfigBlob): void {
   child(child(root, "models"), "catalogRefresh").enabled = false;
 
   // --- Enforced: no background model work the tenant did not ask for --------
-  const workshop = child(child(root, "skills"), "workshop");
-  child(workshop, "autonomous").mode = "off";
-  workshop.approvalPolicy = "pending";
-  const memoryCore = child(child(child(root, "plugins"), "entries"), "memory-core");
+  // Skill Workshop is a bundled plugin since 2026.11 and its settings live on
+  // the plugin's entry (`skills.workshop` is retired: a config that still has
+  // it does not validate, and Doctor moves it here). Learning on its own stays
+  // off; an agent can still save a skill when its user asks (skill_workshop).
+  // The plugin is named in TENANT_PLUGINS, because an allowlist that leaves it
+  // out takes that tool away.
+  const pluginEntries = child(child(root, "plugins"), "entries");
+  const workshop = child(pluginEntries, "skill-workshop");
+  workshop.enabled = true;
+  child(child(workshop, "config"), "autonomous").mode = "off";
+  // OpenClaw takes a `skill-workshop` entry for policy left over from the
+  // releases where the Workshop was built in (they ignored it) and refuses the
+  // config until Doctor has dropped it, unless the config says the entry was
+  // written for the plugin. Doctor records this marker when it migrates an
+  // older config; a config that starts here (a new tenant, a new per-user
+  // gateway) has to carry it from the first write.
+  child(child(root, "meta"), "migrations").skillWorkshopPlugin = true;
+  const memoryCore = child(pluginEntries, "memory-core");
   child(child(memoryCore, "config"), "dreaming").enabled = false;
+
+  // --- No ambient model heartbeat: nothing to set since 2026.11 --------------
+  // The heartbeat left the config (`agents.defaults.heartbeat` is retired and
+  // no longer validates). It is an ordinary scheduled job now: a new agent
+  // gets none, and Doctor turns the monitor of an agent that existed before
+  // the upgrade into a job that keeps its state, which under the earlier
+  // baseline is "disabled". The portal keeps those out of a user's task list
+  // (lib/scheduler/gateway-owned.ts) and the contract probe checks that a
+  // new agent starts with no scheduled job.
+  // Neither retired key is deleted here: Doctor reads them to migrate, and it
+  // runs before this does (start-control.sh).
+
+  // --- Enforced: no first-run ritual ------------------------------------------
+  // OpenClaw seeds a new workspace with starter files, BOOTSTRAP.md among
+  // them: a "birth sequence" in which the agent asks what to call it and picks
+  // a personality. A tenant agent is given its identity by the portal
+  // (provision.ts writes SOUL.md, IDENTITY.md, USER.md and AGENTS.md), and on
+  // 2026.12 the model performed the ritual instead of answering a new user's
+  // first message (real-model-check.ts, 2026-12-02). With this on, OpenClaw
+  // creates none of the starter files; files that exist are still read.
+  child(child(root, "agents"), "defaults").skipBootstrap = true;
 
   // --- Defaulted: capacity (the 2026.7.1 values, sized for one H100) --------
   const defaults = child(child(root, "agents"), "defaults");
@@ -279,14 +344,30 @@ export function applyTenantBaseline(cfg: ConfigBlob): void {
     const chosen = Object.keys(entries).filter((id) => entries[id]?.enabled === true);
     plugins.allow = [...new Set([...TENANT_PLUGINS, ...chosen])].sort();
   }
+  // An allowlist that already exists is not rewritten. A tenant upgraded from
+  // 2026.10 gets `skill-workshop` added to its list by Doctor when it turns
+  // the built-in Workshop into the plugin; the contract probe fails on a
+  // missing skill_workshop tool if that ever stops being true.
 
-  // --- Defaulted: Tool Search ------------------------------------------------
+  // --- Enforced: no Code Mode ------------------------------------------------
+  // Absent, OpenClaw's "auto" tier switches a run to Code Mode for models on
+  // its preferred list (GPT Astra was one on 2026-10-13): the model writes
+  // JavaScript that an in-gateway executor runs against the tool catalog,
+  // instead of calling tools. One tool surface for every model: the
+  // structured Tool Search controls below. (Seen as `exec` calls in a
+  // transcript while the call log showed the MCP tools they reached.)
+  tools.codeMode = false;
+
+  // --- Enforced: Tool Search -------------------------------------------------
   // On, OpenClaw offers MCP tools through tool_search / tool_describe /
-  // tool_call instead of sending every schema on every request. The portal
+  // dispatch_action instead of sending every schema on every request. The portal
   // understands both shapes (tool-call-wrapper.ts) and the probe checks both.
-  // Off here until it has been tried against the real model; flip this
-  // default, or set `tools.toolSearch: true` on a tenant, to turn it on.
-  defaultTo(tools, "toolSearch", false);
+  // On since 2026-10-13 (OpenClaw 2026.10.3): MCPs are written to be found by
+  // name and description.
+  // Enforced rather than defaulted because the 2026.9 baseline wrote `false`
+  // into every tenant config, which a default could never flip back.
+  // FLATCLAW_TOOL_SEARCH=0 on a control service turns it off for that tenant.
+  tools.toolSearch = process.env.FLATCLAW_TOOL_SEARCH !== "0";
 
   // --- Defaulted: memory search stays keyword-only ---------------------------
   // "none" = full-text search with no embedding provider. Unset, OpenClaw

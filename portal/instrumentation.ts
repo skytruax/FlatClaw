@@ -1,6 +1,6 @@
 /**
  * Next.js server-boot hook. `register()` runs once when the server process
- * starts (Node runtime only). In the Kirk control container this is where the
+ * starts (Node runtime only). In the control container this is where the
  * portal applies DB migrations and seeds the bootstrap admin — replacing the
  * standalone `lib/db/migrate.ts` script, which doesn't survive into a
  * standalone image.
@@ -55,6 +55,15 @@ export async function register(): Promise<void> {
     const { ensureTenantBaseline } = await import("./lib/openclaw/skills");
     if (await ensureTenantBaseline()) {
       console.log("[boot] wrote the FlatClaw tenant baseline into the gateway config");
+    }
+    // An admin's saved inference choice outlives the environment seed that
+    // start-control.sh writes at every boot (shared mode).
+    const { readInferenceSettings } = await import("./lib/settings/inference");
+    if (readInferenceSettings().source === "portal") {
+      const { pushInferenceSettings } = await import("./lib/settings/push-inference");
+      const pushed = await pushInferenceSettings();
+      if (pushed.updated.length) console.log(`[boot] re-applied the saved inference settings to ${pushed.updated.length} gateway config(s)`);
+      if (pushed.failed.length) console.error("[boot] inference settings not applied:", pushed.failed);
     }
     // Tenants provisioned before MCP server names were capped at the gateway's
     // 30 characters: an over-long name is visible to every agent.

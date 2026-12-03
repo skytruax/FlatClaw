@@ -1,50 +1,54 @@
 # infra/
 
-Per-tenant infrastructure: the inference service image and the orchestration scripts that stand up a complete FlatClaw tenant.
+What it takes to run a FlatClaw tenant: the control image, the inference image, and the scripts that deploy and operate them.
 
-## Architecture
+## What a tenant is made of
 
-A FlatClaw tenant owns one **Northflank project** holding the entire stack:
+A tenant owns one project on the platform it runs on, and everything lives inside it. The reference deployment is a Northflank project with these services:
 
-- Portal (Next.js)
-- OpenClaw Gateway (agent runtime + per-agent memory)
-- Inference service (the tenant's model class: one managed H100 for the flagship class, an eight-GPU H200 or B200 node for the frontier class; native FP8 either way)
-- weights-server (small CPU pod serving the model-weights volume to the inference pod over the project's internal network)
+| Service | What it runs | Reachable from |
+|---|---|---|
+| `control` | The Portal, the OpenClaw gateway and the MCP servers, in one container with one data volume | The internet, on the Portal's port only |
+| `inference` | The model server (SGLang) on the GPU plan of the tenant's model class | The project's internal network only |
+| `weights-server` | A small file server over the volume that holds the model weights; the model server fetches from it at boot | The project's internal network only |
 
-No second cloud, no BYOC plumbing, no GKE. Northflank schedules the GPU pod, manages ingress, TLS, DNS, observability, and project lifecycle.
+The model server has no public port. The gateway listens on loopback inside the control container. People reach the Portal and nothing else.
 
 ## Layout
 
 ```
 infra/
-  inference/        # The GPU service
-    Dockerfile
-    entrypoint.sh
-    README.md
+  control/            the control image: Dockerfile, entry point, MCP discovery, the tenant file example
+  inference/          the model server image (SGLang with the flagship model's settings)
+  inference-dev/      a small model on a small GPU, for development
   scripts/
-    provision-tenant.sh   # End-to-end: Northflank project + volume + stager + deploy
-    destroy-tenant.sh     # Tear down everything for a tenant
+    lib/northflank.sh     sign-in and API helper shared by the scripts
+    lib/tenant.sh         reads infra/tenant/tenant.conf: which project and services to act on
+    control-deploy.sh     build one commit of the control image, deploy it, wait for the rollout
+    inference-up.sh       start the model server (creates it, internal only, the first time)
+    inference-down.sh     stop the model server and the weights server; GPU billing stops
+    install-openclaw.sh   install OpenClaw at the pinned version on a development machine
+    dev-up.sh, dev-down.sh, prod-up.sh, prod-down.sh
+                          bring a model server up for a gateway on a development machine
+    provision-tenant.sh, destroy-tenant.sh
+                          not implemented yet (see below)
 ```
 
-All four services plus the weights-server are deployed via Northflank manifests applied by `provision-tenant.sh`. The non-GPU services run on Northflank's standard compute plans inside the tenant's project.
+`infra/control/README.md` covers the control image: how it is built, what it needs at run time, and how an OpenClaw upgrade goes.
 
-## Tenant lifecycle
+## Deploying a tenant today
 
-`provision-tenant.sh <tenant_id>` does, in order:
+Creating the project is still done by hand. Once it exists, the scripts do the rest.
 
-1. Create a Northflank project named after the tenant.
-2. Provision the per-tenant weights volume (200 GB nvme).
-3. Run a one-shot Northflank stager job that mounts the volume, installs the Kaggle CLI, downloads `google/gemma-4/transformers/gemma-4-31b-it`, extracts and lays it out under `gemma-4-31b-it/`. ~10–15 minutes, idempotent. (The frontier class stages `zai-org/GLM-5.2` from Hugging Face onto a 1.5 TB+ volume the same way; the lane scripts cover the flagship class today.)
-4. Deploy the weights-server pod (HTTP file server over the volume, internal-only).
-5. Apply the Northflank manifests for Portal, Gateway and the inference service (H100 plan, custom entrypoint that fetches weights from weights-server at boot).
-6. Seed RBAC: create the owner user, default role-policy matrix.
-7. Print the Portal URL.
+1. Create the project, a volume for the weights, and a `weights-server` service that serves that volume over HTTP inside the project. Stage the model's weights onto the volume (`infra/inference/README.md` describes the layout the model server expects).
+2. Create the `control` service as a combined service that builds from your repository with `infra/control/Dockerfile`, with a data volume at `/data` and the variables listed in `infra/control/README.md`. Leave CI off.
+3. Copy `infra/control/tenant.conf.example` to `infra/tenant/tenant.conf` and fill it in.
+4. `./infra/scripts/control-deploy.sh <sha-or-ref>` builds and deploys the control image.
+5. `./infra/scripts/inference-up.sh` creates the model server with no public port, starts it, and points the control service at it.
+6. `./infra/scripts/inference-down.sh` stops the GPU when it is not needed.
 
-Target end-to-end runtime: under 20 minutes from zero to a working Portal URL.
+`provision-tenant.sh` (one command for steps 1 and 2) and `destroy-tenant.sh` are stubs that exit with a message. They will replace the manual steps once they have created and removed a real tenant end to end.
 
-`destroy-tenant.sh <tenant_id>` deletes the Northflank project (which cascades the application stack and the volume). One vendor relationship, one teardown command, no orphaned resources anywhere else.
+## Signing in to Northflank
 
-## Verification
-
-1. `provision-tenant.sh` produces a working tenant with TLS in ≤ 20 min, three runs in a row from zero.
-2. `destroy-tenant.sh` leaves nothing — `northflank project list` is empty of the tenant id.
+The scripts use `NORTHFLANK_API_TOKEN` (from the environment or `.env.local`) when the API accepts it. Otherwise they use the Northflank CLI's saved sign-in (`northflank login`). Before changing anything they check that the sign-in can see the project named in the tenant file, and stop if it cannot. The token never appears on a command line or in a log.

@@ -3,10 +3,11 @@
  * the result to the state directory before the gateway's first start, so the
  * gateway never serves a moment on OpenClaw's own defaults.
  *
- * It mirrors what infra/kirk/start-control.sh seeds for the shared gateway
+ * It mirrors what infra/control/start-control.sh seeds for the shared gateway
  * (local mode, loopback, token auth, the inference provider, web search) plus
- * the tenant baseline, and it turns the heartbeat off: a per-user gateway has
- * no ambient agent that should wake the model every half hour.
+ * the tenant baseline. Nothing has to turn a heartbeat off any more: since
+ * OpenClaw 2026.11 the heartbeat is an ordinary scheduled job, a new gateway
+ * has none, and the old `agents.defaults.heartbeat` key no longer validates.
  */
 import type { ConfigBlob } from "@/lib/openclaw/agent-roster";
 import { applyTenantBaseline } from "@/lib/openclaw/tenant-baseline";
@@ -31,7 +32,6 @@ export function buildUserGatewayConfig(input: UserGatewayTemplateInput): ConfigB
       tailscale: { mode: "off" },
     },
     models: { providers: {} },
-    agents: { defaults: { heartbeat: { every: "0m" } } },
   };
   if (input.webSearch !== false) {
     cfg.plugins = { entries: { duckduckgo: { enabled: true } } };

@@ -1,20 +1,25 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 
 const ALGO = "aes-256-gcm";
 const IV_LENGTH = 12;
 
+/**
+ * The vault key. 64 hex characters are used as the 256-bit key directly;
+ * any other secret of at least 32 characters is hashed to one (a tenant
+ * provisioned with a random base64 string, as an early tenant was, must not
+ * fail its first sealing with "must be 32 bytes"). A hex key keeps its
+ * meaning, so rows sealed before this change still open.
+ */
 function key(): Buffer {
-  const hex = process.env.PORTAL_SECRETS_KEY;
-  if (!hex) {
-    throw new Error(
-      "PORTAL_SECRETS_KEY env var is required (32-byte hex string)",
-    );
+  const raw = (process.env.PORTAL_SECRETS_KEY ?? "").trim();
+  if (!raw) {
+    throw new Error("PORTAL_SECRETS_KEY env var is required (64 hex chars, or a secret of at least 32 characters)");
   }
-  const buf = Buffer.from(hex, "hex");
-  if (buf.length !== 32) {
-    throw new Error("PORTAL_SECRETS_KEY must be 32 bytes (64 hex chars)");
+  if (/^[0-9a-fA-F]{64}$/.test(raw)) return Buffer.from(raw, "hex");
+  if (raw.length < 32) {
+    throw new Error("PORTAL_SECRETS_KEY is too short: give 64 hex chars, or a secret of at least 32 characters");
   }
-  return buf;
+  return createHash("sha256").update(raw, "utf8").digest();
 }
 
 export interface SealedSecret {

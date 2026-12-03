@@ -1,0 +1,96 @@
+# The control image
+
+One container runs the Portal (Next.js), the OpenClaw gateway and every MCP server in this repository. The Portal and the gateway share files (agent workspaces, the gateway's config, its token), so they run side by side on one data volume.
+
+| File | What it is |
+|---|---|
+| `Dockerfile` | Builds the image. Build context is the repository root. |
+| `start-control.sh` | The entry point: migrates OpenClaw state when the version changed, applies the tenant baseline, starts the gateway, then the Portal. |
+| `gen-image-env.mjs` | Runs during the build. Finds the MCP servers that were built and writes their entry points to a file the entry point loads. |
+| `tenant.conf.example` | The file the scripts in `infra/scripts/` read to know which deployment they act on. |
+
+## Build
+
+```bash
+docker build -f infra/control/Dockerfile -t flatclaw-control .
+```
+
+The Dockerfile names no tenant and no MCP server. What an image contains comes from the repository it is built from:
+
+- **MCP servers.** Every package under `mcp/public/` and `mcp/private/` is built and copied in. For each one the build writes `FLATCLAW_<FOLDER>_MCP_ENTRY=/app/mcp/<scope>/<folder>/<main>` (folder name in upper case, `-` as `_`), which is the variable that server's service plugin reads. A server that needs a different variable name, a different entry file, or defaults of its own declares them in its `package.json`:
+
+  ```json
+  "flatclaw": {
+    "entryEnv": "FLATCLAW_OTHER_NAME_MCP_ENTRY",
+    "entry": "dist/server.js",
+    "env": { "FLATCLAW_EXAMPLE_DB": "/data/example/data.sqlite" }
+  }
+  ```
+
+- **Service plugins.** The Portal's build picks up every `portal/lib/openclaw/services/*.plugin.ts`.
+- **Extras.** A repository that needs more in its image adds any of these under `infra/tenant/image/`: `apt.txt` (Debian packages, one per line), `pip.txt` (pip requirements) and `setup.sh` (run once as root at build time).
+
+So adding a server is adding a folder under `mcp/` and its plugin file. The Dockerfile stays as it is.
+
+The build works with plain `docker build` and with kaniko. It installs OpenClaw at the version pinned in `portal/lib/openclaw/version-pin.ts`.
+
+## Run
+
+The container needs one persistent volume mounted at `/data` and port 3000 published. The gateway listens on loopback only.
+
+| Variable | Needed | What it does |
+|---|---|---|
+| `AUTH_SECRET` | yes | Signs Portal sessions. `openssl rand -base64 32`. |
+| `PORTAL_SECRETS_KEY` | yes | Key for the credential vault. Generate it the same way and never change it afterwards: stored credentials are sealed with it. |
+| `PORTAL_ADMIN_EMAIL`, `PORTAL_ADMIN_PASSWORD` | yes | The first admin, created on first boot when there is none. |
+| `PROD_INFERENCE_URL` | for agent turns | The OpenAI-compatible endpoint of the model server, for example `http://inference:8000/v1`. Without it the Portal runs and agents have no model. |
+| `PROD_MODEL_ID` | no | The model's served name. Default `gemma-4-31b-it`. |
+| `PROD_INFERENCE_API`, `PROD_INFERENCE_API_KEY` | no | For an endpoint that is not the default `openai-completions` or that needs a key. |
+| `OPENCLAW_GATEWAY_TOKEN` | no | The gateway's token. Generated on first boot when unset. |
+| `PORTAL_SEED_USERS` | no | A JSON list of `{email, password, name?, role?}` to create and provision at boot. |
+| `PORTAL_PUBLIC_URL` | no | The address people use, when the Portal sits behind a proxy that hides it. |
+| `FLATCLAW_GATEWAY_MODE` | no | `per-user` gives every user a gateway of their own under a separate Unix account. Default: one shared gateway. |
+| `FLATCLAW_TOOL_SEARCH` | no | `0` offers MCP tools to the model by name. Default: OpenClaw's Tool Search. |
+| `FLATCLAW_SUBAGENT_TOOLS` | no | `0` takes the sub-agent tools away from every agent. |
+
+Keep the secrets in the platform's secret store, not in the image and not in the repository. An admin can also set the inference endpoint on the Portal's Settings page; a saved setting wins over the two variables.
+
+Any `FLATCLAW_*_MCP_ENTRY` or server default written at build time can be overridden by setting the same name on the container.
+
+## On Northflank
+
+Create a combined service in the tenant's project that builds from your repository with Dockerfile path `/infra/control/Dockerfile` and build context `/`, attach a volume at `/data`, publish port 3000 and add the variables above from a secret group. Leave CI off: a push then builds nothing, and a rollout is one command.
+
+```bash
+cp infra/control/tenant.conf.example infra/tenant/tenant.conf   # then fill it in
+./infra/scripts/control-deploy.sh <sha-or-ref>                  # build that commit, deploy it, wait
+./infra/scripts/inference-up.sh                                  # start the model server
+./infra/scripts/inference-down.sh                                # stop it, which stops the GPU billing
+```
+
+The scripts sign in with `NORTHFLANK_API_TOKEN` (environment or `.env.local`) when it works, and otherwise with the Northflank CLI's saved sign-in (`northflank login`). They refuse to run when that sign-in cannot see the project in the tenant file.
+
+Give the health check room. On the first boot after an OpenClaw version change the Portal does not answer until the state migration has finished: about a minute on a small volume, longer with more history.
+
+## Upgrading OpenClaw
+
+A new pin changes what is on the volume. On its first boot the new image runs `openclaw doctor --fix`, which migrates the config, sessions and schedules to the new format. **That migration is one-way.** The previous image cannot read the migrated volume, so going back means the previous image and a backup of the volume, never the image alone.
+
+1. Pick a time when nobody is mid-task. The restart aborts runs in flight.
+2. Back up the data volume and wait until the backup is complete.
+3. Note the commit the service runs now.
+4. Deploy. In the logs you should see, in order: `migrating OpenClaw state for <version>`, `Doctor complete.`, `[tenant-baseline] …`, `gateway is up`, `starting portal`.
+5. Run the contract probe inside the container while the tenant is quiet (it writes gateway config and removes what it created):
+
+   ```bash
+   cd /app/portal && HOME=/data node tools/gateway-contract-probe.cjs --yes
+   ```
+
+   Every line should start with `PASS`. A `FAIL` on `tools.builtin-roster` or `tools.catalog-decided` names a built-in tool this OpenClaw offers that nobody has decided on; decide it in `portal/lib/openclaw/tenant-baseline.ts`.
+6. Send a real message, use a tool, and open an old conversation.
+
+Before deploying, run the same checks on a development machine: `npm run typecheck && npm test`, `npm run test:gateway`, and `npx tsx scripts/real-model-check.ts --yes` against a real model (all from `portal/`). The last one is the only check that shows how the model reads the new version's prompt.
+
+## Stopping
+
+`start-control.sh` forwards the stop signal to the gateway and waits for it. A gateway that is killed instead leaves its ownership lease on the volume, and the next one refuses to start for up to five minutes. Stop the container normally and let it finish; do not force-kill it.

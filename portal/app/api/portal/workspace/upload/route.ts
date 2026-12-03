@@ -6,6 +6,8 @@ import { writeFile, mkdir } from "node:fs/promises";
 import { resolve, join, dirname, sep } from "node:path";
 import { workspacePathFor } from "@/lib/gateways/paths";
 import { adoptCreatedPath, adoptIntoWorkspace } from "@/lib/gateways/ownership";
+import "@/lib/openclaw/services"; // register managed-MCP plugins (their upload hooks)
+import { listManagedMcpServices } from "@/lib/openclaw/managed-mcp";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -74,6 +76,15 @@ export async function POST(req: Request) {
     await writeFile(dest, buf);
     await adoptIntoWorkspace(rows[0].agentId, dest);
     saved.push(safe);
+  }
+
+  // Let services react to files landing in a folder they own (fire-and-forget).
+  if (saved.length) {
+    const ctx = { userId: rows[0].id, agentId: rows[0].agentId, dir: dir.replace(/^\/+/, ""), files: saved };
+    for (const svc of listManagedMcpServices()) {
+      if (!svc.onWorkspaceUpload) continue;
+      svc.onWorkspaceUpload(ctx).catch((err) => console.warn(`[workspace/upload] ${svc.service} hook failed:`, err));
+    }
   }
 
   return NextResponse.json({ ok: true, saved });

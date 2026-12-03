@@ -20,6 +20,10 @@
  *      (openclaw/CHANGELOG/<version>.md; wire and schema history is in
  *      openclaw/packages/gateway-protocol/CHANGELOG.md). The gateway protocol
  *      number is NOT a signal — it has stayed 4 across breaking changes.
+ *      The installed package also carries the docs for exactly that version
+ *      (<npm prefix>/lib/node_modules/openclaw/docs) and prints its config
+ *      schema (`openclaw config schema`): the place to look up a key or a
+ *      tool the probe reports as new, retired or renamed.
  *   2. Stage it: on a COPY of ~/.openclaw, install the candidate, run
  *      `openclaw doctor --fix --non-interactive`, start the gateway.
  *   3. From portal/, against that gateway:
@@ -27,9 +31,12 @@
  *        npm run test:gateway                 (what the gateway does with it)
  *      The second one is scripts/gateway-contract-probe.ts. It must pass —
  *      in particular `tools.builtin-roster` (no new upstream tool reaches
- *      agents undecided) and the `isolation.*` checks.
+ *      agents undecided) and the `isolation.*` checks. Then, with a real
+ *      model: scripts/real-model-check.ts (a stand-in model cannot show how
+ *      the model reads a new prompt layout; that is how the first-run ritual
+ *      of 2026.12 was found).
  *   4. Update the constants below, and the Node requirement if it moved
- *      (infra/kirk/Dockerfile.control NODE_VERSION, portal/.nvmrc).
+ *      (infra/control/Dockerfile NODE_VERSION, portal/.nvmrc).
  *   5. Record what changed in the operator notes and update the version in
  *      README.md.
  *
@@ -45,14 +52,14 @@
  * The openclaw version every Phase 1 / 2 / 3 design decision in this
  * repo has been tested against. Bump only after the procedure above.
  */
-export const OPENCLAW_VERIFIED_VERSION = "2026.9.8";
+export const OPENCLAW_VERIFIED_VERSION = "2026.12.1";
 
 /**
  * Date the verification ran (UTC ISO date). Surfaced to admins so an
  * operator inspecting an RBAC decision knows how stale the pin is relative
  * to upstream.
  */
-export const OPENCLAW_VERIFIED_AT = "2026-10-05";
+export const OPENCLAW_VERIFIED_AT = "2026-12-02";
 
 /**
  * Node versions the pinned openclaw runs on (its package.json `engines`).

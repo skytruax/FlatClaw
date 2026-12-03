@@ -1,24 +1,32 @@
-# Build-context excludes for infra/kirk/Dockerfile.control (context = repo root).
-# The Dockerfile rebuilds deps/output fresh, so never ship host artifacts.
+# Build context for infra/control/Dockerfile (context = repository root).
+#
+# Only what the image is built from is sent: the Portal, the MCP servers and
+# infra/. Everything else in the repository stays out of the context, whatever
+# it is, so nothing needs listing here when a folder is added.
+*
+!portal
+!mcp
+!infra
 
+# The Dockerfile installs dependencies and builds from source, so nothing
+# built or installed on the host goes in.
 **/node_modules
 **/.next
 **/build
 **/dist
 **/out
-.git
-.gitignore
-
-# Internal-only + local
-docs/
-openclaw/
-web/
+**/__pycache__
 **/*.log
+
+# Local databases and environment files never go into an image.
+**/*.sqlite
+**/*.sqlite3
+**/*.db
 **/.env
 **/.env.*
 !**/.env.example
 
-# Editor / OS
+# Editor and OS files
 **/.DS_Store
 **/.vscode
 **/.idea

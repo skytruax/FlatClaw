@@ -18,14 +18,20 @@ describe("tenant baseline", () => {
   it("pins the isolation settings on an empty config", () => {
     const cfg: Doc = {};
     applyTenantBaseline(cfg as ConfigBlob);
-    assert.equal(cfg.tools.toolSearch, false);
+    assert.equal(cfg.tools.toolSearch, true);
     assert.equal(cfg.tools.swarm, false);
     assert.equal(cfg.tools.sessions.visibility, "tree");
     assert.equal(cfg.tools.agentToAgent.enabled, false);
     assert.deepEqual(cfg.tools.deny, [...DENIED_BUILTIN_TOOLS]);
-    assert.equal(cfg.skills.workshop.autonomous.mode, "off");
-    assert.equal(cfg.skills.workshop.approvalPolicy, "pending");
+    assert.equal(cfg.plugins.entries["skill-workshop"].enabled, true);
+    assert.equal(cfg.plugins.entries["skill-workshop"].config.autonomous.mode, "off");
+    // Without the marker OpenClaw 2026.12 refuses a config that names the plugin.
+    assert.equal(cfg.meta.migrations.skillWorkshopPlugin, true);
     assert.equal(cfg.plugins.entries["memory-core"].config.dreaming.enabled, false);
+    // Retired in OpenClaw 2026.11: a config that carries either does not validate.
+    assert.equal(cfg.skills, undefined);
+    assert.equal(cfg.agents.defaults.heartbeat, undefined);
+    assert.equal(cfg.agents.defaults.skipBootstrap, true);
     assert.equal(cfg.agents.defaults.maxConcurrent, 4);
     assert.equal(cfg.agents.defaults.subagents.maxSpawnDepth, 1);
     assert.equal(cfg.agents.defaults.bootstrapMaxChars, AGENTS_MD_MAX_CHARS);
@@ -43,6 +49,13 @@ describe("tenant baseline", () => {
     assert.equal(cfg.update.checkOnStart, false);
     assert.equal(cfg.update.auto.enabled, false);
     assert.equal(cfg.models.catalogRefresh.enabled, false);
+  });
+
+  it("leaves the retired heartbeat and workshop keys for Doctor, which reads them to migrate", () => {
+    const cfg: Doc = { skills: { workshop: { autonomous: { mode: "off" } } }, agents: { defaults: { heartbeat: { every: "0m" } } } };
+    applyTenantBaseline(cfg as ConfigBlob);
+    assert.deepEqual(cfg.skills.workshop, { autonomous: { mode: "off" } });
+    assert.deepEqual(cfg.agents.defaults.heartbeat, { every: "0m" });
   });
 
   it("is idempotent and reports no drift once applied", () => {
@@ -106,7 +119,7 @@ describe("tenant baseline", () => {
       plugins: { entries: { anthropic: { enabled: true }, openai: { enabled: false }, duckduckgo: { enabled: true }, "memory-core": { config: {} } } },
     };
     applyTenantBaseline(cfg as ConfigBlob);
-    assert.deepEqual(cfg.plugins.allow, ["anthropic", "document-extract", "duckduckgo", "memory-core", "web-readability"]);
+    assert.deepEqual(cfg.plugins.allow, ["anthropic", "document-extract", "duckduckgo", "memory-core", "skill-workshop", "web-readability"]);
     // An operator's own list is never rewritten, even an empty-looking one.
     const own: Doc = { plugins: { allow: ["memory-core", "onnx"], entries: { anthropic: { enabled: true } } } };
     applyTenantBaseline(own as ConfigBlob);

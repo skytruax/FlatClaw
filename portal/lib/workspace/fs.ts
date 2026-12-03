@@ -1,4 +1,4 @@
-import { readdir, stat, readFile, rm } from "node:fs/promises";
+import { readdir, stat, readFile, rm, mkdir, rename } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { resolve, join, relative, sep } from "node:path";
 import { workspacePathFor } from "@/lib/gateways/paths";
@@ -75,11 +75,13 @@ export async function listWorkspaceFiles(
     } catch {
       continue;
     }
+    // stat (not the dirent) so a symlinked folder such as shared_estimates/ lists as a folder
+    const isDir = stats.isDirectory();
     entries.push({
       name: d.name,
       path: relative(root, p).split(sep).join("/"),
-      kind: d.isDirectory() ? "directory" : "file",
-      size: d.isDirectory() ? 0 : stats.size,
+      kind: isDir ? "directory" : "file",
+      size: isDir ? 0 : stats.size,
       lastModified: stats.mtime.toISOString(),
     });
   }
@@ -163,3 +165,43 @@ export async function deleteWorkspacePath(
     path: relative(root, abs).split(sep).join("/"),
   };
 }
+
+/**
+ * Move a file or directory into another directory of the workspace; the entry
+ * keeps its name. Same trust boundary as delete: workspace-relative paths only,
+ * managed agent files refused, the root refused, a directory never moved into
+ * itself, and no overwrite of an existing entry. The destination directory is
+ * created when missing.
+ */
+export async function moveWorkspacePath(
+  agentId: string,
+  fromRel: string,
+  toDirRel: string,
+): Promise<{ kind: "file" | "directory"; from: string; to: string }> {
+  const root = workspaceRoot(agentId);
+  const from = safeResolve(agentId, fromRel);
+  const toDir = safeResolve(agentId, toDirRel ?? "");
+  if (!from || !toDir) throw new Error("invalid path");
+  if (from === root) throw new Error("cannot move the workspace root itself");
+  const name = relative(root, from).split(sep).pop() ?? "";
+  for (const seg of relative(root, from).split(sep)) {
+    if (SKIP_NAMES.has(seg)) throw new Error(`${seg} is a managed agent file and cannot be moved through the workspace UI`);
+  }
+  for (const seg of relative(root, toDir).split(sep)) {
+    if (seg && SKIP_NAMES.has(seg)) throw new Error(`${seg} is a managed agent file`);
+  }
+  if (!existsSync(from)) throw new Error("not found");
+  const stats = await stat(from);
+  const kind = stats.isDirectory() ? "directory" : "file";
+  if (kind === "directory" && (toDir === from || toDir.startsWith(from + sep))) {
+    throw new Error("cannot move a folder into itself");
+  }
+  if (existsSync(toDir) && !(await stat(toDir)).isDirectory()) throw new Error("destination is not a folder");
+  await mkdir(toDir, { recursive: true });
+  const dest = resolve(toDir, name);
+  if (dest === from) return { kind, from: relative(root, from).split(sep).join("/"), to: relative(root, dest).split(sep).join("/") };
+  if (existsSync(dest)) throw new Error(`"${name}" already exists in the destination`);
+  await rename(from, dest);
+  return { kind, from: relative(root, from).split(sep).join("/"), to: relative(root, dest).split(sep).join("/") };
+}
+

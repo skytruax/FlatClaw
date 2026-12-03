@@ -10,6 +10,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  FolderInput,
   Image as ImageIcon,
   RefreshCw,
   Trash2,
@@ -75,6 +76,12 @@ export default function FileExplorer({
   const [fileLoading, setFileLoading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [uploading, setUploading] = useState(false);
+  /** Where uploads and new folders go: the folder last clicked, or the selected file's folder ("" = root). */
+  const [currentDir, setCurrentDir] = useState("");
+  /** Multi-select for move / delete (workspace-relative paths). */
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  /** Folder row an internal drag is hovering. */
+  const [dropDir, setDropDir] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const buildQuery = useCallback(
@@ -182,6 +189,7 @@ export default function FileExplorer({
     async (entry: FileEntry) => {
       if (entry.kind === "file") {
         setSelected(entry);
+        setCurrentDir(entry.path.includes("/") ? entry.path.slice(0, entry.path.lastIndexOf("/")) : "");
         setFileContent(null);
         // Binary/document/image files have no readable text preview — skip the
         // read entirely (it would just stream garbage) and let the popup show a
@@ -205,7 +213,8 @@ export default function FileExplorer({
         }
         return;
       }
-      // toggle directory
+      // toggle directory; the clicked folder becomes the target for uploads and new folders
+      setCurrentDir(entry.path);
       if (expanded.has(entry.path)) {
         setExpanded((prev) => {
           const next = new Map(prev);
@@ -228,12 +237,32 @@ export default function FileExplorer({
     [buildQuery, expanded, loadDir],
   );
 
+  /** Open a folder in the tree (after a move or an upload into it) so the result is visible. */
+  const openDir = useCallback(
+    async (dir: string) => {
+      if (!dir) return;
+      try {
+        const children = await loadDir(dir);
+        setExpanded((prev) => {
+          const next = new Map(prev);
+          next.set(dir, children);
+          return next;
+        });
+      } catch {
+        /* the folder may not exist yet */
+      }
+    },
+    [loadDir],
+  );
+
   const upload = useCallback(
-    async (files: FileList | File[]) => {
+    async (files: FileList | File[], dir?: string) => {
       if (!files || files.length === 0) return;
+      const target = (dir ?? currentDir).replace(/^\/+|\/+$/g, "");
       setUploading(true);
       try {
         const fd = new FormData();
+        fd.append("path", target);
         for (const f of Array.from(files)) fd.append("file", f);
         const r = await fetch(`/api/portal/workspace/upload?${buildQuery()}`, {
           method: "POST",
@@ -242,43 +271,103 @@ export default function FileExplorer({
         const json = await r.json();
         if (!r.ok) throw new Error(json.error ?? "upload failed");
         await refresh();
+        await openDir(target);
+        setCurrentDir(target);
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
         setUploading(false);
       }
     },
-    [buildQuery, refresh],
+    [buildQuery, currentDir, openDir, refresh],
+  );
+
+  const INTERNAL_DRAG = "application/x-flatclaw-paths";
+
+  const movePaths = useCallback(
+    async (paths: string[], toDir: string) => {
+      const target = toDir.replace(/^\/+|\/+$/g, "");
+      const todo = paths.filter((p) => p && p !== target && !target.startsWith(p + "/"));
+      if (!todo.length) return;
+      try {
+        for (const from of todo) {
+          const r = await fetch(`/api/portal/workspace/move`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ userId: targetUserId, from, to: target }),
+          });
+          const json = await r.json();
+          if (!r.ok) throw new Error(json.error ?? "move failed");
+        }
+        setChecked(new Set());
+        if (selected && todo.includes(selected.path)) {
+          setSelected(null);
+          setFileContent(null);
+        }
+        await refresh();
+        await openDir(target);
+        setCurrentDir(target);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [openDir, refresh, selected, targetUserId],
   );
 
   const onDrop = useCallback(
     (e: React.DragEvent<HTMLDivElement>) => {
       e.preventDefault();
       setDragOver(false);
+      setDropDir(null);
+      if (e.dataTransfer?.types?.includes(INTERNAL_DRAG)) return; // internal drags land on a folder row or the header, not the background
       if (e.dataTransfer?.files?.length) upload(e.dataTransfer.files);
     },
     [upload],
   );
 
   const newFolder = useCallback(async () => {
-    const name = window.prompt("Folder name");
+    const name = window.prompt(`New folder inside ${currentDir ? currentDir + "/" : "the workspace root"}`);
     if (!name || !name.trim()) return;
+    const path = (currentDir ? `${currentDir}/` : "") + name.trim().replace(/^\/+|\/+$/g, "");
     try {
       const r = await fetch(`/api/portal/workspace/mkdir`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           userId: targetUserId,
-          path: name.trim(),
+          path,
         }),
       });
       const json = await r.json();
       if (!r.ok) throw new Error(json.error ?? "mkdir failed");
       await refresh();
+      await openDir(currentDir);
+      setCurrentDir(path);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [refresh, targetUserId]);
+  }, [currentDir, openDir, refresh, targetUserId]);
+
+  const toggleChecked = useCallback((entry: FileEntry) => {
+    setChecked((prev) => {
+      const next = new Set(prev);
+      if (next.has(entry.path)) next.delete(entry.path);
+      else next.add(entry.path);
+      return next;
+    });
+  }, []);
+
+  const selectAllInCurrent = useCallback(() => {
+    const entries = currentDir ? (expanded.get(currentDir) ?? []) : root;
+    setChecked(new Set(entries.map((e) => e.path)));
+  }, [currentDir, expanded, root]);
+
+  const moveCheckedPrompt = useCallback(async () => {
+    if (!checked.size) return;
+    const to = window.prompt(`Move ${checked.size} item${checked.size === 1 ? "" : "s"} to folder (blank = workspace root)`, currentDir);
+    if (to === null) return;
+    await movePaths([...checked], to.trim());
+  }, [checked, currentDir, movePaths]);
 
   const deleteEntry = useCallback(
     async (entry: FileEntry) => {
@@ -323,6 +412,28 @@ export default function FileExplorer({
     [refresh, selected, targetUserId],
   );
 
+  const deleteChecked = useCallback(async () => {
+    if (!checked.size) return;
+    if (!window.confirm(`Delete ${checked.size} item${checked.size === 1 ? "" : "s"}? Folders are deleted with their contents. This cannot be undone.`)) return;
+    try {
+      for (const path of checked) {
+        const r = await fetch(`/api/portal/workspace/delete`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ userId: targetUserId, path, recursive: true }),
+        });
+        const json = await r.json();
+        if (!r.ok) throw new Error(json?.error ?? "delete failed");
+      }
+      setChecked(new Set());
+      setSelected(null);
+      setFileContent(null);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [checked, refresh, targetUserId]);
+
   return (
     <div
       className={
@@ -331,7 +442,7 @@ export default function FileExplorer({
       }
       onDragOver={(e) => {
         e.preventDefault();
-        setDragOver(true);
+        if (e.dataTransfer?.types?.includes("Files")) setDragOver(true);
       }}
       onDragLeave={() => setDragOver(false)}
       onDrop={onDrop}
@@ -345,7 +456,7 @@ export default function FileExplorer({
             Drop to upload
           </p>
           <p className="text-[11px] text-[hsl(var(--brand-primary))/0.7]">
-            files will be added to the workspace
+            files go into {currentDir ? currentDir + "/" : "the workspace root"} (or drop them on a folder)
           </p>
         </div>
       )}
@@ -357,9 +468,39 @@ export default function FileExplorer({
       )}
 
       <header className="flex items-center justify-between px-3 py-2 border-b border-[hsl(var(--fc-bg-tertiary))] bg-[hsl(var(--fc-bg-soft))]">
-        <div className="flex items-center gap-2">
+        <div
+          className={"flex items-center gap-2 min-w-0 rounded px-1 " + (dropDir === "" ? "ring-2 ring-[hsl(var(--brand-accent))]" : "")}
+          onDragOver={(e) => {
+            if (e.dataTransfer?.types?.includes(INTERNAL_DRAG)) {
+              e.preventDefault();
+              e.stopPropagation();
+              setDropDir("");
+            }
+          }}
+          onDragLeave={() => setDropDir((d) => (d === "" ? null : d))}
+          onDrop={(e) => {
+            if (!e.dataTransfer?.types?.includes(INTERNAL_DRAG)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setDropDir(null);
+            try {
+              movePaths(JSON.parse(e.dataTransfer.getData(INTERNAL_DRAG)) as string[], "");
+            } catch {
+              /* not ours */
+            }
+          }}
+          title="Drop files here to move them to the workspace root"
+        >
           <Folder className="w-3.5 h-3.5 text-[hsl(var(--brand-primary))]" />
           <span className="text-xs font-semibold tracking-tight">Workspace</span>
+          <button
+            type="button"
+            onClick={() => setCurrentDir("")}
+            title="Uploads and new folders go here; click a folder to change it, or click to reset to the root"
+            className="truncate max-w-[180px] text-[10px] px-1.5 py-0.5 rounded bg-[hsl(var(--fc-bg-tertiary))] text-[hsl(var(--fc-fg-secondary))] hover:text-[hsl(var(--fc-fg-primary))]"
+          >
+            into {currentDir ? currentDir + "/" : "root"}
+          </button>
         </div>
         <div className="flex items-center gap-1">
           <input
@@ -400,6 +541,29 @@ export default function FileExplorer({
         </div>
       </header>
 
+      {checked.size > 0 && (
+        <div className="flex items-center gap-1 px-3 py-1 border-b border-[hsl(var(--fc-bg-tertiary))] bg-[hsl(var(--brand-accent))/0.08] text-[11px]">
+          <span className="font-medium">{checked.size} selected</span>
+          <button type="button" onClick={moveCheckedPrompt} className="ml-2 px-1.5 py-0.5 rounded bg-[hsl(var(--fc-bg-tertiary))] hover:bg-[hsl(var(--brand-accent))/0.2] flex items-center gap-1" title="Move the selected items to a folder (or drag them onto a folder)">
+            <FolderInput className="w-3 h-3" /> Move to…
+          </button>
+          <button type="button" onClick={deleteChecked} className="px-1.5 py-0.5 rounded bg-[hsl(var(--fc-bg-tertiary))] hover:text-red-600 flex items-center gap-1" title="Delete the selected items">
+            <Trash2 className="w-3 h-3" /> Delete
+          </button>
+          <button type="button" onClick={() => setChecked(new Set())} className="ml-auto px-1.5 py-0.5 rounded hover:bg-[hsl(var(--fc-bg-tertiary))]" title="Clear the selection">
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+      )}
+      {checked.size === 0 && root.length > 0 && (
+        <div className="flex items-center gap-2 px-3 py-1 border-b border-[hsl(var(--fc-bg-tertiary))] text-[10px] text-[hsl(var(--fc-fg-muted))]">
+          <span>tick files to move or delete them together · drag onto a folder to move</span>
+          <button type="button" onClick={selectAllInCurrent} className="ml-auto px-1.5 py-0.5 rounded hover:bg-[hsl(var(--fc-bg-tertiary))]" title="Select everything in the current folder">
+            select all in {currentDir ? currentDir.split("/").pop() : "root"}
+          </button>
+        </div>
+      )}
+
       {/* Single-pane tree (preview opens in a popup) */}
       <div className="flex-1 min-h-0 overflow-y-auto">
         {loading ? (
@@ -424,6 +588,14 @@ export default function FileExplorer({
             onDelete={deleteEntry}
             selectedPath={selected?.path}
             depth={0}
+            checked={checked}
+            onCheck={toggleChecked}
+            currentDir={currentDir}
+            dropDir={dropDir}
+            setDropDir={setDropDir}
+            onMove={movePaths}
+            onUploadTo={(files, dir) => upload(files, dir)}
+            dragType={INTERNAL_DRAG}
           />
         )}
       </div>
@@ -563,6 +735,23 @@ function FilePopup({
   );
 }
 
+interface TreeProps {
+  entries: FileEntry[];
+  expanded: Map<string, FileEntry[]>;
+  onToggle: (e: FileEntry) => void;
+  onDelete: (e: FileEntry) => void;
+  selectedPath?: string;
+  depth: number;
+  checked: Set<string>;
+  onCheck: (e: FileEntry) => void;
+  currentDir: string;
+  dropDir: string | null;
+  setDropDir: (d: string | null) => void;
+  onMove: (paths: string[], toDir: string) => void;
+  onUploadTo: (files: FileList, dir: string) => void;
+  dragType: string;
+}
+
 function Tree({
   entries,
   expanded,
@@ -570,35 +759,87 @@ function Tree({
   onDelete,
   selectedPath,
   depth,
-}: {
-  entries: FileEntry[];
-  expanded: Map<string, FileEntry[]>;
-  onToggle: (e: FileEntry) => void;
-  onDelete: (e: FileEntry) => void;
-  selectedPath?: string;
-  depth: number;
-}) {
+  checked,
+  onCheck,
+  currentDir,
+  dropDir,
+  setDropDir,
+  onMove,
+  onUploadTo,
+  dragType,
+}: TreeProps) {
   return (
     <ul className="text-xs py-1">
       {entries.map((e) => {
         const isOpen = expanded.has(e.path);
         const children = expanded.get(e.path) ?? [];
         const isSelected = selectedPath === e.path;
+        const isChecked = checked.has(e.path);
+        const isDropTarget = e.kind === "directory" && dropDir === e.path;
+        const isCurrent = e.kind === "directory" && currentDir === e.path;
         return (
           <li key={e.path}>
             <div
               className={
                 "group relative flex items-center hover:bg-[hsl(var(--fc-bg-soft))] " +
                 (isSelected
-                  ? "bg-[hsl(var(--brand-accent))/0.14] text-[hsl(var(--brand-primary))]"
-                  : "")
+                  ? "bg-[hsl(var(--brand-accent))/0.14] text-[hsl(var(--brand-primary))] "
+                  : "") +
+                (isChecked ? "bg-[hsl(var(--brand-accent))/0.10] " : "") +
+                (isDropTarget ? "ring-2 ring-inset ring-[hsl(var(--brand-accent))] " : "")
               }
+              draggable
+              onDragStart={(ev) => {
+                const paths = isChecked ? [...checked] : [e.path];
+                ev.dataTransfer.setData(dragType, JSON.stringify(paths));
+                ev.dataTransfer.effectAllowed = "move";
+              }}
+              onDragOver={(ev) => {
+                if (e.kind !== "directory") return;
+                const t = ev.dataTransfer?.types ?? [];
+                if (t.includes(dragType) || t.includes("Files")) {
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  if (dropDir !== e.path) setDropDir(e.path);
+                }
+              }}
+              onDragLeave={() => {
+                if (e.kind === "directory" && dropDir === e.path) setDropDir(null);
+              }}
+              onDrop={(ev) => {
+                if (e.kind !== "directory") return;
+                const t = ev.dataTransfer?.types ?? [];
+                if (t.includes(dragType)) {
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  setDropDir(null);
+                  try {
+                    onMove(JSON.parse(ev.dataTransfer.getData(dragType)) as string[], e.path);
+                  } catch {
+                    /* not ours */
+                  }
+                } else if (ev.dataTransfer?.files?.length) {
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  setDropDir(null);
+                  onUploadTo(ev.dataTransfer.files, e.path);
+                }
+              }}
             >
+              <input
+                type="checkbox"
+                checked={isChecked}
+                onChange={() => onCheck(e)}
+                onClick={(ev) => ev.stopPropagation()}
+                title={isChecked ? "Unselect" : "Select for move or delete"}
+                className={"shrink-0 w-3 h-3 accent-[hsl(var(--brand-accent))] " + (isChecked ? "opacity-100" : "opacity-40 group-hover:opacity-100")}
+                style={{ marginLeft: 6 + depth * 14 }}
+              />
               <button
                 type="button"
                 onClick={() => onToggle(e)}
-                className="flex-1 min-w-0 flex items-center gap-1.5 px-2 py-1 text-left"
-                style={{ paddingLeft: 8 + depth * 14 }}
+                className={"flex-1 min-w-0 flex items-center gap-1.5 px-2 py-1 text-left " + (isCurrent ? "font-semibold" : "")}
+                title={e.kind === "directory" ? `${e.name}: click to open; uploads and new folders go into the folder you clicked last` : `${e.name} (${formatBytes(e.size)})`}
               >
                 {e.kind === "directory" ? (
                   <ChevronRight
@@ -620,6 +861,11 @@ function Tree({
                   <FileIconFor name={e.name} />
                 )}
                 <span className="truncate flex-1">{e.name}</span>
+                {e.kind === "file" && (
+                  <span className="shrink-0 text-[9px] font-semibold uppercase tracking-wide px-1 py-px rounded bg-[hsl(var(--fc-bg-tertiary))] text-[hsl(var(--fc-fg-muted))]" title={e.name}>
+                    {fileExt(e.name) || "file"}
+                  </span>
+                )}
                 {e.kind === "file" && (
                   <span className="text-[10px] text-[hsl(var(--fc-fg-muted))] opacity-0 group-hover:opacity-100 transition-opacity">
                     {formatBytes(e.size)}
@@ -646,6 +892,14 @@ function Tree({
                 onDelete={onDelete}
                 selectedPath={selectedPath}
                 depth={depth + 1}
+                checked={checked}
+                onCheck={onCheck}
+                currentDir={currentDir}
+                dropDir={dropDir}
+                setDropDir={setDropDir}
+                onMove={onMove}
+                onUploadTo={onUploadTo}
+                dragType={dragType}
               />
             )}
           </li>

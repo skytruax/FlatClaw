@@ -172,7 +172,7 @@ async function scanSession(sessionKey: string): Promise<PendingApproval[]> {
   }
 
   // Arguments by tool-call id. Under Tool Search the block is
-  // `tool_call {id, args}`; unwrapToolCall gives the target's name and args.
+  // `dispatch_action {id, args}`; unwrapToolCall gives the target's name and args.
   const argsById = new Map<string, Record<string, unknown>>();
   const nameById = new Map<string, string>();
   for (const m of messages) {
@@ -208,7 +208,7 @@ async function scanSession(sessionKey: string): Promise<PendingApproval[]> {
       composedTransfer?: unknown;
       whyNotAutomatic?: unknown;
     };
-    // A tool_call result carries the target's text inside an envelope.
+    // A dispatch result carries the target's text inside an envelope.
     const unwrapped = unwrapToolResult(String(m.toolName ?? ""), blockText(m.content));
     if (unwrapped.error !== undefined) continue; // the target never ran
     try {
@@ -448,6 +448,8 @@ export async function resolveApproval(opts: {
           agentIdFromSessionKey(opts.pending.sessionKey) ||
           opts.pending.requestedByAgentId,
         approverName,
+        approverUserId: opts.approverUserId,
+        targetUserId: opts.targetUserId ?? undefined,
       });
       executionSummary = res?.summary;
     }

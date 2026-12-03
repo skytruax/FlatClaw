@@ -102,8 +102,8 @@ export async function provisionAgentForUser(
   await waitForAgentLoaded(agentId, undefined, client);
 
   // 2. Write all customized workspace files: SOUL.md (identity prompt),
-  //    IDENTITY.md (filled in), USER.md (filled in), plus the standard
-  //    BOOTSTRAP template. Each is best-effort so a single transient
+  //    IDENTITY.md (filled in) and USER.md (filled in). No BOOTSTRAP.md:
+  //    see workspace-defaults.ts. Each is best-effort so a single transient
   //    failure doesn't bork the whole provisioning.
   const identityArgs = {
     identityName: args.identityName || args.email,

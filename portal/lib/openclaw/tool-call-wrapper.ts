@@ -3,34 +3,52 @@
  *
  * With `tools.toolSearch` on (OpenClaw's default since 2026.8), MCP tools are
  * not offered to the model by name. The model gets three controls instead:
- * `tool_search` to find a tool, `tool_describe` for its schema, and `tool_call`
- * to run it. Everything the portal reads back from the gateway then arrives
- * wrapped, and this module unwraps it:
+ * `tool_search` to find a tool, `tool_describe` for its schema, and one to run
+ * it: `dispatch_action` since OpenClaw 2026.10.10, `tool_call` before that.
+ * Everything the portal reads back from the gateway then arrives wrapped, and
+ * this module unwraps it:
  *
- *   - the transcript's toolCall block is `{name: "tool_call", arguments: {id,
- *     args}}`, where `id` is a catalog id (`mcp:<server>:<server>__<tool>`,
+ *   - the transcript's toolCall block is `{name: "dispatch_action", arguments:
+ *     {id, args}}`, where `id` is a catalog id (`mcp:<server>:<server>__<tool>`,
  *     `openclaw:core:exec`) or the plain tool name;
  *   - the toolResult text is the target's result inside an envelope,
  *     `{tool: {id, name, source}, result: {content: [...], details}}`, and
  *     that envelope sits inside the gateway's external-content markers;
- *   - a failed wrapper call is `{status: "error", tool: "tool_call", error}`;
+ *   - a failed wrapper call is `{status: "error", tool: "<the control>", error}`;
  *   - live `agent` / `session.tool` events come twice: once for the wrapper
  *     and once for the target, the target's carrying `parentToolCallId`.
  *
- * Verified against OpenClaw 2026.9.8 on 2026-10-06; the contract probe keeps
+ * A session recorded before the upgrade still holds `tool_call` blocks, so
+ * both names are unwrapped wherever a transcript is read.
+ *
+ * Verified against OpenClaw 2026.12.1 on 2026-12-02; the contract probe keeps
  * checking it (`npm run test:gateway`).
  */
 
-export const TOOL_SEARCH_CONTROLS = ["tool_search", "tool_describe", "tool_call"] as const;
+/** The control that runs a deferred tool on the pinned OpenClaw. */
+export const TOOL_SEARCH_DISPATCH = "dispatch_action";
+/** Its name up to OpenClaw 2026.10.9; found in transcripts written back then. */
+export const TOOL_SEARCH_DISPATCH_LEGACY = "tool_call";
 
-/** The direct (non-deferred) tools a 2026.9.8 agent is offered when Tool Search is on. */
+export const TOOL_SEARCH_CONTROLS = ["tool_search", "tool_describe", TOOL_SEARCH_DISPATCH, TOOL_SEARCH_DISPATCH_LEGACY] as const;
+
+/**
+ * The direct (non-deferred) tools a 2026.12.1 agent is offered when Tool Search
+ * is on: the core primitives, the three controls, and the tools that poll by
+ * design, which OpenClaw keeps visible beside the controls.
+ */
 export const TOOL_SEARCH_DIRECT_TOOLS = [
-  "apply_patch", "edit", "exec", "ls", "process", "read", "sessions_yield", "write",
-  "tool_call", "tool_describe", "tool_search",
+  "apply_patch", "edit", "exec", "ls", "process", "read", "sessions_yield", "subagents", "write",
+  TOOL_SEARCH_DISPATCH, "tool_describe", "tool_search",
 ] as const;
 
 export function isToolSearchControl(name: string): boolean {
   return (TOOL_SEARCH_CONTROLS as readonly string[]).includes(name);
+}
+
+/** True for the control that runs a deferred tool, under either of its names. */
+export function isDispatchControl(name: string): boolean {
+  return name === TOOL_SEARCH_DISPATCH || name === TOOL_SEARCH_DISPATCH_LEGACY;
 }
 
 /** True when a config document leaves Tool Search on (OpenClaw's default when unset). */
@@ -58,16 +76,16 @@ export function targetToolName(idOrName: unknown): string | null {
 }
 
 export interface UnwrappedCall {
-  /** The tool that actually ran, or `tool_call` itself when the id was unreadable. */
+  /** The tool that actually ran, or the control itself when the id was unreadable. */
   name: string;
   args: unknown;
-  /** True when `name`/`args` came out of a tool_call wrapper. */
+  /** True when `name`/`args` came out of the dispatch control's wrapper. */
   wrapped: boolean;
 }
 
 /** A toolCall block or live tool event, seen through the wrapper. */
 export function unwrapToolCall(name: string, args: unknown): UnwrappedCall {
-  if (name !== "tool_call" || !args || typeof args !== "object") return { name, args, wrapped: false };
+  if (!isDispatchControl(name) || !args || typeof args !== "object") return { name, args, wrapped: false };
   const { id, args: inner } = args as { id?: unknown; args?: unknown };
   const target = targetToolName(id);
   if (!target) return { name, args, wrapped: false };
@@ -92,10 +110,10 @@ function textBlocks(content: unknown): string {
     .join("\n");
 }
 
-/** A tool_call result as the gateway stored it, seen through the envelope. */
+/** The dispatch control's result as the gateway stored it, seen through the envelope. */
 export function unwrapToolResult(toolName: string, rawText: string): UnwrappedResult {
   const text = stripExternalContent(rawText);
-  if (toolName !== "tool_call") return { text };
+  if (!isDispatchControl(toolName)) return { text };
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);

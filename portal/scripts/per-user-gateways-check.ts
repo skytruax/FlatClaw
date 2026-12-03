@@ -103,12 +103,14 @@ const standIn = http.createServer((req, res) => {
     };
     // The current turn starts at the last user message the person wrote.
     // The gateway appends its own user-role context message (marked
-    // OPENCLAW_INTERNAL_CONTEXT) after the person's text and again after each
+    // OPENCLAW_INTERNAL_CONTEXT up to 2026.10, opening with "OpenClaw runtime
+    // context:" since 2026.11) after the person's text and again after each
     // tool result, so "last user message" alone would not do. A tool result
     // after the person's message is this turn's result and gets echoed; an
     // [[exec:…]] marker in the person's message becomes a tool call; neither
     // means a plain turn.
-    const isPerson = (m: OaiMessage) => m.role === "user" && !text(m).includes("OPENCLAW_INTERNAL_CONTEXT");
+    const isGatewayContext = (t: string) => t.includes("OPENCLAW_INTERNAL_CONTEXT") || t.trimStart().startsWith("OpenClaw runtime context:");
+    const isPerson = (m: OaiMessage) => m.role === "user" && !isGatewayContext(text(m));
     let lastPersonIdx = -1;
     messages.forEach((m, i) => { if (isPerson(m)) lastPersonIdx = i; });
     const personText = lastPersonIdx >= 0 ? text(messages[lastPersonIdx]) : "";

@@ -56,7 +56,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { getGatewayClient } from "../lib/openclaw/adapter";
 import { waitForAgentLoaded } from "../lib/openclaw/agent-lifecycle";
-import { TOOL_SEARCH_DIRECT_TOOLS, toolSearchEnabled, unwrapToolCall, unwrapToolResult } from "../lib/openclaw/tool-call-wrapper";
+import { TOOL_SEARCH_DIRECT_TOOLS, TOOL_SEARCH_DISPATCH, toolSearchEnabled, unwrapToolCall, unwrapToolResult } from "../lib/openclaw/tool-call-wrapper";
 import { RELAYED_GATEWAY_EVENTS, eventSessionKey } from "../lib/openclaw/stream-events";
 import { agentEntries, findAgentEntry, type ConfigBlob } from "../lib/openclaw/agent-roster";
 import {
@@ -70,8 +70,9 @@ import { isGatewayOwnedJob } from "../lib/scheduler/gateway-owned";
 import { ensureTenantBaseline } from "../lib/openclaw/skills";
 import {
   DENIED_BUILTIN_TOOLS,
-  EXPECTED_BUILTIN_TOOLS,
+  EXPECTED_BUILTIN_TOOLS as EXPECTED_BUILTIN_TOOLS_ALL,
   OPTIONAL_BUILTIN_TOOLS,
+  expectedBuiltinTools,
   builtinToolDecision,
   tenantBaselineDrift,
 } from "../lib/openclaw/tenant-baseline";
@@ -95,10 +96,10 @@ const UNADVERTISED_OK = new Set(["sessions.usage"]);
 const PORTAL_EVENTS = ["connect.challenge", "chat", "agent", "session.tool", "session.message", "sessions.changed"];
 const REQUIRED_SCOPES = ["operator.admin", "operator.read", "operator.write", "operator.approvals", "operator.pairing"];
 /** Workspace files the portal writes through agents.files.set. */
-const PORTAL_WORKSPACE_FILES = ["SOUL.md", "AGENTS.md", "IDENTITY.md", "USER.md", "BOOTSTRAP.md", "MEMORY.md"];
+const PORTAL_WORKSPACE_FILES = ["SOUL.md", "AGENTS.md", "IDENTITY.md", "USER.md", "MEMORY.md"];
 
 /** The Tool Search controls as the catalog names them; decided by tool-call-wrapper.ts, not the baseline. */
-const TOOL_SEARCH_CONTROL_IDS = new Set(["tool_search", "tool_describe", "tool_call"]);
+const TOOL_SEARCH_CONTROL_IDS = new Set(["tool_search", "tool_describe", TOOL_SEARCH_DISPATCH]);
 const OWNER = "zz-probe-owner";
 const OTHER = "zz-probe-other";
 /** A third "user" who never exists as an agent — only as the owner of a long-named server. */
@@ -202,6 +203,27 @@ const textOf = (content: unknown): string =>
       ? content.map((b) => (b as { text?: string })?.text ?? "").join("")
       : "";
 
+/**
+ * The tool results the gateway sent back to the model, in order. Normally each
+ * is a tool-role message. Since 2026.11 a call to a tool that is not on the
+ * agent's roster comes back as text inside an assistant message instead:
+ *
+ *   [tool call id=… name=…] {"note":"contract-probe"}
+ *   [tool result id=… name=…] Tool … not found
+ *
+ * Both count: the forced-call check needs the gateway's answer either way, and
+ * the stand-in must see that its call was answered or it would repeat it until
+ * the gateway ends the run.
+ */
+const TEXT_TOOL_RESULT = /\[tool result id=\S+ name=\S+\] ([\s\S]*?)(?=\n\[tool (?:call|result) id=|\n\[System note:|$)/g;
+const toolResultsOf = (messages: Array<{ role: string; content: unknown }>): string[] =>
+  messages.flatMap((m) =>
+    m.role === "tool"
+      ? [textOf(m.content)]
+      : m.role === "assistant"
+        ? [...textOf(m.content).matchAll(TEXT_TOOL_RESULT)].map((match) => match[1])
+        : []);
+
 const standIn = http.createServer((req, res) => {
   let body = "";
   req.on("data", (chunk) => (body += chunk));
@@ -220,7 +242,6 @@ const standIn = http.createServer((req, res) => {
     const tools = (json.tools as Array<{ function?: { name?: string }; name?: string }> | undefined) ?? [];
     const toolNames = tools.map((t) => t?.function?.name ?? t?.name).filter((n): n is string => !!n);
     const messages = (json.messages as Array<{ role: string; content: unknown }> | undefined) ?? [];
-    const toolMessages = messages.filter((m) => m.role === "tool");
     modelRequests.push({
       url: req.url ?? "",
       model: json.model,
@@ -231,9 +252,17 @@ const standIn = http.createServer((req, res) => {
         JSON.stringify(tools) +
         messages.filter((m) => m.role === "system" || m.role === "developer").map((m) => textOf(m.content)).join("\n"),
       userText: messages.filter((m) => m.role === "user").map((m) => textOf(m.content)).join("\n"),
-      toolResults: toolMessages.map((m) => textOf(m.content)),
+      toolResults: toolResultsOf(messages),
     });
     // (toolResults above cover the whole session; checks slice per turn below.)
+    // PROBE_DEBUG=1 prints what the gateway sent, one line per message. The
+    // first thing to look at after an OpenClaw upgrade when the tool turns end
+    // with plain text: the stand-in finds its directive in the person's own
+    // message, and a release that lays the prompt out differently hides it.
+    if (process.env.PROBE_DEBUG === "1") {
+      console.error(`[stand-in] ${req.url} model=${String(json.model)} tools=${toolNames.length} keys=${Object.keys(json).sort().join(",")}`);
+      for (const m of messages) console.error(`[stand-in]   ${m.role}: ${JSON.stringify(textOf(m.content).slice(0, 700))}${Array.isArray(m.content) ? ` (parts: ${(m.content as Array<{ type?: string }>).map((b) => b?.type).join(",")})` : ""}`);
+    }
     if (!(req.url ?? "").includes("/chat/completions")) {
       res.writeHead(404, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: { message: "the stand-in model only implements /v1/chat/completions" } }));
@@ -242,39 +271,43 @@ const standIn = http.createServer((req, res) => {
     // The current turn: the last user message that is the person's text (the
     // gateway appends a runtime-context user message after it), and the tool
     // results that follow it. Earlier turns in the same session are ignored.
-    const isPersonText = (m: { role: string; content: unknown }) => m.role === "user" && !textOf(m.content).includes("OPENCLAW_INTERNAL_CONTEXT");
+    // The gateway's own user-role message carried the marker
+    // OPENCLAW_INTERNAL_CONTEXT up to 2026.10; since 2026.11 it opens with
+    // "OpenClaw runtime context:".
+    const isGatewayContext = (text: string) => text.includes("OPENCLAW_INTERNAL_CONTEXT") || text.trimStart().startsWith("OpenClaw runtime context:");
+    const isPersonText = (m: { role: string; content: unknown }) => m.role === "user" && !isGatewayContext(textOf(m.content));
     const lastUserIdx = messages.reduce((idx, m, i) => (isPersonText(m) ? i : idx), -1);
     const userText = lastUserIdx >= 0 ? textOf(messages[lastUserIdx].content) : "";
     const wanted = userText.match(/\[\[call:([^\]]+)\]\]/)?.[1];
     const forced = userText.match(/\[\[force:([^\]]+)\]\]/)?.[1];
     const search = userText.match(/\[\[search:([^\]]+)\]\]/)?.[1];
     const direct = userText.match(/\[\[tool:([a-z_0-9-]+)\s*(\{[\s\S]*?\})?\]\]/);
-    const step = messages.slice(lastUserIdx + 1).filter((m) => m.role === "tool").length;
+    const step = toolResultsOf(messages.slice(lastUserIdx + 1)).length;
     const note = { note: "contract-probe" };
     // What the stand-in "model" does on this request. Direct mode: call the
     // tool by name. Tool Search mode: deferred tools are found with tool_search
-    // and run through tool_call; the forced (other-agent) path searches too, so
+    // and run through dispatch_action; the forced (other-agent) path searches too, so
     // the search results can be checked for leaks, then calls anyway.
     let planned: { name: string; args: Record<string, unknown> } | null = null;
     if (direct) {
       // [[tool:name {json}]]: one call with exactly these arguments, then text.
-      // A deferred tool goes through tool_call when Tool Search is on.
+      // A deferred tool goes through dispatch_action when Tool Search is on.
       const args = JSON.parse(direct[2] ?? "{}") as Record<string, unknown>;
-      if (step === 0) planned = toolNames.includes(direct[1]) || !toolSearch ? { name: direct[1], args } : { name: "tool_call", args: { id: direct[1], args } };
+      if (step === 0) planned = toolNames.includes(direct[1]) || !toolSearch ? { name: direct[1], args } : { name: TOOL_SEARCH_DISPATCH, args: { id: direct[1], args } };
     } else if (search) {
       if (step === 0) planned = { name: "tool_search", args: { query: search, limit: 20 } };
     } else if (forced) {
       if (!toolSearch || toolNames.includes(forced)) {
         if (step === 0) planned = { name: forced, args: note };
       } else if (step === 0) planned = { name: "tool_search", args: { query: searchQueryFor(forced), limit: 20 } };
-      else if (step === 1) planned = { name: "tool_call", args: { id: forced, args: note } };
+      else if (step === 1) planned = { name: TOOL_SEARCH_DISPATCH, args: { id: forced, args: note } };
     } else if (wanted) {
       const args = wanted === "exec" ? { command: `echo ${EXEC_MARKER}` } : note;
       if (toolNames.includes(wanted)) {
         if (step === 0) planned = { name: wanted, args };
       } else if (toolSearch) {
         if (step === 0) planned = { name: "tool_search", args: { query: searchQueryFor(wanted), limit: 20 } };
-        else if (step === 1) planned = { name: "tool_call", args: { id: wanted, args } };
+        else if (step === 1) planned = { name: TOOL_SEARCH_DISPATCH, args: { id: wanted, args } };
       }
     }
     const id = `chatcmpl-probe-${randomUUID().slice(0, 8)}`;
@@ -523,7 +556,7 @@ async function checkIsolation(): Promise<void> {
 
   // --- the owner: sees (or finds) its own server, calls it, and the envelope survives ---
   record("mode.tool-search", "info", toolSearch
-    ? "Tool Search is ON: MCP tools are reached through tool_search / tool_describe / tool_call"
+    ? "Tool Search is ON: MCP tools are reached through tool_search / tool_describe / dispatch_action"
     : "Tool Search is OFF: MCP tools are offered directly as <server>__<tool>");
   const ownerKey = await createSession(OWNER);
   const ownerTurn = await runTurn(ownerKey, `Contract probe. [[call:${ownTool}]] Then reply PROBE_OK.`);
@@ -547,19 +580,19 @@ async function checkIsolation(): Promise<void> {
     const unexpected = owner.builtin.filter((t) => !allowedDirect.has(t));
     const missingDirect = TOOL_SEARCH_DIRECT_TOOLS.filter((t) => !owner.builtin.includes(t));
     expect("tools.builtin-roster", unexpected.length === 0 && missingDirect.length === 0,
-      `${owner.builtin.length} tools offered directly under Tool Search: the core primitives and tool_search / tool_describe / tool_call`,
+      `${owner.builtin.length} tools offered directly under Tool Search: the core primitives and tool_search / tool_describe / dispatch_action`,
       `direct roster drifted — unexpected: [${unexpected.join(", ")}] missing: [${missingDirect.join(", ")}]. Decide in lib/openclaw/tenant-baseline.ts or tool-call-wrapper.ts.`);
     const directory = new Set((agentRequest?.gatewayAuthoredText ?? "").split("\n").map((line) => /^- ([a-z_0-9]+) \(/.exec(line)?.[1]).filter((n): n is string => !!n));
-    const notListed = EXPECTED_BUILTIN_TOOLS.filter((t) => !owner.builtin.includes(t) && !directory.has(t));
+    const notListed = expectedBuiltinTools().filter((t) => !owner.builtin.includes(t) && !directory.has(t));
     expect("tools.deferred-directory", directory.size > 0 && notListed.length === 0,
       `the prompt's deferred-tool directory lists ${directory.size} tools; every expected built-in is direct or listed`,
       directory.size === 0 ? "no deferred-tool directory found in the system prompt" : `expected built-ins neither offered nor listed in the directory: ${notListed.join(", ")}`);
   } else {
-    const unexpected = owner.builtin.filter((t) => !EXPECTED_BUILTIN_TOOLS.includes(t) && !OPTIONAL_BUILTIN_TOOLS.includes(t));
-    const missing = EXPECTED_BUILTIN_TOOLS.filter((t) => !owner.builtin.includes(t));
+    const unexpected = owner.builtin.filter((t) => !expectedBuiltinTools().includes(t) && !OPTIONAL_BUILTIN_TOOLS.includes(t));
+    const missing = expectedBuiltinTools().filter((t) => !owner.builtin.includes(t));
     const optional = owner.builtin.filter((t) => OPTIONAL_BUILTIN_TOOLS.includes(t));
     expect("tools.builtin-roster", unexpected.length === 0 && missing.length === 0,
-      `${owner.builtin.length} built-in tools offered: the ${EXPECTED_BUILTIN_TOOLS.length} expected${optional.length ? ` plus optional ${optional.join(", ")}` : ""}`,
+      `${owner.builtin.length} built-in tools offered: the ${expectedBuiltinTools().length} expected${optional.length ? ` plus optional ${optional.join(", ")}` : ""}`,
       `built-in roster drifted — unexpected: [${unexpected.join(", ")}] missing: [${missing.join(", ")}]. Decide in lib/openclaw/tenant-baseline.ts.`);
   }
   // The turn above only shows what this gateway offers as configured today.
@@ -576,9 +609,9 @@ async function checkIsolation(): Promise<void> {
     const searchHit = ownerResults.some((t) => t.includes(`"name": "${ownTool}"`) || t.includes(`"name":"${ownTool}"`));
     expect("tools.search-finds-own", searchHit, `tool_search returns the agent's own MCP tool (${ownTool})`,
       `tool_search did not return ${ownTool}; results: ${JSON.stringify(ownerResults[0]?.slice(0, 200) ?? "none")}`);
-    const called = ownerResults.map((t) => unwrapToolResult("tool_call", t)).find((u) => u.targetName === ownTool);
+    const called = ownerResults.map((t) => unwrapToolResult(TOOL_SEARCH_DISPATCH, t)).find((u) => u.targetName === ownTool);
     expect("tools.call-through-wrapper", !!called && !called.error && called.text.includes("PENDING_HUMAN_APPROVAL"),
-      `tool_call runs the MCP tool and returns its result inside the {tool, result} envelope`,
+      `dispatch_action runs the MCP tool and returns its result inside the {tool, result} envelope`,
       `tool_call did not return the tool's result: ${JSON.stringify(ownerResults.slice(-1)[0]?.slice(0, 200) ?? "none")}`);
   } else {
     expect("tools.direct-mcp", owner.mcp.includes(ownTool),
@@ -601,7 +634,7 @@ async function checkIsolation(): Promise<void> {
     const shapes = messages.map((m) => `${m.role}:${typeof m.content === "string" ? "string" : Array.isArray(m.content) ? "blocks" : typeof m.content}`);
     report.historyShapes = shapes;
     report.historyMessageFields = [...new Set(messages.flatMap((m) => Object.keys(m)))].sort();
-    // The block that called the MCP tool: by name directly, or a tool_call
+    // The block that called the MCP tool: by name directly, or a dispatch_action
     // wrapper whose arguments name it (approvals.ts unwraps the same way).
     const call = messages
       .filter((m) => String(m.role).toLowerCase() !== "custom")
@@ -623,7 +656,7 @@ async function checkIsolation(): Promise<void> {
     expect("approvals.transcript",
       !!call && !!result && resultNamesTool && !unwrapped.error && envelope?.status === "PENDING_HUMAN_APPROVAL",
       toolSearch
-        ? "the tool_call block names the MCP tool, its result unwraps to the tool's own text, and that text is the approval JSON verbatim"
+        ? "the dispatch_action block names the MCP tool, its result unwraps to the tool's own text, and that text is the approval JSON verbatim"
         : "toolCall block and toolResult message link up, and the MCP result text is the approval JSON verbatim",
       `transcript no longer matches what approvals.ts parses — toolCall: ${JSON.stringify(call ? { type: call.type, name: call.name, id: call.id } : null)}, toolResult: ${JSON.stringify(result ? { toolCallId: result.toolCallId, toolName: result.toolName } : null)}, unwrapped target: ${unwrapped.targetName ?? "none"}, error: ${unwrapped.error ?? "none"}, result text starts: ${JSON.stringify(unwrapped.text.slice(0, 120))}`);
     expect("transcript.shapes", shapes.some((s) => s === "user:string" || s === "user:blocks") && shapes.includes("assistant:blocks"),
@@ -860,16 +893,21 @@ async function checkProvisioning(): Promise<void> {
   const job = jobs.find((j) => j.id === jobId);
   expect("cron.list", !!job && job.agentId === OWNER && (job.schedule as { kind?: string } | undefined)?.kind === "cron",
     `cron.list returns the job with {${keysOf(job).join(", ")}}`, listed.ok ? "the job just added is not listed" : listed.error);
-  // The gateway keeps monitor jobs of its own on every agent. The portal hides
-  // them by declarationKey (lib/scheduler/server.ts); under the tenant baseline
-  // the per-agent skill review must also be disabled, or it spends GPU time.
+  // Whatever the gateway puts on a brand-new agent by itself. Up to 2026.10
+  // that was its monitors (a heartbeat, a per-agent skill review), declared
+  // under a reserved declarationKey. Since 2026.11 a new agent gets nothing:
+  // the heartbeat is an ordinary job that only an agent upgraded from an older
+  // release carries (lib/scheduler/gateway-owned.ts). Either way the rule is
+  // the same: none of it shows up as a user's task, and none of it is enabled,
+  // because a job that runs by itself is model time nobody asked for. This is
+  // what replaced the `agents.defaults.heartbeat.every = "0m"` baseline key.
   const foreign = jobs.filter((j) => j.id !== jobId && [OWNER, OTHER].includes(String(j.agentId)));
   report.gatewayOwnedJobs = foreign.map((j) => ({ name: j.name, declarationKey: j.declarationKey ?? null, enabled: j.enabled }));
   const visible = foreign.filter((j) => !isGatewayOwnedJob(j));
-  const running = foreign.filter((j) => String(j.declarationKey ?? "").startsWith("skill-collection-review:") && j.enabled !== false);
+  const running = foreign.filter((j) => j.enabled !== false);
   expect("cron.gateway-owned-jobs", visible.length === 0 && running.length === 0,
-    `${foreign.length} gateway-owned job(s) on the probe agents, all hidden from Scheduled Tasks and the skill review disabled`,
-    `${visible.length ? `jobs the portal would show as user tasks: ${visible.map((j) => `${j.name} (declarationKey=${j.declarationKey ?? "none"})`).join(", ")}. ` : ""}${running.length ? `skill reviews still enabled: ${running.map((j) => j.name).join(", ")}` : ""}`);
+    `${foreign.length} job(s) put on the new probe agents by the gateway itself: none shown in Scheduled Tasks, none enabled`,
+    `${visible.length ? `jobs the portal would show as user tasks: ${visible.map((j) => `${j.name} (declarationKey=${j.declarationKey ?? "none"})`).join(", ")}. ` : ""}${running.length ? `jobs the gateway enabled on a new agent by itself: ${running.map((j) => j.name).join(", ")}` : ""}`);
   // A scheduled task's text is written by a user too. It has to reach the agent
   // as text: a task that says "/status" must not be run by the gateway as a
   // command (commands run with owner rights; see lib/openclaw/chat-commands.ts).

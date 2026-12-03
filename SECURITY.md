@@ -62,7 +62,7 @@ isolation depends on, with every built-in tool decided by name and an
 allowlisted plugin set. Portal chat text is never interpreted as gateway
 owner commands, and the browser event stream is filtered per agent. A live
 contract probe checks all of it against the pinned OpenClaw version
-(2026.9.8).
+(2026.12.1).
 
 In shared mode, a report that shows one user reaching another user's data
 through the shared account is the documented limit above; it is in scope

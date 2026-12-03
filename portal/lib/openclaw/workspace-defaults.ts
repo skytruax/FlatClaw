@@ -1,12 +1,3 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-
-const TEMPLATE_DIR = join(process.cwd(), "lib/openclaw/templates");
-
-function loadTemplate(name: string): string {
-  return readFileSync(join(TEMPLATE_DIR, name), "utf8");
-}
-
 export interface IdentityFields {
   identityName: string;
   identityEmoji: string | null;
@@ -73,8 +64,15 @@ export function buildWorkspaceDefaults(args: IdentityFields): {
   //
   // No HEARTBEAT.md: openclaw 2026.8 retired it (heartbeat instructions live
   // in the heartbeat job's scratch now) and rejects writes to it.
+  //
+  // No BOOTSTRAP.md either. That file is OpenClaw's first-run ritual: the
+  // agent introduces itself and asks who it is and what to call it. A tenant
+  // agent's identity is assigned here (IDENTITY.md and SOUL.md are written
+  // filled in), and on OpenClaw 2026.12 the model performed the ritual
+  // instead of answering a new user's first message. The tenant baseline
+  // also sets agents.defaults.skipBootstrap, so OpenClaw does not seed its
+  // own copy.
   return [
-    { name: "BOOTSTRAP.md", content: loadTemplate("BOOTSTRAP.md") },
     { name: "IDENTITY.md", content: buildIdentityMd(args) },
     { name: "USER.md", content: buildUserMd(args) },
   ];

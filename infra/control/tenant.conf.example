@@ -1,0 +1,23 @@
+# Which deployment the infra scripts act on. Copy to infra/tenant/tenant.conf
+# and fill it in. Plain NAME=value lines, read by bash. No secrets belong here:
+# secrets live in the platform's secret store (a Northflank secret group).
+
+# The Northflank project that holds this deployment. Required.
+TENANT_PROJECT=my-flatclaw
+
+# The control service (Portal + OpenClaw gateway + MCP servers) and what it is built from.
+TENANT_CONTROL_SERVICE=control
+TENANT_CONTROL_BRANCH=main
+TENANT_CONTROL_DOCKERFILE=/infra/control/Dockerfile
+
+# The model server and the service its weights are fetched from at boot.
+# Both stay inside the project's network: neither has a public port.
+TENANT_INFERENCE_SERVICE=inference
+TENANT_WEIGHTS_SERVICE=weights-server
+TENANT_GPU_PLAN=nf-gpu-h100-80-1g
+TENANT_GPU_TYPE=h100-80
+TENANT_MODEL_ID=gemma-4-31b-it
+TENANT_MODEL_DIR=gemma-4-31B-it
+
+# Where people reach the Portal. Used only in the scripts' closing messages.
+TENANT_PORTAL_URL=https://ai.example.com

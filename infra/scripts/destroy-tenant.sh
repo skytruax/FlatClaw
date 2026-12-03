@@ -1,30 +1,18 @@
 #!/usr/bin/env bash
-# destroy-tenant.sh — clean tenant teardown.
+# destroy-tenant.sh: remove a tenant completely. NOT IMPLEMENTED YET.
 #
-# Status: stub. Full implementation lands in v0.2 (see README → Roadmap).
+# What it will do: delete the tenant's Northflank project, which takes every
+# service, volume, secret and public address with it, and then confirm that
+# nothing of the tenant is left.
 #
-# When complete this script will:
-#
-#   1. Wipe RAGFlow corpus + namespace.
-#   2. Delete the Northflank project (cascades every service, the weights
-#      volume, the corpus volume, all secrets, the public URLs).
-#
-# Per-agent memory is owned by OpenClaw and lives inside each agent's
-# workspace under the gateway service — deleting the Northflank project
-# cascades it automatically. No separate memory wipe.
-#
-# Target: zero orphaned resources. `northflank project list` should be
-# empty of the tenant id. No forgotten secrets, volumes, or DNS records.
-# See plan §Verification.
-
+# Deleting a project cannot be undone. Until this script exists, delete the
+# project in the Northflank UI after taking whatever backups you need.
 set -euo pipefail
 
-cat >&2 <<'EOF'
-destroy-tenant.sh: not yet implemented in v0.1.0.
+cat >&2 <<'MSG'
+destroy-tenant.sh is not implemented yet.
 
-This is a stub. The full teardown (RAGFlow wipe + Northflank project
-delete) lands in v0.2.
-
-See README → Roadmap for the v0.2 scope.
-EOF
+Delete the tenant's project in the Northflank UI. Take backups first:
+deleting a project removes its volumes and cannot be undone.
+MSG
 exit 2

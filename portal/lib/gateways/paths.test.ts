@@ -34,17 +34,19 @@ describe("gateway paths", () => {
 });
 
 describe("per-user gateway template", () => {
-  it("is a loopback token gateway with the baseline applied and the heartbeat off", () => {
+  it("is a loopback token gateway with the baseline applied and no retired heartbeat key", () => {
     const cfg = buildUserGatewayConfig({ port: 18801, token: "t", inference: { url: "http://inference:8000/v1", modelId: "gemma-4-31b-it", contextWindow: 262144, source: "env" } }) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
     assert.equal(cfg.gateway.bind, "loopback");
     assert.equal(cfg.gateway.port, 18801);
     assert.equal(cfg.gateway.auth.token, "t");
     assert.equal(cfg.agents.defaults.model, "openai/gemma-4-31b-it");
-    assert.equal(cfg.agents.defaults.heartbeat.every, "0m");
+    // Retired in OpenClaw 2026.11: a config that carries it does not validate.
+    assert.equal(cfg.agents.defaults.heartbeat, undefined);
     assert.equal(cfg.tools.sessions.visibility, "tree");
     assert.equal(cfg.commands.restart, false);
     assert.equal(cfg.memory.search.provider, "none");
-    assert.deepEqual(cfg.plugins.allow, ["document-extract", "duckduckgo", "memory-core", "web-readability"]);
+    assert.deepEqual(cfg.plugins.allow, ["document-extract", "duckduckgo", "memory-core", "skill-workshop", "web-readability"]);
+    assert.equal(cfg.plugins.entries["skill-workshop"].config.autonomous.mode, "off");
   });
 
   it("works without an inference endpoint", () => {

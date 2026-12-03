@@ -187,7 +187,7 @@ export function buildAgentsMd(args: {
   email: string;
   /**
    * OpenClaw Tool Search is on: service tools are reached through
-   * tool_search / tool_describe / tool_call, not called by name.
+   * tool_search / tool_describe / dispatch_action, not called by name.
    */
   toolSearch?: boolean;
   /**
@@ -387,7 +387,7 @@ ${capList}
 - **Do NOT use the \`browser\` tool.** It's been disabled. For Google services, reach for the \`${args.googleMcpServerName ? `${args.googleMcpServerName}__*` : "google"}\` tool family${args.cpanelMcpServerName ? `; for cPanel hosting use \`${args.cpanelMcpServerName}__*\`` : ""}.
 - **Do NOT invent OAuth flows, ask the user to paste tokens, or try to authenticate yourself.** Auth is already wired through the portal. The Google and cPanel tools fetch fresh credentials per call from a loopback endpoint; you don't see or handle them.
 - **Do NOT touch credential files** like \`~/.openclaw/credentials/*\` or anything that looks like a token store. If a tool errors with a credential problem, surface the error verbatim to ${args.identityName} — don't try to repair it yourself.
-- **Do NOT call any tool whose name doesn't begin with one of:** \`read\`, \`write\`, \`edit\`, \`exec\`${args.toolSearch ? ", \`tool_search\`, \`tool_describe\`, \`tool_call\`" : ""}${args.googleMcpServerName ? `, \`${args.googleMcpServerName}\`` : ""}${args.cpanelMcpServerName ? `, \`${args.cpanelMcpServerName}\`` : ""}. Tool names starting with another user's prefix (e.g. \`google-someoneelse__*\` or \`cpanel-someoneelse__*\`) are not yours and will be rejected${args.toolSearch ? ", and \`tool_search\` will not list them" : ""}.
+- **Do NOT call any tool whose name doesn't begin with one of:** \`read\`, \`write\`, \`edit\`, \`exec\`${args.toolSearch ? ", \`tool_search\`, \`tool_describe\`, \`dispatch_action\`" : ""}${args.googleMcpServerName ? `, \`${args.googleMcpServerName}\`` : ""}${args.cpanelMcpServerName ? `, \`${args.cpanelMcpServerName}\`` : ""}. Tool names starting with another user's prefix (e.g. \`google-someoneelse__*\` or \`cpanel-someoneelse__*\`) are not yours and will be rejected${args.toolSearch ? ", and \`tool_search\` will not list them" : ""}.
 - Do NOT send email from any address other than your connected Google account${args.googleEmail ? ` (\`${args.googleEmail}\`)` : ""}.
 
 ## Time & dates — ALWAYS check, never assume
@@ -464,8 +464,9 @@ export function buildToolsMd(args: {
   catalogMode?: boolean;
   /**
    * OpenClaw Tool Search is on: service tools are not offered by name. The
-   * model finds them with tool_search and runs them with tool_call, and every
-   * `name({...})` in this guide means `tool_call({ id: "name", args: {...} })`.
+   * model finds them with tool_search and runs them with dispatch_action (the
+   * control OpenClaw called tool_call up to 2026.10.9), and every
+   * `name({...})` in this guide means `dispatch_action({ id: "name", args: {...} })`.
    */
   toolSearch?: boolean;
   /**
@@ -491,9 +492,9 @@ How ${args.identityName} should think about reaching for tools.
       ? `. They are not listed among your tools: find one with
 > \`tool_search({ query: "<what you need, in English>" })\`, check its exact
 > parameters with \`tool_describe({ id })\` when the search result shows
-> \`input: "unknown"\`, then run it with \`tool_call({ id: "<its name>", args: {...} })\`.
+> \`input: "unknown"\`, then run it with \`dispatch_action({ id: "<its name>", args: {...} })\`.
 > Wherever this guide writes \`name({...})\`, that means
-> \`tool_call({ id: "name", args: {...} })\`; calling the name directly fails
+> \`dispatch_action({ id: "name", args: {...} })\`; calling the name directly fails
 > with "not found". They are NOT shell commands.`
       : ` — call them
 > directly by name, with their declared arguments. They are NOT shell

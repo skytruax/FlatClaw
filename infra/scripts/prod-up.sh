@@ -56,49 +56,39 @@ PROD_INFERENCE_URL="https://${PROD_PUBLIC_HOST}/v1"
 WSVR_PUBLIC_URL="https://http--weights-server--tjfh9cp596sf.code.run"
 PROD_WEIGHTS_PATH="gemma-4-31B-it"
 
-# Source .env.local FIRST (for NORTHFLANK_API_TOKEN), then override the
+# Source .env.local FIRST (it may carry NORTHFLANK_API_TOKEN), then override the
 # lane-defining variables. Stale values from prior runs (e.g. an older
 # PROD_MODEL_ID) must not override the script's source of truth.
 [ -f "$ENV_FILE" ] || { echo "ERROR: $ENV_FILE not found"; exit 1; }
 set -a; source "$ENV_FILE"; set +a
-: "${NORTHFLANK_API_TOKEN:?NORTHFLANK_API_TOKEN not set in .env.local}"
+# Northflank access: the API token when it works, otherwise the CLI's sign-in.
+# Step 2 also runs the `northflank` CLI, which always uses its own sign-in.
+# shellcheck source=lib/northflank.sh
+source "$ROOT/infra/scripts/lib/northflank.sh"
+nf_auth "$PROJECT"
 
 PROD_MODEL_ID="gemma-4-31b-it"
 
 say() { printf '\n\033[36m[prod-up] %s\033[0m\n' "$*"; }
-api() {
-  local method="$1"; shift
-  local path="$1"; shift
-  local data="${1:-}"
-  if [ -n "$data" ]; then
-    curl -fsS -X "$method" \
-      -H "Authorization: Bearer $NORTHFLANK_API_TOKEN" \
-      -H "Content-Type: application/json" \
-      -d "$data" "https://api.northflank.com/v1$path"
-  else
-    curl -fsS -X "$method" \
-      -H "Authorization: Bearer $NORTHFLANK_API_TOKEN" \
-      "https://api.northflank.com/v1$path"
-  fi
-}
+api() { nf_api "$@"; }
 
 say "1/6 ensure runtime env on inference (MAX_CONTEXT=262144 etc. — must not drift to a stale 131072)"
 # GET current env, force the lane-defining keys, POST it back. POSTing the same values is a no-op
 # (Northflank dedupes → no redeploy); a drifted value gets corrected (triggers a redeploy if running).
-CUR_ENV="$(api GET "/projects/$PROJECT/services/$PROD_SVC/runtime-environment" 2>/dev/null || echo '{}')"
+# The POST below replaces the whole map, so a read that fails must stop the script here:
+# carrying on with an empty map would wipe every other variable on the service.
+CUR_ENV="$(api GET "/projects/$PROJECT/services/$PROD_SVC/runtime-environment")"
 NEW_ENV="$(printf '%s' "$CUR_ENV" | python3 -c '
 import sys, json
-try: env = (json.load(sys.stdin).get("data") or {}).get("runtimeEnvironment") or {}
-except Exception: env = {}
+env = (json.load(sys.stdin).get("data") or {}).get("runtimeEnvironment") or {}
 env["MODEL_DIR"] = "/workspace/models"
 env["GEMMA_DIR_NAME"] = "gemma-4-31B-it"
 env["MAX_CONTEXT"] = "262144"
 env["SGLANG_EXTRA_ARGS"] = "--kv-cache-dtype fp8_e5m2 --max-running-requests 1 --cuda-graph-max-bs-decode 1 --mem-fraction-static 0.92"
 print(json.dumps({"runtimeEnvironment": env}))
 ')"
-# No `|| true` here — Northflank dedupes identical POSTs, so the only ways this fails are
-# real bugs (bad token, network out, schema change). Let set -e abort loudly rather than
-# silently proceeding with stale env on the service.
+# Northflank dedupes identical POSTs, so the only ways this fails are real faults (bad
+# credential, network out, schema change). set -e stops the script on any of them.
 api POST "/projects/$PROJECT/services/$PROD_SVC/runtime-environment" "$NEW_ENV" >/dev/null
 echo "  MAX_CONTEXT=262144, SGLANG_EXTRA_ARGS=\"--kv-cache-dtype fp8_e5m2 --max-running-requests 1 --cuda-graph-max-bs-decode 1 --mem-fraction-static 0.92\""
 
@@ -194,8 +184,8 @@ northflank update service deployment --projectId "$PROJECT" --serviceId "$PROD_S
 echo "  image=lmsysorg/sglang:dev, customEntrypoint re-applied (wget + config-patch + inline SGLang)"
 
 say "3/6 resume weights-server + pause dev (mutually exclusive lanes)"
-api POST "/projects/$PROJECT/services/$WSVR/resume" '{"instances":1}' >/dev/null || true
-api POST "/projects/$PROJECT/services/inference-dev/pause" '{}' >/dev/null 2>&1 || true
+nf_service_resume "$PROJECT" "$WSVR"
+nf_service_pause "$PROJECT" inference-dev
 
 # Wait for weights-server to actually serve the prod weights directory before
 # resuming inference. Without this, the inference pod boots fast, races the
@@ -217,7 +207,7 @@ for i in $(seq 1 60); do
 done
 
 say "4/6 resume inference (H100 — billing starts now: ~\$3-4/hr)"
-api POST "/projects/$PROJECT/services/$PROD_SVC/resume" '{"instances":1}' >/dev/null || true
+nf_service_resume "$PROJECT" "$PROD_SVC"
 
 # PROD_UP_WAIT_STEPS: how many 30 s polls to allow (default 60 = 30 min). The
 # scheduled bring-up sets it much higher: when Northflank has no H100 node
@@ -270,6 +260,14 @@ prov["openai"] = {
 # model" the moment we swap lanes.
 defaults = cfg.setdefault("agents", {}).setdefault("defaults", {})
 defaults["model"] = "openai/$PROD_MODEL_ID"
+# A model allow-list that leaves this lane's model out makes the default model
+# unusable: the gateway lists and serves only allowed models (models.list then
+# names none of ours and real-model-check.ts refuses to start). Add it; other
+# entries are left alone.
+policy = defaults.get("modelPolicy")
+if isinstance(policy, dict) and isinstance(policy.get("allow"), list) and "openai/$PROD_MODEL_ID" not in policy["allow"]:
+    policy["allow"].append("openai/$PROD_MODEL_ID")
+    print("  added openai/$PROD_MODEL_ID to agents.defaults.modelPolicy.allow")
 # The context window is the model entry's contextWindow above (262144).
 # (No backticks anywhere in this heredoc: it is unquoted so $GATEWAY_CFG
 # expands, which means bash would run anything in backticks as a command.)
@@ -334,6 +332,9 @@ print(f"  cleared agents.defaults.contextPruning (openclaw default per-turn prun
 PY
 
 sed -i '/^PROD_INFERENCE_URL=/d; /^PROD_MODEL_ID=/d' "$ENV_FILE"
+# An append to a file with no final newline glues the new line onto the last value
+# (it happened to an API key once), so end the file with a newline first.
+[ -z "$(tail -c1 "$ENV_FILE")" ] || echo >> "$ENV_FILE"
 echo "PROD_INFERENCE_URL=$PROD_INFERENCE_URL" >> "$ENV_FILE"
 echo "PROD_MODEL_ID=$PROD_MODEL_ID" >> "$ENV_FILE"
 systemctl --user restart openclaw-gateway.service

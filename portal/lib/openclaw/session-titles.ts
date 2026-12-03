@@ -96,7 +96,7 @@ async function retitle(agentId: string, sessionKey: string): Promise<void> {
   const ask = async (extra: Record<string, unknown>): Promise<string> => {
     const res = await fetch(`${settings.url!.replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(settings.apiKey ? { Authorization: `Bearer ${settings.apiKey}` } : {}) },
       body: JSON.stringify({ model: settings.modelId, messages, temperature: 0.2, ...extra }),
       signal: AbortSignal.timeout(90_000),
     });
@@ -105,7 +105,8 @@ async function retitle(agentId: string, sessionKey: string): Promise<void> {
     return sanitizeTitle(json.choices?.[0]?.message?.content ?? "");
   };
   let title = await ask({ max_tokens: 64 });
-  if (!title) title = await ask({ max_tokens: 400, chat_template_kwargs: { enable_thinking: false } });
+  // the thinking switch is an SGLang chat-template argument; a hosted endpoint rejects unknown fields
+  if (!title && !settings.apiKey) title = await ask({ max_tokens: 400, chat_template_kwargs: { enable_thinking: false } });
   if (!title) {
     console.warn(`[session-titles] ${sessionKey}: model returned no title text`);
     return;

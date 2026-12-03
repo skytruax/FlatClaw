@@ -11,14 +11,32 @@ import type { ConfigBlob } from "@/lib/openclaw/agent-roster";
 export const INFERENCE_PROVIDER_ID = "openai";
 export const DEFAULT_MODEL_ID = "gemma-4-31b-it";
 export const DEFAULT_CONTEXT_WINDOW = 262144;
+/** The wire protocol the gateway speaks to the endpoint. SGLang serves chat
+ *  completions; OpenAI's hosted reasoning models only take function tools
+ *  through the Responses API. */
+export type InferenceApi = "openai-completions" | "openai-responses";
+export const INFERENCE_APIS: readonly InferenceApi[] = ["openai-completions", "openai-responses"];
+export const DEFAULT_INFERENCE_API: InferenceApi = "openai-completions";
+/** The placeholder a self-hosted endpoint gets (OpenClaw requires a key field). */
+export const NO_AUTH_KEY = "no-auth-needed";
 
 export interface InferenceSettings {
   /** OpenAI-compatible base URL, e.g. http://inference:8000/v1. Null = no model server. */
   url: string | null;
   modelId: string;
   contextWindow: number;
+  /** Bearer key for a hosted endpoint; null = none (self-hosted). */
+  apiKey?: string | null;
+  api?: InferenceApi;
   /** Where the values came from. */
   source: "portal" | "env" | "none";
+}
+
+export function inferenceApiOf(s: Pick<InferenceSettings, "api">): InferenceApi {
+  return s.api && (INFERENCE_APIS as readonly string[]).includes(s.api) ? s.api : DEFAULT_INFERENCE_API;
+}
+export function modelDisplayName(modelId: string): string {
+  return modelId === DEFAULT_MODEL_ID ? "Gemma 4 31B (FlatClaw)" : `${modelId} (FlatClaw)`;
 }
 
 /** Trim, validate (http/https), strip trailing slashes. Empty → null. Throws on garbage. */
@@ -42,16 +60,17 @@ export function modelRefFor(s: InferenceSettings): string | null {
 /** The provider entry a gateway needs for these settings (same shape start-control.sh seeds). */
 export function inferenceProviderEntry(s: InferenceSettings): Record<string, unknown> | null {
   if (!s.url) return null;
+  const api = inferenceApiOf(s);
   return {
     baseUrl: s.url,
-    apiKey: "no-auth-needed",
-    api: "openai-completions",
+    apiKey: s.apiKey || NO_AUTH_KEY,
+    api,
     timeoutSeconds: 600,
     models: [
       {
         id: s.modelId,
-        name: "Gemma 4 31B (FlatClaw)",
-        api: "openai-completions",
+        name: modelDisplayName(s.modelId),
+        api,
         contextWindow: s.contextWindow,
         maxTokens: 8192,
         reasoning: true,

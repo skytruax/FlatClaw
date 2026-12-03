@@ -43,7 +43,9 @@ import { deleteGatewayAgent, waitForAgentLoaded } from "../lib/openclaw/agent-li
 import { findAgentEntry, type ConfigBlob } from "../lib/openclaw/agent-roster";
 import { applyManagedToolPolicies, managedServerName, registerManagedPrefix } from "../lib/openclaw/agent-tool-policy";
 import { readGatewayConfig, writeGatewayConfig } from "../lib/openclaw/gateway-config";
+import { buildSoul } from "../lib/openclaw/agent-mapper";
 import { unwrapToolCall } from "../lib/openclaw/tool-call-wrapper";
+import { buildWorkspaceDefaults } from "../lib/openclaw/workspace-defaults";
 
 const argv = process.argv.slice(2);
 const option = (name: string) => {
@@ -158,6 +160,17 @@ async function main(): Promise<number> {
     await client.call("agents.create", { name: AGENT, workspace: `${homedir()}/.openclaw/workspace-${AGENT}` }, 60_000);
     await client.waitUntilReady();
     await waitForAgentLoaded(AGENT);
+    // The workspace files a newly provisioned tenant user gets
+    // (lib/openclaw/provision.ts step 2). The first turn below is then a new
+    // user's first message, and it has to be answered: with a BOOTSTRAP.md in
+    // the workspace (OpenClaw's own, or the one the portal used to write) the
+    // model on 2026.12.1 greeted and asked who it was instead. The tenant
+    // baseline now keeps that file out; if this turn fails with a greeting,
+    // something is seeding it again.
+    const identity = { identityName: "Real Model Check", identityEmoji: null, email: "real-model-check@flatclaw.invalid", agentId: AGENT };
+    for (const file of [{ name: "SOUL.md", content: buildSoul({ ...identity, modelId: MODEL_REF }) }, ...buildWorkspaceDefaults(identity)]) {
+      await client.call("agents.files.set", { agentId: AGENT, name: file.name, content: file.content });
+    }
     const ownServer = managedServerName(PREFIX, AGENT);
     const snapshot = await readGatewayConfig();
     const blob = snapshot.blob as ConfigBlob & { tools?: Record<string, unknown> };

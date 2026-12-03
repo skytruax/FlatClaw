@@ -24,6 +24,24 @@ describe("inference settings", () => {
     assert.equal(c.agents.defaults.model, "openai/gemma-4-31b-it");
   });
 
+  it("writes a hosted endpoint with its key and the Responses API", () => {
+    const hosted: InferenceSettings = { url: "https://api.openai.com/v1", modelId: "gpt-6-astra", contextWindow: 262144, apiKey: "sk-test", api: "openai-responses", source: "portal" };
+    const cfg: Record<string, unknown> = {};
+    applyInferenceSettings(cfg, hosted);
+    const c = cfg as { models: { providers: { openai: { apiKey: string; api: string; models: { id: string; api: string; name: string }[] } } }; agents: { defaults: { model: string } } };
+    assert.equal(c.models.providers.openai.apiKey, "sk-test");
+    assert.equal(c.models.providers.openai.api, "openai-responses");
+    assert.equal(c.models.providers.openai.models[0].api, "openai-responses");
+    assert.equal(c.models.providers.openai.models[0].name, "gpt-6-astra (FlatClaw)");
+    assert.equal(c.agents.defaults.model, "openai/gpt-6-astra");
+    // the self-hosted shape is unchanged
+    const cfg2: Record<string, unknown> = {};
+    applyInferenceSettings(cfg2, on);
+    const c2 = cfg2 as { models: { providers: { openai: { apiKey: string; api: string } } } };
+    assert.equal(c2.models.providers.openai.apiKey, "no-auth-needed");
+    assert.equal(c2.models.providers.openai.api, "openai-completions");
+  });
+
   it("removes the provider and the default model when there is no endpoint", () => {
     const cfg: Record<string, unknown> = {};
     applyInferenceSettings(cfg, on);

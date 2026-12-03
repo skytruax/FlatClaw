@@ -35,7 +35,11 @@ async function saveInference(formData: FormData) {
     const url = String(formData.get("url") ?? "").trim();
     const modelId = String(formData.get("modelId") ?? "").trim();
     const contextWindow = Number(String(formData.get("contextWindow") ?? "").trim());
-    saveInferenceSettings({ url: url || null, modelId, contextWindow });
+    const api = String(formData.get("api") ?? "").trim() || null;
+    const typedKey = String(formData.get("apiKey") ?? "").trim();
+    // empty field = keep the stored key; the checkbox removes it
+    const apiKey = formData.get("clearApiKey") ? null : typedKey || undefined;
+    saveInferenceSettings({ url: url || null, modelId, contextWindow, api, apiKey });
     const pushed = await pushInferenceSettings();
     msg = `${pushed.updated.length} gateway config(s) updated`;
     if (pushed.failed.length) {
@@ -163,6 +167,22 @@ export default async function SettingsPage({
             <span className="text-xs text-[hsl(var(--fc-fg-muted))]">Context window (tokens)</span>
             <input name="contextWindow" type="number" min={1024} step={1024} defaultValue={inference.contextWindow} className={inputClass} />
           </label>
+          <label className="block">
+            <span className="text-xs text-[hsl(var(--fc-fg-muted))]">Wire protocol (self-hosted: chat completions; OpenAI hosted reasoning models: Responses)</span>
+            <select name="api" defaultValue={inference.api ?? "openai-completions"} className={inputClass}>
+              <option value="openai-completions">Chat completions</option>
+              <option value="openai-responses">Responses API</option>
+            </select>
+          </label>
+          <label className="block">
+            <span className="text-xs text-[hsl(var(--fc-fg-muted))]">API key ({inference.apiKey ? "set; leave empty to keep it" : "none; self-hosted"})</span>
+            <input name="apiKey" type="password" autoComplete="off" placeholder={inference.apiKey ? "unchanged" : "only for a hosted endpoint"} className={inputClass} />
+          </label>
+          {inference.apiKey && (
+            <label className="col-span-2 flex items-center gap-2 text-xs text-[hsl(var(--fc-fg-muted))]">
+              <input name="clearApiKey" type="checkbox" value="1" /> Remove the stored API key
+            </label>
+          )}
           <div className="col-span-2 flex items-center justify-end gap-3">
             <PendingButton
               pendingLabel="Saving…"
