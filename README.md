@@ -38,7 +38,7 @@ FlatClaw is a set of containers plus one GPU node. It runs wherever those exist,
 
 | Lane | Tenancy | Status |
 |---|---|---|
-| **Northflank** | One project per tenant, managed H100 plans by the hour | **Reference lane.** The `{dev,prod}-up.sh` / `{dev,prod}-down.sh` lane scripts in [`infra/scripts/`](infra/scripts/) bring inference up and down today; every release is verified here first. |
+| **Northflank** | One project per tenant, managed H100 plans by the hour | **Reference lane.** In [`infra/scripts/`](infra/scripts/), `provision-tenant.sh` creates a tenant, `inference-up.sh` / `inference-down.sh` start and stop its model server, and `prod-up.sh` / `prod-down.sh` bring that model to a gateway on a development machine; every release is verified here first. |
 | **Microsoft Azure** | A resource group in the customer's subscription — AKS or a single GPU VM (NC H100 v5 class), Entra ID sign-in, private endpoints; Fabric / Power BI hand-off when wanted | Delivered with an implementation partner using the same containers; one-command provisioning lane on the roadmap. |
 | **Amazon Web Services** | An account and VPC the customer owns — EKS or a single GPU instance (p5 / g6e class), IAM + KMS, private VPC egress only | Delivered with an implementation partner; provisioning lane on the roadmap. |
 | **Google Cloud** | A project the customer owns — GKE with A3 (H100) nodes or a single GPU VM, Workload Identity, VPC Service Controls | Delivered with an implementation partner; provisioning lane on the roadmap. |
@@ -48,7 +48,7 @@ The [cloud partners page](https://flatclaw.org/partners) has the detail per lane
 
 ---
 
-## v0.4.4 release scope
+## v0.4.5 release scope
 
 v0.1.0 shipped the architecture and the published inference image; v0.2.0 made it real to use (matured Portal, live H100 inference, first MCP services); v0.3.0 added the human-approval engine and the public/private MCP split. **v0.4.0 makes it multi-user for real:** an opt-in mode with one OpenClaw gateway per user under its own operating-system account, the runtime moved to OpenClaw 2026.9.8 on Node 24 behind a pinned tenant baseline and a live gateway contract probe, the inference endpoint as a Portal setting, and an approvals queue that shows an approver the facts, the reasons and the outcome. What's working today vs. what's coming next is enumerated in the [Roadmap](#roadmap) section below. **v0.4.1 keeps it current and makes it buildable by anyone:** the runtime moves to OpenClaw 2026.12.1 with the tenant baseline carried forward, and the control-plane image (Portal, gateway and MCP servers in one container) is now built from this repository by one Dockerfile that discovers the MCP servers it finds. **v0.4.2 creates a tenant with one command:** a provisioning script that builds a tenant on Northflank from nothing, two more connectors shipped as servers (a mailbox server and cPanel), and four model classes with a build for each, the frontier class now on Amazon Ergo.
 
@@ -65,7 +65,7 @@ v0.1.0 shipped the architecture and the published inference image; v0.2.0 made i
 - **Control-plane build.** [`infra/control/`](infra/control/) builds the Portal, the OpenClaw gateway and every MCP server in the repository into one image. The MCP servers are discovered at build time, so adding one means adding a folder and its plugin file, with no list to edit. The scripts in [`infra/scripts/`](infra/scripts/) build and roll out a commit and start and stop the model server inside the project's network, all from one tenant file.
 - Apache 2.0 license, OSI-approved.
 
-**Not in v0.4.4: see [Roadmap](#roadmap)**
+**Not in v0.4.5: see [Roadmap](#roadmap)**
 - **Rule books as files and approvals by role** — the pattern proven on a customer-service agent this quarter (limits and escalation rules the business edits, applied as code; decisions written back to the system of record) generalized to every connector, with approvers routed by role (v0.5).
 - **More first-party connectors** — commerce and CRM, estimating from drawings — through the plugin contract, and the contract documented for partners (v0.5). The approval queue extended to the mailbox and cPanel servers.
 - **Channels** — a chat widget on the storefront, email in and out, Slack or Teams for internal agents (v0.5); **scheduled agents and reports** (v0.5); **model classes per tenant** (v0.5).
@@ -86,7 +86,7 @@ A complete platform, not a framework. Every component is included and pre-integr
 | **MCP service integrations** | First-party Model Context Protocol servers in [`mcp/public/`](mcp/public/): **Google** (Gmail / Calendar / Drive / Docs / Sheets / Contacts, OAuth), **Jira** (Atlassian Cloud), a **mailbox** server (CalDAV, CardDAV, IMAP, SMTP) and **cPanel** hosting. Each is a self-contained package the agent calls over MCP. Per-user credentials, scoped per `(tenant, user, service)`, never tenant-wide. On Google and Jira, consequential tools are composed (never executed) by the agent, pause in the Portal approvals queue for human sign-off, and are replayed with the user's own credentials on approve. Private add-on connectors plug into the same registry from `mcp/private/`. |
 | **Knowledge search with walls in it** *(roadmap, v0.6)* | Cited answers over the tenant's own documents, where a user's search only ever sees what their role may read. Built on the same plugin contract as every other connector, so the approval and audit machinery applies to it unchanged. |
 | **RBAC + per-user credentials** | Multiple users per tenant, each a distinct agent — and, in per-user mode, each in its own gateway under its own operating-system account. Tool access is OpenClaw's native per-agent `tools.deny`, surfaced as an admin **Tool Access** panel (per-user allow/deny over built-in + connected-MCP tools) on top of always-on cross-user roster isolation. Per-user credentials live in a per-tenant vault scoped `(tenant, user, service)`, brokered to each MCP via short-lived capability tokens. |
-| **Managed provisioning** *(roadmap, v0.6)* | Tenant lifecycle as a delivered service: the `{dev,prod}-up.sh` / `{dev,prod}-down.sh` lane scripts bring inference up and down on the Northflank lane today; Azure, AWS and Google Cloud lanes follow with implementation partners. `provision-tenant.sh` / `destroy-tenant.sh` are honest stubs until then. |
+| **Managed provisioning** *(roadmap, v0.6)* | Tenant lifecycle as a delivered service: on the Northflank lane `provision-tenant.sh` creates a tenant from a tenant file today and the lane scripts bring inference up and down; Azure, AWS and Google Cloud lanes follow with implementation partners. `destroy-tenant.sh` is an honest stub until then. |
 | **One public inference image, every tenant** | [`ghcr.io/skytruax/flatclaw-inference:latest`](https://github.com/skytruax/FlatClaw/pkgs/container/flatclaw-inference) — public on GHCR, ~18 GB, SGLang base + entrypoint, no baked weights. Every FlatClaw deployment pulls this same image. Per-tenant differences live on the weights volume (model files, tenant data) and in the tenancy's secrets, never in the image. Auditable, reproducible, single source of truth. |
 
 ---
@@ -165,14 +165,15 @@ Each tenant also has a control plane (4 vCPU / 16 GB, ~$144; 8 vCPU / 32 GB, ~$2
 
 ### Why a dedicated node wins on cost
 
-The economic case is structural, and it gets *stronger* at scale. A node held warm for one tenant collapses the per-token API cost stack (GPU, multi-tenant spare capacity, orchestration and margin) down to the GPU line. The math for the flagship class:
+The economic case is structural, and it gets *stronger* at scale. A node held warm for one tenant collapses the per-token API cost stack (GPU, multi-tenant spare capacity, orchestration and margin) down to the GPU line. The math for each class, at full use:
 
-- **Flagship class, about $0.66 per 1M output tokens** all-in (Gemma 4 31B at FP8 on one H100, about 1,260 output tokens/s aggregate, about 3.3B tokens a month), against **$10** for Claude Sonnet 5.5 at list, about **15× cheaper per output token** for the same tier of work, and 30–61× against the frontier tier (Claude Opus 5.5 at $20, Claude Fable 5.2 and GPT-6.2 Astra at $40; list prices read December 3, 2026). On the box you own it is about $0.19.
-- **Frontier class: worked out per deployment.** The frontier class runs Amazon Ergo, released on December 1, 2026. Its cost per token depends on the node and on how busy it is kept. The node is about $18,700 a month on the reference lane with eight H200s, or about $34,700 with eight B200s.
+- **Small class, about $0.37, and mid class, about $1.14, per 1M output tokens**, against $0.50 to $4.50 for the hosted small and mini models (GPT-6 Luna, Claude Haiku 5.5, Gemini 3.5 Flash-Lite, Gemini 3.8 Flash, GPT-5.4 mini).
+- **Flagship class, about $0.66 per 1M output tokens** all-in (Gemma 4 31B on one H100, about 1,260 output tokens/s aggregate at 128 requests at once as published by InferenceBench, about 3.3B tokens a month), against **$10** for Claude Sonnet 5.5 at list, about **15× cheaper per output token** for the same tier of work, and 30–61× against the frontier tier (Claude Opus 5.5 at $20, Claude Fable 5.2 and GPT-6.2 Astra at $40; list prices read December 3, 2026). On the box you own it is about $0.19.
+- **Frontier class, about $4.90 per 1M output tokens on eight B200s and about $7.30 on eight H200s** (Amazon Ergo, released December 1, 2026; the node is about $34,700 or about $18,700 a month on the reference lane), against $20 for Claude Opus 5.5 and $40 for Claude Fable 5.2 and GPT-6.2 Astra. The eight-H200 figure is our estimate from the one published speed for that node.
 - **The same month, billed by the token.** The flagship node's 3.3B tokens a month would cost about $33,000 at Sonnet 5.5 rates. The node is about $2,200 on the reference lane.
 - **Use, not headcount, is the variable.** A GPU serves the sessions that are active at the same moment, not total users. One flagship card is sized for a team of twenty to thirty daily users, with about eight to twelve of them streaming answers at the same moment. The cloud bill does not move as a team adds people; it moves when the team outgrows its card, and the answer is a second card, or a higher class, on the same cloud, same tenancy, same architecture.
 
-What each of the four classes costs to hold warm and how many people it is sized for, the flagship's math and the hosted rate card are on the **[Tokenomics page](https://flatclaw.org/tokenomics)**.
+What each of the four classes costs to hold warm, how many people it is sized for and what a token costs on it, the published throughput figure behind each one, and the hosted rate card are on the **[Tokenomics page](https://flatclaw.org/tokenomics)**.
 
 ### Build recipes: a build for each model class, and what it costs
 
@@ -255,7 +256,7 @@ It is the SGLang base plus a single `entrypoint.sh` layer, built registry-to-reg
 | [`mcp/public/`](mcp/public/) | First-party Model Context Protocol servers — `google`, `jira`, `caldav` (the mailbox server) and `cpanel` (third-party code under the ISC license, see its `VENDORED.md`). One self-contained package per service; per-user, per-`(tenant, user, service)` credentials. Private add-on services live in `mcp/private/` (gitignored) and self-register through the same plugin contract. |
 | [`web/`](web/) | flatclaw.org informational site — Next.js static export. `web/data/builds.json` is the source of the [Build recipes](https://flatclaw.org/builds/) section; `web/scripts/price-watch.mjs` reads the Newegg prices it links, `web/scripts/build-sheets.mjs` renders the PDF build sheets. |
 | [`infra/inference/`](infra/inference/) | Inference service — Dockerfile (SGLang base), entrypoint, the reference-lane (Northflank) service manifest, and the stager-job recipe for one-time per-tenant weight staging onto the weights volume. |
-| [`infra/scripts/`](infra/scripts/) | Inference + tenant lifecycle — the working `{dev,prod}-up.sh` / `{dev,prod}-down.sh` inference lane scripts and `install-openclaw.sh`; `provision-tenant.sh` / `destroy-tenant.sh` are stubs until managed provisioning lands (see Roadmap). |
+| [`infra/scripts/`](infra/scripts/) | Inference and tenant lifecycle: `provision-tenant.sh` (a tenant from a tenant file), `control-deploy.sh`, `inference-up.sh` / `inference-down.sh` (a tenant's model server, with no public port), `prod-up.sh` / `prod-down.sh` (the developer lane, through a port forward) and `install-openclaw.sh`. `destroy-tenant.sh` is a stub (see Roadmap). |
 | [`branding/`](branding/) | FlatClaw brand kit: `BRAND.md` (child-brand guide), `flatclaw-brand.css` (tokens + classes), the wordmark (`wordmark.svg`, `wordmark-white.svg`), the Kirk \| FlatClaw lockup (`kirk-flatclaw-lockup.svg`, `-white.svg`), the demo poster, and attribution (`NOTICE.md`). |
 | [`.github/workflows/publish-inference.yml`](.github/workflows/publish-inference.yml) | GitHub Actions pipeline that republishes `ghcr.io/skytruax/flatclaw-inference:latest` on changes to `Dockerfile` or `entrypoint.sh`. |
 | [`SECURITY.md`](SECURITY.md) | Vulnerability reporting policy. |
@@ -266,12 +267,13 @@ It is the SGLang base plus a single `entrypoint.sh` layer, built registry-to-reg
 
 Every release ships with end-to-end tests for the features in scope. Tests grow as features land, never the other way around — silent hangs and feature claims without verification are release blockers.
 
-**v0.4.4 verifies:**
+**v0.4.5 verifies:**
 - Inference image build pipeline: GitHub Actions republishes `:latest` on every change to `Dockerfile` or `entrypoint.sh`
 - License + data-locality smoke: image manifest + LICENSE files match what the README claims
 - MCP service round-trip: Google / Jira tool call through the Portal with per-user credentials
 - Mailbox and cPanel servers: each builds from a clean install, starts, and lists its tools
 - Tenant provisioning: `infra/scripts/provision-tenant.sh` created a tenant from nothing (project, weights, control service, model server), and the model server booted from its own project's weights server
+- Developer lane: `infra/scripts/prod-up.sh` started a tenant's model server, reached it through the Northflank CLI's port forward with no public address, and registered it with a local gateway; `portal/scripts/real-model-check.ts` then passed through it, five turns with Tool Search off and five with it on; `prod-down.sh` unregistered it and paused the GPU
 - RBAC / tool access: a tool denied for a user in the admin Tool Access panel is written to the agent's native `tools.deny` and filtered from its roster — verified end-to-end on a live model turn (denied → the model has no such tool; re-enabled → it returns), and via `portal/scripts/verify-tool-access.ts`
 - Approval gating: an approval-gated tool (e.g. `gmail_send`) returns `PENDING_HUMAN_APPROVAL` with the composed request instead of executing; the roster advertises it as HUMAN-APPROVAL GATED; approve replays it with the user's own credentials and passes the approver's name to the service's executor; a failed replay leaves the item pending with the error shown; deny executes nothing
 - OpenClaw pin: the `portal` unit suite (`npm test` — agent tool policy, tenant baseline, gateway config, device identity, stream events, chat commands, tool-call wrapper, inference settings) plus the live gateway contract probe (`portal/scripts/gateway-contract-probe.ts`) against the pinned runtime (2026.12.1) on every bump, with Tool Search off and on
@@ -324,7 +326,14 @@ Every release ships with end-to-end tests for the features in scope. Tests grow 
 - **Four model classes, and a build for each.** Small, mid, flagship and frontier, as the Managed Service Subscription has them. The builds page carries a machine to buy and a cloud node for each class, hardware prices with the date they were read, and estimates at the on-demand list prices of Azure and AWS read from the providers' own price lists.
 - **Amazon Ergo is the frontier model.** It replaces GLM-5.2. Its weights as released are 626 GB, so the frontier footprint is eight H200-class or B200-class GPUs.
 
-### v0.4.4 (this release)
+### v0.4.5 (this release)
+
+- **Tokenomics for all four classes.** The tokenomics page gives the aggregate output, the tokens a month and the cost per million output tokens for the small, mid, flagship and frontier classes. Each rests on a published throughput figure, named with its source, and each class is set against the hosted rate card read on December 3, 2026.
+- **Amazon Ergo beside Claude, Kimi and GLM.** One chart of all nine public benchmarks in the table Amazon published with the model, with no row left out.
+- **Live prices for parts.** Each named part on the builds page links to today's prices, beside the dated price a person read.
+- **The developer lane has no public endpoint.** `prod-up.sh` starts the tenant's own model server, reaches it through the Northflank CLI's port forward and registers that address with the local gateway. `dev-up.sh` and `dev-down.sh` are gone.
+
+### v0.4.4
 
 - **People at the same moment, as numbers.** Each model class states how many people it is sized for at the same moment: about 20 to 40 customer conversations on the small class, 16 to 24 people on the mid class, 8 to 12 on the flagship, and 30 to 60 on eight B200s (10 to 20 on eight H200s) for the frontier class. They are planning estimates, and the tokenomics page gives the published serving figures behind the frontier ones.
 

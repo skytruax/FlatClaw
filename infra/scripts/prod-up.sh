@@ -1,231 +1,133 @@
 #!/usr/bin/env bash
-# prod-up.sh — bring up the FlatClaw prod inference box (Gemma 4 31B-IT FP8 on H100, SGLang).
+# prod-up.sh: bring up the flagship model for the developer lane, a Portal and a gateway on this machine.
 #
-# Verified working config (2026-05-11):
-#   - Service `inference` on the `flatclaw-demo` Northflank project, plan nf-gpu-h100-80-1g.
-#   - Image: lmsysorg/sglang:dev  used DIRECTLY (no flatclaw-inference layer). The full SGLang
-#     launch command is inlined into the customEntrypoint below, symmetric to dev-up.sh. Why:
-#     the skytruax/flatclaw-inference Docker Hub repo went 404 — yesterday's pod worked from a
-#     Northflank node's cached pull; a fresh node today couldn't pull, killing the task in 3 s
-#     with no logs. Inlining removes the dependency on our custom image entirely.
-#     Note: a Northflank `resume`/`restart` reuses the previously-deployed image *digest* — only a
-#     deployment-config change (image path, env, storage, …) re-resolves a tag. The :256 tag exists
-#     because the cached `:latest` digest kept the service stuck on an old build.
-#   - customEntrypoint: fetches the ~33 GB of weights from the in-project `weights-server` (the pod
-#     re-downloads them on *every* restart — that's the ~10-15 min cold boot), then exec's
-#     /usr/local/bin/entrypoint.sh which launches SGLang.
-#   - Runtime env on the service (set/refreshed by step 1 below — DON'T let these drift):
-#       MODEL_DIR=/workspace/models  GEMMA_DIR_NAME=gemma-4-31B-it
-#       MAX_CONTEXT=262144                              # 256K — Gemma 4 31B-IT's genuine native window
-#                                                      #   (text_config.max_position_embeddings=262144;
-#                                                      #   no RoPE scaling needed). A stale MAX_CONTEXT=131072
-#                                                      #   silently overrode the entrypoint default and pinned
-#                                                      #   the served context to 128K — that bug cost us hours.
-#       SGLANG_EXTRA_ARGS="--kv-cache-dtype fp8_e5m2 --max-running-requests 1 --cuda-graph-max-bs-decode 1 --mem-fraction-static 0.92"
-#                                                      #   e5m2 (not e4m3) — Triton attention backend on sm_90.
-#                                                      #   --max-running-requests 1: single-tenant box → one turn
-#                                                      #   at a time, each gets the full H100 (no decode thrash).
-#                                                      #   --cuda-graph-max-bs-decode 1: only the batch-1 graph is ever
-#                                                      #   used → faster cold boot, more KV headroom. 0.92 mem-frac.
-#   - Resulting SGLang launch:  --context-length 262144 --quantization fp8 (FP8 weights) --tp 1
-#       --kv-cache-dtype fp8_e5m2 --max-running-requests 1 --cuda-graph-max-bs-decode 1 --mem-fraction-static 0.92 --tool-call-parser gemma4 --reasoning-parser gemma4
-#   - max_total_num_tokens (the *active concurrent* KV pool, VRAM-bound) lands ~113 k — and it's ~the same
-#     at 128K vs 256K context, because Gemma 4 is 5:1 sliding:full attention (50 of 60 layers cap KV at a
-#     1024-token window), so widening the window barely grows the pool. So: 256K *window*, ~113K fittable
-#     per request — openclaw's compaction reserve keeps turns under that.
-#   - openclaw side (step 4): agents.defaults.model=openai/gemma-4-31b-it, model contextWindow=262144,
-#     thinkingDefault=medium, timeoutSeconds=1800,
-#     provider contextWindow=262144 + provider timeoutSeconds=600 (lifts the LLM idle watchdog to 600s).
+# The model server is a tenant's own. The project and the service come from the tenant file
+# (infra/tenant/tenant.conf, or $FLATCLAW_TENANT_CONF). It has no public port, so this script
+# reaches it through the Northflank CLI's port forward and registers that local address as the
+# gateway's `openai` provider. Nothing on the internet can reach the model.
 #
-# Idempotent: if the service / model entry / env already match, this just resumes and refreshes config.
-# Dev and prod lanes are mutually exclusive — this pauses `inference-dev` and unregisters `openai-dev`;
-# dev-up.sh is symmetric.
+#   1/4 start the tenant's model server (inference-up.sh: the weights server, then the GPU service)
+#   2/4 open the port forward and wait until the model answers through it. The forward keeps
+#       running after this script: as the user systemd unit flatclaw-model-forward where systemd
+#       is there, otherwise as a background process with its pid in the state folder
+#   3/4 register the provider in the local gateway's config (~/.openclaw/openclaw.json). What the
+#       gateway is told about the model (context window, timeouts, thinking level, compaction)
+#       is there, with the reason for each setting
+#   4/4 restart the local gateway
 #
-# Cost: H100 80GB = ~$3-4/hr while running. Bring it back down: ./prod-down.sh
-
+# PROD_UP_WAIT_STEPS: how many 30 s polls to wait for the model in step 2 (default 60, which is
+# 30 minutes). A scheduled start sets it much higher: when no GPU node is free the pod waits in
+# staging for hours, and a waiting pod costs nothing. Do not run this script again while the pod
+# is staging: wait here instead.
+#
+# Run it again when the model server is already up and it only refreshes the forward and the
+# gateway's settings. Cost: the GPU bills while its pod is running. Stop it with prod-down.sh.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 ENV_FILE="$ROOT/.env.local"
-GATEWAY_CFG="$HOME/.openclaw/openclaw.json"
-PROJECT="flatclaw-demo"
-WSVR="weights-server"
-PROD_SVC="inference"
-PROD_PUBLIC_HOST="http--inference--tjfh9cp596sf.code.run"
-PROD_INFERENCE_URL="https://${PROD_PUBLIC_HOST}/v1"
-WSVR_PUBLIC_URL="https://http--weights-server--tjfh9cp596sf.code.run"
-PROD_WEIGHTS_PATH="gemma-4-31B-it"
+GATEWAY_CFG="${OPENCLAW_CONFIG:-$HOME/.openclaw/openclaw.json}"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/flatclaw"
+FORWARD_UNIT="flatclaw-model-forward"
+FORWARD_LOG="$STATE_DIR/model-forward.log"
+FORWARD_PID="$STATE_DIR/model-forward.pid"
 
-# Source .env.local FIRST (it may carry NORTHFLANK_API_TOKEN), then override the
-# lane-defining variables. Stale values from prior runs (e.g. an older
-# PROD_MODEL_ID) must not override the script's source of truth.
 [ -f "$ENV_FILE" ] || { echo "ERROR: $ENV_FILE not found"; exit 1; }
-set -a; source "$ENV_FILE"; set +a
-# Northflank access: the API token when it works, otherwise the CLI's sign-in.
-# Step 2 also runs the `northflank` CLI, which always uses its own sign-in.
-# shellcheck source=lib/northflank.sh
-source "$ROOT/infra/scripts/lib/northflank.sh"
-nf_auth "$PROJECT"
-
-PROD_MODEL_ID="gemma-4-31b-it"
+[ -f "$GATEWAY_CFG" ] || { echo "ERROR: no gateway config at $GATEWAY_CFG (install and start OpenClaw first: infra/scripts/install-openclaw.sh)"; exit 1; }
+# Only the Northflank token is taken from .env.local, when it has one. The rest of that file
+# stays out of this script's environment.
+if [ -z "${NORTHFLANK_API_TOKEN:-}" ]; then
+  NORTHFLANK_API_TOKEN="$(sed -n 's/^NORTHFLANK_API_TOKEN=//p' "$ENV_FILE" | tail -n 1)"
+fi
+export NORTHFLANK_API_TOKEN
+# shellcheck source=lib/tenant.sh
+source "$ROOT/infra/scripts/lib/tenant.sh"
+PROJECT="$TENANT_PROJECT"
+SVC="$TENANT_INFERENCE_SERVICE"
+PROD_MODEL_ID="$TENANT_MODEL_ID"
+NF_BIN="$(command -v northflank)" || { echo "ERROR: the Northflank CLI is not on PATH. The port forward needs it (npm i -g @northflank/cli, then northflank login)"; exit 1; }
 
 say() { printf '\n\033[36m[prod-up] %s\033[0m\n' "$*"; }
-api() { nf_api "$@"; }
 
-say "1/6 ensure runtime env on inference (MAX_CONTEXT=262144 etc. — must not drift to a stale 131072)"
-# GET current env, force the lane-defining keys, POST it back. POSTing the same values is a no-op
-# (Northflank dedupes → no redeploy); a drifted value gets corrected (triggers a redeploy if running).
-# The POST below replaces the whole map, so a read that fails must stop the script here:
-# carrying on with an empty map would wipe every other variable on the service.
-CUR_ENV="$(api GET "/projects/$PROJECT/services/$PROD_SVC/runtime-environment")"
-NEW_ENV="$(printf '%s' "$CUR_ENV" | python3 -c '
-import sys, json
-env = (json.load(sys.stdin).get("data") or {}).get("runtimeEnvironment") or {}
-env["MODEL_DIR"] = "/workspace/models"
-env["GEMMA_DIR_NAME"] = "gemma-4-31B-it"
-env["MAX_CONTEXT"] = "262144"
-env["SGLANG_EXTRA_ARGS"] = "--kv-cache-dtype fp8_e5m2 --max-running-requests 1 --cuda-graph-max-bs-decode 1 --mem-fraction-static 0.92"
-print(json.dumps({"runtimeEnvironment": env}))
-')"
-# Northflank dedupes identical POSTs, so the only ways this fails are real faults (bad
-# credential, network out, schema change). set -e stops the script on any of them.
-api POST "/projects/$PROJECT/services/$PROD_SVC/runtime-environment" "$NEW_ENV" >/dev/null
-echo "  MAX_CONTEXT=262144, SGLANG_EXTRA_ARGS=\"--kv-cache-dtype fp8_e5m2 --max-running-requests 1 --cuda-graph-max-bs-decode 1 --mem-fraction-static 0.92\""
-
-say "2/6 ensure image=lmsysorg/sglang:dev + customEntrypoint with inlined SGLang launch"
-# Two things in one PATCH so they go through atomically:
-#   (a) deployment.external.imagePath = lmsysorg/sglang:dev — no dependency on a Hub repo we own
-#   (b) customEntrypoint = wget weights + patch config.json + exec python3 -m sglang.launch_server
-# Without (a) we depend on skytruax/flatclaw-inference being pullable on the *specific* H100 node
-# Northflank schedules; without (b) the SGLang launch flags / config-patch live in a separate
-# image we publish, which is a single-point-of-failure. dev-up.sh uses the same pattern.
-#
-# The max_position_embeddings 131072→262144 patch is critical: Gemma 4 31B-IT's text_config says
-# 262144 but vision_config carries a vestigial 131072, and SGLang clamps served context to the
-# *minimum* across composite configs. Without this patch the 256k window collapses to 128k
-# regardless of MAX_CONTEXT.
-cat > /tmp/prod-fetch.sh <<'FETCH'
-set -euo pipefail
-echo "[fetch] start at $(date -u +%FT%TZ)"
-mkdir -p /workspace/models/gemma-4-31B-it
-cd /workspace/models/gemma-4-31B-it
-if ! command -v wget >/dev/null 2>&1; then
-  apt-get update -qq && apt-get install -qq -y wget ca-certificates
+# systemd keeps the forward alive and starts it again when the pod is replaced. Without systemd
+# it is a plain background process, and the wait loop below starts it again when it has gone.
+if command -v systemd-run >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+  FORWARD_MODE=systemd
+else
+  FORWARD_MODE=process
 fi
-# Use the *public* weights-server URL, not the in-project internal hostname.
-# Internal DNS for `weights-server` is unreliable on freshly-scheduled H100 pods
-# (verified 2026-05-15: wget got the first 4 small config files via internal DNS,
-# then 'unable to resolve host address' on every subsequent file → crash loop).
-# dev-up.sh hit the same thing and works around it the same way. Public URL
-# routes through Northflank ingress and is rock-solid.
-WS=https://http--weights-server--tjfh9cp596sf.code.run
-echo "[fetch] fetching weights from $WS/gemma-4-31B-it/"
-wget --no-verbose --no-host-directories --cut-dirs=2 \
-     --recursive --no-parent --reject "index.html*" \
-     "$WS/gemma-4-31B-it/" \
-     || { echo "[fetch] FAILED — is gemma-4-31B-it staged on weights-server?"; exit 1; }
-echo "[fetch] done at $(date -u +%FT%TZ)"
-ls -lah /workspace/models/gemma-4-31B-it | head -20
+FORWARD_SINCE="$(date '+%Y-%m-%d %H:%M:%S')"
 
-# Expose the full 256K context window. Gemma 4 31B-IT's text_config already
-# says max_position_embeddings=262144, but SGLang clamps the served context
-# to the minimum it finds across the composite config — and vision_config
-# carries a vestigial max_position_embeddings=131072. Bump every 131072 ->
-# 262144 (vision pos-embeds are sized by position_embedding_size, not this,
-# so it's harmless to the vision tower).
-python3 - <<'PY'
-import json
-p = "/workspace/models/gemma-4-31B-it/config.json"
-c = json.load(open(p))
-def fix(o):
-    n = 0
-    if isinstance(o, dict):
-        if o.get("max_position_embeddings") == 131072:
-            o["max_position_embeddings"] = 262144; n += 1
-        for v in o.values(): n += fix(v)
-    elif isinstance(o, list):
-        for v in o: n += fix(v)
-    return n
-n = fix(c)
-print(f"[config-patch] bumped {n} max_position_embeddings 131072->262144")
-json.dump(c, open(p, "w"), indent=2)
-PY
-
-echo "[fetch] launching SGLang on :8000 (context-length=${MAX_CONTEXT:-262144})"
-# SGLANG_EXTRA_ARGS (set on the service env) carries the prod-specific flags:
-#   --kv-cache-dtype fp8_e5m2 --max-running-requests 1 --cuda-graph-max-bs-decode 1 --mem-fraction-static 0.92
-# argparse takes the LAST value when a flag is repeated, so SGLANG_EXTRA_ARGS overrides any
-# explicit defaults we put before it.
-exec python3 -m sglang.launch_server \
-  --model-path /workspace/models/gemma-4-31B-it \
-  --host 0.0.0.0 --port 8000 \
-  --served-model-name gemma-4-31b-it \
-  --context-length "${MAX_CONTEXT:-262144}" \
-  --tp 1 \
-  --quantization fp8 \
-  --tool-call-parser gemma4 \
-  --reasoning-parser gemma4 \
-  --enable-metrics \
-  ${SGLANG_EXTRA_ARGS:-}
-FETCH
-B64=$(base64 -w 0 /tmp/prod-fetch.sh)
-# IMPORTANT: send image-path and docker.customEntrypoint as TWO separate PATCHes.
-# Combining them in one PATCH (`{"external":{...},"docker":{...}}`) is silently lossy —
-# the CLI/API applies one and drops the other (verified 2026-05-15: image landed, entrypoint
-# kept its previous value, pod TASK_KILLED in 3 s because it tried to exec the stale path).
-echo '{"external":{"imagePath":"lmsysorg/sglang:dev"}}' > /tmp/prod-image.json
-northflank update service deployment --projectId "$PROJECT" --serviceId "$PROD_SVC" -f /tmp/prod-image.json >/dev/null
-python3 -c "
-import json
-print(json.dumps({'docker': {'configType': 'customEntrypoint',
-                              'customEntrypoint': f\"bash -c 'echo $B64 | base64 -d | bash'\"}}))" \
-  > /tmp/prod-entry.json
-northflank update service deployment --projectId "$PROJECT" --serviceId "$PROD_SVC" -f /tmp/prod-entry.json >/dev/null
-echo "  image=lmsysorg/sglang:dev, customEntrypoint re-applied (wget + config-patch + inline SGLang)"
-
-say "3/6 resume weights-server + pause dev (mutually exclusive lanes)"
-nf_service_resume "$PROJECT" "$WSVR"
-nf_service_pause "$PROJECT" inference-dev
-
-# Wait for weights-server to actually serve the prod weights directory before
-# resuming inference. Without this, the inference pod boots fast, races the
-# weights-server cold start, and `wget` hits 503 → entrypoint exits 1 → pod
-# Terminated. Northflank does retry (eventually it would succeed once the
-# weights-server warms), but we burn 1-2 H100 boot attempts each time and
-# the deployment view shows red. Polling the actual weights path (not just
-# the host) catches both "container not up yet" and "nginx up but autoindex
-# not yet serving the model dir" cases.
-say "  waiting for weights-server to serve $PROD_WEIGHTS_PATH/ (max 5 min)"
-for i in $(seq 1 60); do
-  code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "$WSVR_PUBLIC_URL/$PROD_WEIGHTS_PATH/" || echo "000")
-  if [ "$code" = "200" ]; then
-    echo "  weights-server ready after ${i}x5s (HTTP 200)"
-    break
+forward_running() {
+  if [ "$FORWARD_MODE" = systemd ]; then
+    systemctl --user is-active --quiet "$FORWARD_UNIT"
+  else
+    [ -f "$FORWARD_PID" ] && kill -0 "$(cat "$FORWARD_PID")" 2>/dev/null
   fi
-  if [ "$i" = "60" ]; then echo "  TIMEOUT waiting for weights-server (last HTTP $code)"; exit 2; fi
-  sleep 5
-done
+}
 
-say "4/6 resume inference (H100 — billing starts now: ~\$3-4/hr)"
-nf_service_resume "$PROJECT" "$PROD_SVC"
+forward_start() {
+  mkdir -p "$STATE_DIR"
+  if [ "$FORWARD_MODE" = systemd ]; then
+    systemd-run --user --quiet --collect --unit="$FORWARD_UNIT" \
+      --setenv=PATH="$PATH" --property=Restart=on-failure --property=RestartSec=5 \
+      "$NF_BIN" forward service --projectId "$PROJECT" --serviceId "$SVC" --skipHostnames
+  else
+    nohup "$NF_BIN" forward service --projectId "$PROJECT" --serviceId "$SVC" --skipHostnames > "$FORWARD_LOG" 2>&1 &
+    echo "$!" > "$FORWARD_PID"
+  fi
+}
 
-# PROD_UP_WAIT_STEPS: how many 30 s polls to allow (default 60 = 30 min). The
-# scheduled bring-up sets it much higher: when Northflank has no H100 node
-# free the pod sits in TASK_STAGING for hours (3+ h on 2026-10-06), and
-# re-running this script would only re-apply the deployment and re-create
-# the pod. A pending pod costs nothing; wait here instead.
+forward_stop() {
+  if [ "$FORWARD_MODE" = systemd ]; then
+    systemctl --user stop "$FORWARD_UNIT"
+  else
+    kill "$(cat "$FORWARD_PID")"
+    rm -f "$FORWARD_PID"
+  fi
+}
+
+# "ip:port" once the forward has said where it listens, or nothing yet. A journal that cannot be
+# read yet counts as "nothing yet": the wait loop asks again and reports a timeout if it never comes.
+forward_address() {
+  local out=""
+  if [ "$FORWARD_MODE" = systemd ]; then
+    out="$(journalctl --user -u "$FORWARD_UNIT" --no-pager -o cat --since "$FORWARD_SINCE" 2>/dev/null)" || out=""
+  elif [ -f "$FORWARD_LOG" ]; then
+    out="$(cat "$FORWARD_LOG")"
+  fi
+  printf '%s\n' "$out" | sed -n 's/.*is exposed on \([0-9.]*:[0-9]*\).*/\1/p' | tail -n 1
+}
+
+say "1/4 start the model server of $PROJECT ($SVC)"
+"$ROOT/infra/scripts/inference-up.sh"
+
 WAIT_STEPS="${PROD_UP_WAIT_STEPS:-60}"
-say "5/6 wait for SGLang ready (~10-15 min cold: the pod re-downloads ~33 GB of weights every restart, then SGLang loads + FP8-quantizes + captures CUDA graphs; waiting up to $((WAIT_STEPS / 2)) min, TASK_STAGING = no GPU node yet)"
+say "2/4 open the port forward and wait for the model (up to $((WAIT_STEPS / 2)) min: the pod is scheduled, fetches the weights and loads them; a pod still waiting for a GPU node costs nothing)"
+if forward_running; then forward_stop; fi
+ADDR=""
 for i in $(seq 1 "$WAIT_STEPS"); do
-  if curl -fsS --max-time 4 "$PROD_INFERENCE_URL/models" >/dev/null 2>&1; then
-    echo "  SGLang ready after ${i}x30s"
+  if ! forward_running; then forward_start; fi
+  for _ in 1 2 3 4 5 6; do
+    ADDR="$(forward_address)"
+    [ -n "$ADDR" ] && break
+    sleep 1
+  done
+  # The probe fails for as long as the model is loading. That is the thing being waited for.
+  if [ -n "$ADDR" ] && curl -fsS --max-time 4 "http://$ADDR/v1/models" >/dev/null 2>&1; then
+    echo "  the model answers at http://$ADDR/v1 after about $(( (i - 1) / 2 )) min"
     break
   fi
-  if [ "$i" = "$WAIT_STEPS" ]; then echo "  TIMEOUT after $((WAIT_STEPS / 2)) min (pod still waiting for a GPU node, or SGLang failed to boot: check the service logs)"; exit 2; fi
+  if [ "$i" = "$WAIT_STEPS" ]; then
+    echo "  TIMEOUT after $((WAIT_STEPS / 2)) min: the pod is still waiting for a GPU node, or the model server failed to start."
+    echo "  Look at the service's logs in Northflank ($PROJECT, $SVC). The GPU service is left as it is: stop it with prod-down.sh."
+    exit 2
+  fi
   sleep 30
 done
+PROD_INFERENCE_URL="http://$ADDR/v1"
 
-say "6/6 register prod provider in openclaw.json (and unregister dev — only one lane at a time) + restart gateway"
+say "3/4 register the provider in the local gateway's config"
 python3 - <<PY
 import json
 p = "$GATEWAY_CFG"
@@ -323,7 +225,7 @@ defaults.pop("contextPruning", None)
 # model has to be re-pointed in the chat UI (or started fresh).
 
 json.dump(cfg, open(p, "w"), indent=2)
-print(f"  added openai (prod) provider with $PROD_MODEL_ID (timeoutSeconds=600 → idle watchdog 600s)")
+print(f"  registered the openai provider with $PROD_MODEL_ID (timeoutSeconds=600 → idle watchdog 600s)")
 print(f"  set agents.defaults.model = openai/$PROD_MODEL_ID")
 print(f"  set agents.defaults.thinkingDefault = medium")
 print(f"  set agents.defaults.timeoutSeconds = 1800")
@@ -337,11 +239,17 @@ sed -i '/^PROD_INFERENCE_URL=/d; /^PROD_MODEL_ID=/d' "$ENV_FILE"
 [ -z "$(tail -c1 "$ENV_FILE")" ] || echo >> "$ENV_FILE"
 echo "PROD_INFERENCE_URL=$PROD_INFERENCE_URL" >> "$ENV_FILE"
 echo "PROD_MODEL_ID=$PROD_MODEL_ID" >> "$ENV_FILE"
+
+say "4/4 restart the local gateway"
 systemctl --user restart openclaw-gateway.service
 sleep 4
 
-say "DONE — prod model available in Studio (refresh http://localhost:3000)"
-echo "  Provider URL:  $PROD_INFERENCE_URL"
-echo "  Model ID:      $PROD_MODEL_ID"
-echo "  Cost while up: ~\$3-4/hr"
-echo "  Bring it down: $ROOT/infra/scripts/prod-down.sh"
+say "DONE: the model is registered with the local gateway (refresh http://localhost:3000)"
+echo "  Provider address: $PROD_INFERENCE_URL (a port forward to $SVC in $PROJECT; no public address)"
+echo "  Model:            $PROD_MODEL_ID"
+if [ "$FORWARD_MODE" = systemd ]; then
+  echo "  The forward:      systemctl --user status $FORWARD_UNIT"
+else
+  echo "  The forward:      process $(cat "$FORWARD_PID"), log $FORWARD_LOG"
+fi
+echo "  The GPU bills while it runs. Bring it down: $ROOT/infra/scripts/prod-down.sh"

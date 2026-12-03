@@ -6,7 +6,7 @@
 # PATH, and prints the resulting version for verification.
 #
 # Use this in:
-#   - dev-up.sh / new-machine bootstrap
+#   - prod-up.sh / new-machine bootstrap
 #   - CI gates that need the verified runtime
 # (the control image has its own copy of these steps in infra/control/Dockerfile)
 #

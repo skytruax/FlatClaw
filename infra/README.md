@@ -28,8 +28,10 @@ infra/
     inference-up.sh       start the model server (creates it, internal only, the first time)
     inference-down.sh     stop the model server and the weights server; GPU billing stops
     install-openclaw.sh   install OpenClaw at the pinned version on a development machine
-    dev-up.sh, dev-down.sh, prod-up.sh, prod-down.sh
-                          bring a model server up for a gateway on a development machine
+    prod-up.sh, prod-down.sh
+                          the developer lane: start the tenant's model server, reach it from this
+                          machine through the CLI's port forward (it has no public port), and
+                          register it with the local gateway; and the way back down
     lib/fetch-folder.py   copies a model folder from a file server with retries; the weights
                           server and the model server both embed it in their start command
     provision-tenant.sh   create a tenant from nothing: project, weights, control, model server

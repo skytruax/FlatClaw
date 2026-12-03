@@ -58,6 +58,7 @@
                 "id": "gpu",
                 "role": "GPU",
                 "pick": "NVIDIA RTX PRO 4000 Blackwell, 24 GB",
+                "shop": "NVIDIA RTX PRO 4000 Blackwell 24GB",
                 "why": "24 GB holds the 16 GB of BF16 weights with room for the cache, the same memory as the cloud's L4. We have no dated price for this card yet: read it at the link.",
                 "qty": 1,
                 "searchUrl": "https://www.newegg.com/p/pl?d=RTX+PRO+4000+Blackwell",
@@ -67,6 +68,7 @@
                 "id": "cpu",
                 "role": "CPU",
                 "pick": "AMD Ryzen 9 9900X, 12 cores",
+                "shop": "AMD Ryzen 9 9900X",
                 "why": "Feeds the card over PCIe 5.0 and runs the OS, SGLang, the gateway and ingestion. Twelve cores is plenty; the 9950X only pays off for CPU-heavy ingestion.",
                 "qty": 1,
                 "newegg": "N82E16819113842"
@@ -75,6 +77,7 @@
                 "id": "board",
                 "role": "Mainboard",
                 "pick": "ASUS ProArt X870E-Creator WiFi",
+                "shop": "ASUS ProArt X870E-Creator WiFi",
                 "why": "Two PCIe 5.0 x16 slots (x8/x8) so a second card can follow later, 10 GbE + 2.5 GbE, four M.2, USB4: workstation-grade AM5.",
                 "qty": 1,
                 "newegg": "N82E16813119688"
@@ -83,6 +86,7 @@
                 "id": "ram",
                 "role": "Memory",
                 "pick": "Corsair Vengeance 64 GB (2 × 32 GB) DDR5-6000 CL30",
+                "shop": "Corsair Vengeance 64GB (2x32GB) DDR5 6000 CL30",
                 "why": "Two DIMMs keep AM5 at full speed; 64 GB carries the OS, Docker, the gateway and ingestion with headroom, because the model lives in VRAM. DDR5 has roughly quadrupled in price this year; 96 GB kits are not worth it for this box.",
                 "qty": 1,
                 "newegg": "N82E16820982288"
@@ -91,6 +95,7 @@
                 "id": "psu",
                 "role": "Power",
                 "pick": "Corsair HX1200i (2025), 1200 W, 80+ Platinum, ATX 3.1",
+                "shop": "Corsair HX1200i 2025 ATX 3.1",
                 "why": "Sized for the flagship's 96 GB card, so the platform can take that card later without a new supply. It is more than this card needs.",
                 "qty": 1,
                 "newegg": "N82E16817139344"
@@ -99,6 +104,7 @@
                 "id": "cooler",
                 "role": "CPU cooler",
                 "pick": "Corsair Nautilus II 360 RS, 360 mm AIO",
+                "shop": "Corsair Nautilus II 360 RS",
                 "why": "Holds the 120 W 9900X while the GPU dumps heat into the case; fits the North XL's top mount.",
                 "qty": 1,
                 "newegg": "N82E16835181530"
@@ -107,6 +113,7 @@
                 "id": "case",
                 "role": "Case",
                 "pick": "Fractal Design North XL, Mesh, charcoal and walnut",
+                "shop": "Fractal Design North XL Mesh Charcoal",
                 "why": "A tower that looks like furniture: 413 mm of GPU room, a 360 mm top radiator, a mesh side feeding the blower. Mesh, not glass.",
                 "qty": 1,
                 "newegg": "N82E16811352215"
@@ -115,6 +122,7 @@
                 "id": "ssd",
                 "role": "Storage",
                 "pick": "Samsung 9100 PRO 4 TB, NVMe Gen5",
+                "shop": "Samsung 9100 PRO 4TB",
                 "why": "OS plus the model library (~1 TB system, ~3 TB weights); the board takes Gen5 natively.",
                 "qty": 1,
                 "newegg": "N82E16820147904"
@@ -315,6 +323,7 @@
                 "id": "gpu",
                 "role": "GPU",
                 "pick": "NVIDIA RTX PRO 5000 Blackwell, 48 GB",
+                "shop": "NVIDIA RTX PRO 5000 Blackwell 48GB",
                 "why": "48 GB is the memory of the cloud's L40S. It holds a 12B-class model at full published precision. We have no dated price for this card yet: read it at the link.",
                 "qty": 1,
                 "searchUrl": "https://www.newegg.com/p/pl?d=RTX+PRO+5000+Blackwell+48GB",
@@ -324,6 +333,7 @@
                 "id": "cpu",
                 "role": "CPU",
                 "pick": "AMD Ryzen 9 9900X, 12 cores",
+                "shop": "AMD Ryzen 9 9900X",
                 "why": "Feeds the card over PCIe 5.0 and runs the OS, SGLang, the gateway and ingestion. Twelve cores is plenty; the 9950X only pays off for CPU-heavy ingestion.",
                 "qty": 1,
                 "newegg": "N82E16819113842"
@@ -332,6 +342,7 @@
                 "id": "board",
                 "role": "Mainboard",
                 "pick": "ASUS ProArt X870E-Creator WiFi",
+                "shop": "ASUS ProArt X870E-Creator WiFi",
                 "why": "Two PCIe 5.0 x16 slots (x8/x8) so a second card can follow later, 10 GbE + 2.5 GbE, four M.2, USB4: workstation-grade AM5.",
                 "qty": 1,
                 "newegg": "N82E16813119688"
@@ -340,6 +351,7 @@
                 "id": "ram",
                 "role": "Memory",
                 "pick": "Corsair Vengeance 64 GB (2 × 32 GB) DDR5-6000 CL30",
+                "shop": "Corsair Vengeance 64GB (2x32GB) DDR5 6000 CL30",
                 "why": "Two DIMMs keep AM5 at full speed; 64 GB carries the OS, Docker, the gateway and ingestion with headroom, because the model lives in VRAM. DDR5 has roughly quadrupled in price this year; 96 GB kits are not worth it for this box.",
                 "qty": 1,
                 "newegg": "N82E16820982288"
@@ -348,6 +360,7 @@
                 "id": "psu",
                 "role": "Power",
                 "pick": "Corsair HX1200i (2025), 1200 W, 80+ Platinum, ATX 3.1",
+                "shop": "Corsair HX1200i 2025 ATX 3.1",
                 "why": "Sized for the flagship's 96 GB card, so the platform can take that card later without a new supply. It is more than this card needs.",
                 "qty": 1,
                 "newegg": "N82E16817139344"
@@ -356,6 +369,7 @@
                 "id": "cooler",
                 "role": "CPU cooler",
                 "pick": "Corsair Nautilus II 360 RS, 360 mm AIO",
+                "shop": "Corsair Nautilus II 360 RS",
                 "why": "Holds the 120 W 9900X while the GPU dumps heat into the case; fits the North XL's top mount.",
                 "qty": 1,
                 "newegg": "N82E16835181530"
@@ -364,6 +378,7 @@
                 "id": "case",
                 "role": "Case",
                 "pick": "Fractal Design North XL, Mesh, charcoal and walnut",
+                "shop": "Fractal Design North XL Mesh Charcoal",
                 "why": "A tower that looks like furniture: 413 mm of GPU room, a 360 mm top radiator, a mesh side feeding the blower. Mesh, not glass.",
                 "qty": 1,
                 "newegg": "N82E16811352215"
@@ -372,6 +387,7 @@
                 "id": "ssd",
                 "role": "Storage",
                 "pick": "Samsung 9100 PRO 4 TB, NVMe Gen5",
+                "shop": "Samsung 9100 PRO 4TB",
                 "why": "OS plus the model library (~1 TB system, ~3 TB weights); the board takes Gen5 natively.",
                 "qty": 1,
                 "newegg": "N82E16820147904"
@@ -573,6 +589,7 @@
                 "id": "gpu",
                 "role": "GPU",
                 "pick": "NVIDIA RTX PRO 6000 Blackwell Max-Q, 96 GB",
+                "shop": "NVIDIA RTX PRO 6000 Blackwell Max-Q 96GB",
                 "why": "96 GB of GDDR7 holds the 31B at FP8 with the full 256K window on one card, as the hosted tenant runs it. 300 W, a quiet blower, display outputs. The passive Server Edition is wrong for a tower.",
                 "qty": 1,
                 "newegg": "N82E16814132105",
@@ -582,6 +599,7 @@
                 "id": "cpu",
                 "role": "CPU",
                 "pick": "AMD Ryzen 9 9900X, 12 cores",
+                "shop": "AMD Ryzen 9 9900X",
                 "why": "Feeds the card over PCIe 5.0 and runs the OS, SGLang, the gateway and ingestion. Twelve cores is plenty; the 9950X only pays off for CPU-heavy ingestion.",
                 "qty": 1,
                 "newegg": "N82E16819113842"
@@ -590,6 +608,7 @@
                 "id": "board",
                 "role": "Mainboard",
                 "pick": "ASUS ProArt X870E-Creator WiFi",
+                "shop": "ASUS ProArt X870E-Creator WiFi",
                 "why": "Two PCIe 5.0 x16 slots (x8/x8) so a second card can follow later, 10 GbE + 2.5 GbE, four M.2, USB4: workstation-grade AM5.",
                 "qty": 1,
                 "newegg": "N82E16813119688"
@@ -598,6 +617,7 @@
                 "id": "ram",
                 "role": "Memory",
                 "pick": "Corsair Vengeance 64 GB (2 × 32 GB) DDR5-6000 CL30",
+                "shop": "Corsair Vengeance 64GB (2x32GB) DDR5 6000 CL30",
                 "why": "Two DIMMs keep AM5 at full speed; 64 GB carries the OS, Docker, the gateway and ingestion with headroom, because the model lives in VRAM. DDR5 has roughly quadrupled in price this year; 96 GB kits are not worth it for this box.",
                 "qty": 1,
                 "newegg": "N82E16820982288"
@@ -606,6 +626,7 @@
                 "id": "psu",
                 "role": "Power",
                 "pick": "Corsair HX1200i (2025), 1200 W, 80+ Platinum, ATX 3.1",
+                "shop": "Corsair HX1200i 2025 ATX 3.1",
                 "why": "A native 12V-2×6 lead for the Pro 6000 and wide margin over the ~500 W peak of card plus platform; the same unit carries the 600 W Workstation Edition if you swap in later.",
                 "qty": 1,
                 "newegg": "N82E16817139344"
@@ -614,6 +635,7 @@
                 "id": "cooler",
                 "role": "CPU cooler",
                 "pick": "Corsair Nautilus II 360 RS, 360 mm AIO",
+                "shop": "Corsair Nautilus II 360 RS",
                 "why": "Holds the 120 W 9900X while the GPU dumps heat into the case; fits the North XL's top mount.",
                 "qty": 1,
                 "newegg": "N82E16835181530"
@@ -622,6 +644,7 @@
                 "id": "case",
                 "role": "Case",
                 "pick": "Fractal Design North XL, Mesh, charcoal and walnut",
+                "shop": "Fractal Design North XL Mesh Charcoal",
                 "why": "A tower that looks like furniture: 413 mm of GPU room, a 360 mm top radiator, a mesh side feeding the blower. Mesh, not glass.",
                 "qty": 1,
                 "newegg": "N82E16811352215"
@@ -630,6 +653,7 @@
                 "id": "ssd",
                 "role": "Storage",
                 "pick": "Samsung 9100 PRO 4 TB, NVMe Gen5",
+                "shop": "Samsung 9100 PRO 4TB",
                 "why": "OS plus the model library (~1 TB system, ~3 TB weights); the board takes Gen5 natively.",
                 "qty": 1,
                 "newegg": "N82E16820147904"
@@ -910,6 +934,7 @@
                 "id": "chassis",
                 "role": "Chassis",
                 "pick": "ASUS ESC8000A-E13-32W, 4U 8-GPU server barebone (dual EPYC 9005)",
+                "shop": "ASUS ESC8000A-E13",
                 "why": "Eight double-width GPU bays with the airflow and redundant 3 kW supplies to match; board, backplane and power are included. In stock at Newegg; the E12 generation is not.",
                 "qty": 1,
                 "newegg": "N82E16816110225",
@@ -919,6 +944,7 @@
                 "id": "cpu",
                 "role": "CPU × 2",
                 "pick": "AMD EPYC 9355, 32 cores (5th Gen, SP5)",
+                "shop": "AMD EPYC 9355",
                 "why": "Two sockets for 24 memory channels and 256 PCIe 5.0 lanes feeding eight x16 cards; the GPUs do the work. The 48- and 64-core parts are out of stock and unnecessary here.",
                 "qty": 2,
                 "newegg": "N82E16819113861"
@@ -927,6 +953,7 @@
                 "id": "ram",
                 "role": "Memory",
                 "pick": "Kingston Server Premier 64 GB DDR5-5600 ECC RDIMM × 12 = 768 GB",
+                "shop": "Kingston Server Premier 64GB DDR5 5600 ECC RDIMM KSM56R46BD4PMI",
                 "why": "768 GB matches the cards' memory, so a checkpoint can stage through system memory; one DIMM on six of the twelve channels per socket.",
                 "qty": 12,
                 "newegg": "N82E16820242894"
@@ -935,6 +962,7 @@
                 "id": "gpu",
                 "role": "GPU × 8",
                 "pick": "NVIDIA RTX PRO 6000 Blackwell Max-Q, 96 GB",
+                "shop": "NVIDIA RTX PRO 6000 Blackwell Max-Q 96GB",
                 "why": "8 × 96 GB = 768 GB. The 300 W blower was made for dense boxes.",
                 "qty": 8,
                 "newegg": "N82E16814132105",
@@ -944,6 +972,7 @@
                 "id": "ssd",
                 "role": "Storage",
                 "pick": "Samsung 9100 PRO 4 TB, NVMe Gen5 × 4",
+                "shop": "Samsung 9100 PRO 4TB",
                 "why": "Four drives hold a 626 GB checkpoint and a second copy while it is replaced.",
                 "qty": 4,
                 "newegg": "N82E16820147904"

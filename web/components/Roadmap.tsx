@@ -1,9 +1,12 @@
 const milestones = [
   {
-    version: "v0.4.4",
+    version: "v0.4.5",
     status: "This release",
     points: [
-      "How many people each model class is sized for at the same moment, as numbers, on the builds page, the build sheets and the tokenomics page: 20 to 40 conversations on the small class, 8 to 12 people on the flagship, 30 to 60 on eight B200s for the frontier class",
+      "Tokenomics for all four model classes: the cost per million output tokens on the small, mid, flagship and frontier classes, each from a published throughput figure named with its source, and Amazon Ergo charted beside Claude, Kimi and GLM on nine public benchmarks",
+      "The developer lane reaches a tenant's own model server through a port forward, so no inference endpoint is public anywhere",
+      "Live prices for parts: each named part on the builds page links to today's prices, beside the dated price a person read",
+      "How many people each model class is sized for at the same moment (since v0.4.4), as numbers, on the builds page, the build sheets and the tokenomics page: 20 to 40 conversations on the small class, 8 to 12 people on the flagship, 30 to 60 on eight B200s for the frontier class",
       "What each model class is for (since v0.4.3): the builds page opens with the role of each class, what it is built for and an example, and the tokenomics page shows all four classes side by side",
       "A tenant from one command (since v0.4.2): a provisioning script creates the project, the weights volume and its server, generated secrets, the control service, the build and the model server, and can be run again after a failure",
       "Two more connectors ship as servers: a mailbox server (CalDAV, CardDAV, IMAP, SMTP) and cPanel hosting join Google and Jira",

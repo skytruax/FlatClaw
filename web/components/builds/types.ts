@@ -8,6 +8,8 @@ export interface Part {
   referencePrice?: number;
   referenceNote?: string;
   searchUrl?: string;
+  /** what to search for on Google Shopping, where a reader sees today's price at every retailer that lists the part */
+  shop?: string;
   phase?: number;
   optional?: boolean;
   tag?: string;

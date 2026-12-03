@@ -463,6 +463,8 @@ function PartsTable({ variant, live }: { variant: Variant; live: LivePrices }) {
   const totalText = totals.priced ? usd(totals.sum) : totals.quoted ? "by quote" : "no price";
   const partial = totals.priced > 0 && totals.priced < totals.core;
   const buyHref = (p: Part, entry?: PriceEntry) => entry?.url ?? p.searchUrl ?? (p.newegg ? `https://www.newegg.com/p/${p.newegg}` : undefined);
+  // Today's price at every retailer that lists the part: a search on Google Shopping, which the reader opens.
+  const shopHref = (p: Part) => (p.shop ? `https://www.google.com/search?tbm=shop&q=${encodeURIComponent(p.shop)}` : undefined);
 
   return (
     <div className="mt-4">
@@ -504,6 +506,11 @@ function PartsTable({ variant, live }: { variant: Variant; live: LivePrices }) {
                 {href ? (
                   <a href={href} target="_blank" rel="noreferrer" className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-[hsl(var(--brand-primary))]">
                     {p.newegg ? "Newegg" : "search"} <ExternalLink className="w-3 h-3" />
+                  </a>
+                ) : null}
+                {shopHref(p) ? (
+                  <a href={shopHref(p)} target="_blank" rel="noreferrer" title="Today's prices on Google Shopping" className="inline-flex items-center gap-1 text-xs font-semibold text-[hsl(var(--brand-primary))]">
+                    live prices <ExternalLink className="w-3 h-3" />
                   </a>
                 ) : null}
               </div>
@@ -580,6 +587,11 @@ function PartsTable({ variant, live }: { variant: Variant; live: LivePrices }) {
                     {href ? (
                       <a href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-[hsl(var(--brand-primary))] hover:text-[hsl(var(--brand-accent))]">
                         {p.newegg ? "Newegg" : "search"} <ExternalLink className="w-3 h-3" />
+                      </a>
+                    ) : null}
+                    {shopHref(p) ? (
+                      <a href={shopHref(p)} target="_blank" rel="noreferrer" title="Today's prices on Google Shopping" className="ml-3 inline-flex items-center gap-1 text-xs font-semibold text-[hsl(var(--brand-primary))] hover:text-[hsl(var(--brand-accent))]">
+                        live prices <ExternalLink className="w-3 h-3" />
                       </a>
                     ) : null}
                   </td>
