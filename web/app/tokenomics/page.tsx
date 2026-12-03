@@ -110,11 +110,11 @@ const beyondPrice: [string, string][] = [
 const whichClass: [string, string][] = [
   [
     "Small class",
-    "A specialist model for one job: a support agent, an intake parser, one scheduled automation. One small card holds dozens of customer conversations at the same moment.",
+    "A specialist model for one job: a support agent, an intake parser, one scheduled automation. One small card holds about twenty to forty customer conversations at the same moment.",
   ],
   [
     "Mid class",
-    "A specialist for work that runs live, or one department's agent. One mid-size card. A voice agent adds a speech card and answers twenty to thirty callers at the same moment.",
+    "A specialist for work that runs live, or one department's agent. One mid-size card serves a department of forty to sixty, about sixteen to twenty-four of them at the same moment. A voice agent adds a speech card and answers twenty to thirty callers at the same moment.",
   ],
   [
     "Flagship class",
@@ -122,7 +122,7 @@ const whichClass: [string, string][] = [
   ],
   [
     "Frontier class",
-    "For the hardest work that must stay inside the tenancy: deep reasoning, long agentic runs, whole document sets in one context. Eight GPUs as one service, beside the flagship, for a company's analysts and engineers. It is sized for each deployment.",
+    "For the hardest work that must stay inside the tenancy: deep reasoning, long agentic runs, whole document sets in one context. Eight GPUs as one service, beside the flagship: about thirty to sixty analysts and engineers working at the same moment on eight B200s, or about ten to twenty on eight H200s.",
   ],
 ];
 
@@ -134,6 +134,7 @@ const sources: { label: string; href: string }[] = [
   { label: "Amazon Ergo model card (Hugging Face)", href: "https://huggingface.co/Amazon-FMR/Ergo" },
   { label: "Amazon Ergo serving recipe (SGLang docs)", href: "https://docs.sglang.io/cookbook/autoregressive/Amazon/Ergo" },
   { label: "Amazon Ergo serving recipe (vLLM recipes)", href: "https://recipes.vllm.ai/Amazon-FMR/Ergo" },
+  { label: "Amazon Ergo on SGLang: serving figures by concurrency (LMSYS blog)", href: "https://www.lmsys.org/blog/2026-12-01-amazon-ergo" },
   { label: "Gemma 4 31B vs Claude Haiku 4.5 (Artificial Analysis)", href: "https://artificialanalysis.ai/models/comparisons/gemma-4-31b-vs-claude-4-5-haiku-reasoning" },
   { label: "Gemma 4 benchmarks and arena Elo", href: "https://gemma4all.com/blog/gemma-4-benchmarks-performance" },
   { label: "Llama 4 Maverick (Artificial Analysis)", href: "https://artificialanalysis.ai/models/llama-4-maverick" },
@@ -365,11 +366,19 @@ export default function TokenomicsPage() {
             </tbody>
           </table>
           <p className="mt-4 text-xs text-[hsl(var(--fc-fg-muted))] leading-relaxed">
-            The models are examples of each class and the user figures are typical ones, as the Managed Service
-            Subscription sizes each class. When a team outgrows its card, the same model goes on a second card in
-            the same tenancy. The machine a customer can buy for each class, and the cloud node that runs the
+            The models are examples of each class and the user figures are planning estimates. Those for the small,
+            mid and flagship classes are the Managed Service Subscription&apos;s sizing, and those for the frontier class
+            follow the serving figures published with Amazon Ergo on December 1, 2026. When a team outgrows its
+            card, the same model goes on a second card in the same tenancy. The machine a customer can buy for each class, and the cloud node that runs the
             same checkpoint, are on the{" "}
             <Link href="/builds" className="font-semibold text-[hsl(var(--brand-primary))] hover:text-[hsl(var(--brand-accent))]">builds page</Link>.
+          </p>
+          <p className="mt-3 text-xs text-[hsl(var(--fc-fg-muted))] leading-relaxed">
+            Where the frontier figures come from: in the serving figures the SGLang team, Amazon and NVIDIA published
+            with the model, 32 coding-agent sessions at once on B200s each get about 84 tokens a second with the
+            first token inside a second, and 64 at once each get about 31 tokens a second with the first token in
+            about three seconds. On eight H200s with vLLM the published figure is one user at about 106 tokens a
+            second, and ten to twenty at the same moment is our estimate from it.
           </p>
         </div>
 

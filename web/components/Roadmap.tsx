@@ -1,9 +1,10 @@
 const milestones = [
   {
-    version: "v0.4.3",
+    version: "v0.4.4",
     status: "This release",
     points: [
-      "What each model class is for: the builds page opens with the role of each class, what it is built for and an example, and each build sheet carries the same list",
+      "How many people each model class is sized for at the same moment, as numbers, on the builds page, the build sheets and the tokenomics page: 20 to 40 conversations on the small class, 8 to 12 people on the flagship, 30 to 60 on eight B200s for the frontier class",
+      "What each model class is for (since v0.4.3): the builds page opens with the role of each class, what it is built for and an example, and the tokenomics page shows all four classes side by side",
       "A tenant from one command (since v0.4.2): a provisioning script creates the project, the weights volume and its server, generated secrets, the control service, the build and the model server, and can be run again after a failure",
       "Two more connectors ship as servers: a mailbox server (CalDAV, CardDAV, IMAP, SMTP) and cPanel hosting join Google and Jira",
       "Four model classes with a build for each: small, mid, flagship and frontier, with dated hardware prices and estimates at the list prices of Azure and AWS",

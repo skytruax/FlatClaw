@@ -84,14 +84,16 @@ what it runs on. It never says that a model has not been run.
 
 **Who each class is sized for.** A card is sized by the people using it at the
 same moment, and a team is larger than that number. Use the subscription's
-figures, under the label "Sized for", and call them typical: the small class,
-dozens of customers at the same moment on one small GPU; the mid class, twenty
-to thirty callers at the same moment as a voice agent with a speech card
-beside it, or about twice the flagship's users per card as a department's
-agent; the flagship class, about eight to twelve people streaming answers at
-the same moment, which serves a team of twenty to thirty daily users; the
-frontier class, a company's analysts and engineers on one eight-GPU node,
-sized for each deployment. Do not present these as measurements.
+figures, under the label "Sized for", and call them planning estimates: the
+small class, about twenty to forty customer conversations at the same moment
+on one small GPU; the mid class, about sixteen to twenty-four people at the
+same moment as a department's agent (a department of forty to sixty), or
+twenty to thirty callers at the same moment as a voice agent with a speech
+card beside it; the flagship class, about eight to twelve people streaming
+answers at the same moment, which serves a team of twenty to thirty daily
+users; the frontier class, about thirty to sixty analysts and engineers at the
+same moment on eight B200s, or about ten to twenty on eight H200s. Do not
+present these as measurements.
 
 **The seven families of work.** When describing what the platform runs, use
 these, in this order. Estimating leads.

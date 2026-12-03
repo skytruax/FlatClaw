@@ -14,8 +14,8 @@
           "Triage, parsing, and extraction into a fixed schema",
           "One scheduled automation"
         ],
-        "users": "Dozens of customers at the same moment on one small GPU, and hundreds of conversations a day. A scheduled automation has no live users.",
-        "example": "An agentic support chat that holds dozens of customer conversations at the same moment: it verifies each customer, issues the refund or changes the subscription, writes the CRM record, and waits for a one-click approval."
+        "users": "About twenty to forty customer conversations at the same moment on one small GPU, and hundreds of conversations a day. A scheduled automation has no live users.",
+        "example": "An agentic support chat that holds twenty to forty customer conversations at the same moment: it verifies each customer, issues the refund or changes the subscription, writes the CRM record, and waits for a one-click approval."
       },
       "model": {
         "name": "Gemma 4 E4B-IT",
@@ -271,7 +271,7 @@
           "Agents over a handful of connected systems",
           "A department's documents and drafting"
         ],
-        "users": "As a voice agent with a speech card beside it, twenty to thirty callers at the same moment and several hundred calls a day. As a department's agent, about twice the flagship's users per card.",
+        "users": "As a department's agent, about sixteen to twenty-four people at the same moment, which serves a department of forty to sixty daily users. As a voice agent with a speech card beside it, twenty to thirty callers at the same moment and several hundred calls a day.",
         "example": "A booking line that answers twenty to thirty callers at the same moment, with a speech card beside the model: a real conversation with interruptions handled, a match made, a text sent, the transcript kept."
       },
       "model": {
@@ -786,8 +786,8 @@
           "Agentic coding across large codebases",
           "Whole document sets in one context"
         ],
-        "users": "A company's analysts and engineers on one eight-GPU node. How many work on it at the same moment is sized for each deployment.",
-        "example": "A company's analysts and engineers bring it the hardest analysis or engineering problem, with a million tokens of their own material in view and nothing leaving the account."
+        "users": "On eight B200s, about thirty to sixty analysts and engineers working at the same moment, which serves a group of eighty to a hundred and fifty daily users. On eight H200s, about ten to twenty at the same moment, a group of thirty to fifty.",
+        "example": "An engineering and analysis group of a hundred shares one node, with thirty to sixty of them working at the same moment on eight B200s. The hardest problem gets a million tokens of your own material in one context, and nothing leaves the account."
       },
       "model": {
         "name": "Amazon Ergo",

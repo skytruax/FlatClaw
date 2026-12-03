@@ -25,7 +25,7 @@ export default function HomePage() {
       <Section
         id="estimating"
         eyebrow="Estimating, in depth"
-        title="Estimating is where the platform earns its keep."
+        title="Estimating and quoting from drawings, specifications and job history."
         lede="Bids are the most expensive documents a company produces and the most data-starved. FlatClaw reads the drawings, the specifications and the job history, counts what is actually on the page, prices it on your own rules, and shows every source, inside your tenancy, because a bid is the last thing that should leave the building."
         variant="soft"
       >

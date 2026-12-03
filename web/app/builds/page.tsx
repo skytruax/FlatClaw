@@ -42,8 +42,9 @@ export default function BuildsPage() {
           </p>
           <p className="mt-2 max-w-3xl text-[hsl(var(--fc-fg-secondary))] leading-relaxed">
             Each card is sized by the people using it at the same moment. A team is larger than that number, because people read a
-            result, edit a document or take a call between questions. The figures are typical ones, as the Managed Service
-            Subscription sizes each class.
+            result, edit a document or take a call between questions. The figures are planning estimates. Those for the small, mid
+            and flagship classes are the Managed Service Subscription&apos;s sizing, and those for the frontier class follow the
+            serving figures published with Amazon Ergo on December 1, 2026.
           </p>
           <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {builds.builds.map((b) =>

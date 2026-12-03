@@ -48,7 +48,7 @@ The [cloud partners page](https://flatclaw.org/partners) has the detail per lane
 
 ---
 
-## v0.4.3 release scope
+## v0.4.4 release scope
 
 v0.1.0 shipped the architecture and the published inference image; v0.2.0 made it real to use (matured Portal, live H100 inference, first MCP services); v0.3.0 added the human-approval engine and the public/private MCP split. **v0.4.0 makes it multi-user for real:** an opt-in mode with one OpenClaw gateway per user under its own operating-system account, the runtime moved to OpenClaw 2026.9.8 on Node 24 behind a pinned tenant baseline and a live gateway contract probe, the inference endpoint as a Portal setting, and an approvals queue that shows an approver the facts, the reasons and the outcome. What's working today vs. what's coming next is enumerated in the [Roadmap](#roadmap) section below. **v0.4.1 keeps it current and makes it buildable by anyone:** the runtime moves to OpenClaw 2026.12.1 with the tenant baseline carried forward, and the control-plane image (Portal, gateway and MCP servers in one container) is now built from this repository by one Dockerfile that discovers the MCP servers it finds. **v0.4.2 creates a tenant with one command:** a provisioning script that builds a tenant on Northflank from nothing, two more connectors shipped as servers (a mailbox server and cPanel), and four model classes with a build for each, the frontier class now on Amazon Ergo.
 
@@ -65,7 +65,7 @@ v0.1.0 shipped the architecture and the published inference image; v0.2.0 made i
 - **Control-plane build.** [`infra/control/`](infra/control/) builds the Portal, the OpenClaw gateway and every MCP server in the repository into one image. The MCP servers are discovered at build time, so adding one means adding a folder and its plugin file, with no list to edit. The scripts in [`infra/scripts/`](infra/scripts/) build and roll out a commit and start and stop the model server inside the project's network, all from one tenant file.
 - Apache 2.0 license, OSI-approved.
 
-**Not in v0.4.3: see [Roadmap](#roadmap)**
+**Not in v0.4.4: see [Roadmap](#roadmap)**
 - **Rule books as files and approvals by role** — the pattern proven on a customer-service agent this quarter (limits and escalation rules the business edits, applied as code; decisions written back to the system of record) generalized to every connector, with approvers routed by role (v0.5).
 - **More first-party connectors** — commerce and CRM, estimating from drawings — through the plugin contract, and the contract documented for partners (v0.5). The approval queue extended to the mailbox and cPanel servers.
 - **Channels** — a chat widget on the storefront, email in and out, Slack or Teams for internal agents (v0.5); **scheduled agents and reports** (v0.5); **model classes per tenant** (v0.5).
@@ -156,12 +156,12 @@ The customer pays its cloud provider directly for the GPU footprint of each mode
 
 | Class | Model | GPU footprint | Sized for | Reference lane, per month |
 |---|---|---|---|---|
-| Small | Gemma 4 E4B | one L4-class GPU, 24 GB | dozens of customers at the same moment | ~$584 |
-| Mid | Gemma 3 12B | one L40S-class GPU, 48 GB (the lane's nearest: one A100 40 GB) | a department's agent; as a voice agent with a speech card, 20 to 30 callers at the same moment | ~$1,037 |
+| Small | Gemma 4 E4B | one L4-class GPU, 24 GB | about 20 to 40 customer conversations at the same moment | ~$584 |
+| Mid | Gemma 3 12B | one L40S-class GPU, 48 GB (the lane's nearest: one A100 40 GB) | a department of 40 to 60, about 16 to 24 at the same moment; as a voice agent with a speech card, 20 to 30 callers at the same moment | ~$1,037 |
 | **Flagship** | Gemma 4 31B | one H100-class GPU, 80 GB, to itself | a team of 20 to 30 daily users, about 8 to 12 of them streaming answers at the same moment | **~$2,000** |
-| Frontier | Amazon Ergo | eight H200-class or B200-class GPUs as one service | a company's analysts and engineers; sized for each deployment | ~$18,300 (H200) · ~$34,300 (B200) |
+| Frontier | Amazon Ergo | eight H200-class or B200-class GPUs as one service | about 10 to 20 analysts and engineers at the same moment (H200), about 30 to 60 (B200) | ~$18,300 (H200) · ~$34,300 (B200) |
 
-Each tenant also has a control plane (4 vCPU / 16 GB, ~$144; 8 vCPU / 32 GB, ~$288, for the frontier class) and a weights volume with the small CPU pod that serves it, so a flagship tenant is **~$2,200 a month all-in** on the reference lane. Other clouds price the same footprint differently: at the on-demand list price of Azure or AWS one H100 is about $5,000 a month, and about $2,200 to $2,800 on a three-year commitment. [flatclaw.org/builds](https://flatclaw.org/builds/) carries dated estimates for every class, with instance names and commitment prices. The flagship class runs on tenants today; the other three are built per deployment. The user figures are typical ones, as the Managed Service Subscription sizes each class.
+Each tenant also has a control plane (4 vCPU / 16 GB, ~$144; 8 vCPU / 32 GB, ~$288, for the frontier class) and a weights volume with the small CPU pod that serves it, so a flagship tenant is **~$2,200 a month all-in** on the reference lane. Other clouds price the same footprint differently: at the on-demand list price of Azure or AWS one H100 is about $5,000 a month, and about $2,200 to $2,800 on a three-year commitment. [flatclaw.org/builds](https://flatclaw.org/builds/) carries dated estimates for every class, with instance names and commitment prices. The flagship class runs on tenants today; the other three are built per deployment. The user figures are planning estimates: the Managed Service Subscription's sizing for the small, mid and flagship classes, and the serving figures published with Amazon Ergo for the frontier class.
 
 ### Why a dedicated node wins on cost
 
@@ -266,7 +266,7 @@ It is the SGLang base plus a single `entrypoint.sh` layer, built registry-to-reg
 
 Every release ships with end-to-end tests for the features in scope. Tests grow as features land, never the other way around — silent hangs and feature claims without verification are release blockers.
 
-**v0.4.3 verifies:**
+**v0.4.4 verifies:**
 - Inference image build pipeline: GitHub Actions republishes `:latest` on every change to `Dockerfile` or `entrypoint.sh`
 - License + data-locality smoke: image manifest + LICENSE files match what the README claims
 - MCP service round-trip: Google / Jira tool call through the Portal with per-user credentials
@@ -324,7 +324,11 @@ Every release ships with end-to-end tests for the features in scope. Tests grow 
 - **Four model classes, and a build for each.** Small, mid, flagship and frontier, as the Managed Service Subscription has them. The builds page carries a machine to buy and a cloud node for each class, hardware prices with the date they were read, and estimates at the on-demand list prices of Azure and AWS read from the providers' own price lists.
 - **Amazon Ergo is the frontier model.** It replaces GLM-5.2. Its weights as released are 626 GB, so the frontier footprint is eight H200-class or B200-class GPUs.
 
-### v0.4.3 (this release)
+### v0.4.4 (this release)
+
+- **People at the same moment, as numbers.** Each model class states how many people it is sized for at the same moment: about 20 to 40 customer conversations on the small class, 16 to 24 people on the mid class, 8 to 12 on the flagship, and 30 to 60 on eight B200s (10 to 20 on eight H200s) for the frontier class. They are planning estimates, and the tokenomics page gives the published serving figures behind the frontier ones.
+
+### v0.4.3
 
 - **What each model class is for, and for how many people.** The builds page opens with the role of each of the four classes, three things it is built for, the number of people it is sized for at the same moment and one example. Each build and build sheet carries the same lines, and the tokenomics page has all four classes side by side with their monthly cloud bill.
 - **The flagship model's two tenant switches** are named in the tenant file example: tools offered to the model by name, and no sub-agent tools.
