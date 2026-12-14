@@ -48,7 +48,7 @@ The [cloud partners page](https://flatclaw.org/partners) has the detail per lane
 
 ---
 
-## v0.4.5 release scope
+## v0.4.6 release scope
 
 v0.1.0 shipped the architecture and the published inference image; v0.2.0 made it real to use (matured Portal, live H100 inference, first MCP services); v0.3.0 added the human-approval engine and the public/private MCP split. **v0.4.0 makes it multi-user for real:** an opt-in mode with one OpenClaw gateway per user under its own operating-system account, the runtime moved to OpenClaw 2026.9.8 on Node 24 behind a pinned tenant baseline and a live gateway contract probe, the inference endpoint as a Portal setting, and an approvals queue that shows an approver the facts, the reasons and the outcome. What's working today vs. what's coming next is enumerated in the [Roadmap](#roadmap) section below. **v0.4.1 keeps it current and makes it buildable by anyone:** the runtime moves to OpenClaw 2026.12.1 with the tenant baseline carried forward, and the control-plane image (Portal, gateway and MCP servers in one container) is now built from this repository by one Dockerfile that discovers the MCP servers it finds. **v0.4.2 creates a tenant with one command:** a provisioning script that builds a tenant on Northflank from nothing, two more connectors shipped as servers (a mailbox server and cPanel), and four model classes with a build for each, the frontier class now on Amazon Ergo.
 
@@ -65,7 +65,7 @@ v0.1.0 shipped the architecture and the published inference image; v0.2.0 made i
 - **Control-plane build.** [`infra/control/`](infra/control/) builds the Portal, the OpenClaw gateway and every MCP server in the repository into one image. The MCP servers are discovered at build time, so adding one means adding a folder and its plugin file, with no list to edit. The scripts in [`infra/scripts/`](infra/scripts/) build and roll out a commit and start and stop the model server inside the project's network, all from one tenant file.
 - Apache 2.0 license, OSI-approved.
 
-**Not in v0.4.5: see [Roadmap](#roadmap)**
+**Not in v0.4.6: see [Roadmap](#roadmap)**
 - **Rule books as files and approvals by role** — the pattern proven on a customer-service agent this quarter (limits and escalation rules the business edits, applied as code; decisions written back to the system of record) generalized to every connector, with approvers routed by role (v0.5).
 - **More first-party connectors** — commerce and CRM, estimating from drawings — through the plugin contract, and the contract documented for partners (v0.5). The approval queue extended to the mailbox and cPanel servers.
 - **Channels** — a chat widget on the storefront, email in and out, Slack or Teams for internal agents (v0.5); **scheduled agents and reports** (v0.5); **model classes per tenant** (v0.5).
@@ -182,7 +182,7 @@ What each of the four classes costs to hold warm, how many people it is sized fo
 - **Small class: Gemma 4 E4B.** A workstation with one 24 GB card, or one L4-class GPU in the cloud. It is the small model we serve in development.
 - **Mid class: Gemma 3 12B.** A workstation with one 48 GB card, or one L40S-class GPU in the cloud, sized from the published weights.
 - **Flagship class: Gemma 4 31B at FP8, 256K context.** One 96 GB card locally (an RTX PRO 6000 Blackwell workstation), or one H100 in the cloud. This is what tenants run today.
-- **Frontier class: Amazon Ergo, 1.1 trillion parameters as a mixture of experts.** Eight H200-class or B200-class GPUs as one service, in the cloud or as a server bought by quote. Assembled from the model card and the published SGLang and vLLM recipes.
+- **Frontier class: Amazon Ergo, 1.1 trillion parameters as a mixture of experts.** Eight H200-class or B200-class GPUs as one service in the cloud. Locally, eight 96 GB Blackwell workstation cards in one server, priced part by part, or the data-center server bought by quote. Assembled from the model card and the published SGLang and vLLM recipes.
 
 Each hardware part carries its price and the date it was read. Cloud nodes carry the list price on the reference lane and dated estimates at the on-demand list price of Azure and AWS, read by a scheduled job from the providers' own price lists. Each class has a printable build sheet with the local and cloud versions side by side, and the recipes tab gives the configuration behind each class.
 
@@ -267,7 +267,7 @@ It is the SGLang base plus a single `entrypoint.sh` layer, built registry-to-reg
 
 Every release ships with end-to-end tests for the features in scope. Tests grow as features land, never the other way around — silent hangs and feature claims without verification are release blockers.
 
-**v0.4.5 verifies:**
+**v0.4.6 verifies:**
 - Inference image build pipeline: GitHub Actions republishes `:latest` on every change to `Dockerfile` or `entrypoint.sh`
 - License + data-locality smoke: image manifest + LICENSE files match what the README claims
 - MCP service round-trip: Google / Jira tool call through the Portal with per-user credentials
@@ -326,7 +326,12 @@ Every release ships with end-to-end tests for the features in scope. Tests grow 
 - **Four model classes, and a build for each.** Small, mid, flagship and frontier, as the Managed Service Subscription has them. The builds page carries a machine to buy and a cloud node for each class, hardware prices with the date they were read, and estimates at the on-demand list prices of Azure and AWS read from the providers' own price lists.
 - **Amazon Ergo is the frontier model.** It replaces GLM-5.2. Its weights as released are 626 GB, so the frontier footprint is eight H200-class or B200-class GPUs.
 
-### v0.4.5 (this release)
+### v0.4.6 (this release)
+
+- **A local build with a price for the frontier class.** The builds page and the Amazon Ergo build sheet now open on eight 96 GB Blackwell workstation cards in one 4U server, priced part by part with the date each price was read: about $179,000 at the prices read October 14, 2026. Ergo's 4-bit weights are 626 GB, about 74 GiB on each card in SGLang's eight-GPU layout. Six of these cards hold 576 GB, less than the weights, so eight is the smallest count. The data-center server bought by quote and the two-station recipe stay on the page as the other local options.
+- **The control image builds again from a clean install.** The version of the calendar library that the mailbox server pinned, `node-ical` 0.20.1, is no longer on the npm registry, so the image build stopped at that server. It now uses `node-ical` 0.22.1, which reads calendars the same way and no longer brings in `axios`, `moment-timezone` or `uuid`.
+
+### v0.4.5
 
 - **Tokenomics for all four classes.** The tokenomics page gives the aggregate output, the tokens a month and the cost per million output tokens for the small, mid, flagship and frontier classes. Each rests on a published throughput figure, named with its source, and each class is set against the hosted rate card read on December 3, 2026.
 - **Amazon Ergo beside Claude, Kimi and GLM.** One chart of all nine public benchmarks in the table Amazon published with the model, with no row left out.
