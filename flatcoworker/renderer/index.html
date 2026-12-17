@@ -9,22 +9,29 @@
   <script defer src="./ui.js"></script>
 </head>
 <body>
-  <section id="welcome">
+  <dialog id="welcome" aria-labelledby="connect-title">
     <form id="connect">
-      <img src="mark.svg" width="52" height="52" alt="">
-      <h1>FlatCoworker</h1>
-      <p>Compare bids, review changes and draft a follow-up with your team's files.</p>
-      <button type="button" class="outlined" id="example" disabled>Explore the Oak Hall example</button>
-      <p class="hint">Sample files and answers. No sign-in needed.</p>
-      <label>FlatClaw address<input id="address" placeholder="https://flatclaw.example" required autocomplete="off" spellcheck="false"></label>
-      <label>Device key<input id="key" type="password" placeholder="Paste your device key" required autocomplete="off" spellcheck="false"></label>
+      <div class="row"><h2 id="connect-title">Connect to Synthetic</h2><button type="button" id="cancel" data-icon="close" title="Close"></button></div>
+      <label id="provider-field">Provider<select id="provider">
+        <option value="synthetic">Synthetic</option>
+        <option value="openai">OpenAI</option>
+        <option value="custom">OpenAI-compatible endpoint</option>
+        <option value="flatclaw">FlatClaw</option>
+      </select></label>
+      <p id="provider-help" class="hint"></p>
+      <label id="address-field"><span id="address-label"></span><input id="address" required autocomplete="off" spellcheck="false"></label>
+      <label><span id="key-label"></span><input id="key" type="password" required autocomplete="off" spellcheck="false" aria-describedby="provider-help"></label>
+      <label class="remember"><input type="checkbox" id="remember"> Remember my key on this computer</label>
+      <details id="model-field" hidden>
+        <summary>Advanced settings</summary>
+        <label>Chat model ID<input id="model-id" required autocomplete="off" spellcheck="false"></label>
+      </details>
       <p id="login-message" role="status"></p>
       <button id="sign-in" class="primary" disabled>Connect to my workspace</button>
       <div id="recover" class="row" hidden><button type="button" id="retry">Retry saved key</button><button type="button" id="forget">Forget key</button></div>
-      <p class="hint">Ask your administrator for a key just for this device.</p>
     </form>
-  </section>
-  <section id="desk" hidden>
+  </dialog>
+  <section id="desk" class="blank">
     <aside id="sidebar">
       <div class="brand"><img src="mark.svg" width="32" height="32" alt="">FlatCoworker</div>
       <label class="picker workspace">
@@ -39,8 +46,7 @@
         <button id="refresh" title="Refresh files and workspaces" data-icon="refresh"></button>
       </div>
       <div id="files" role="group" aria-label="Workspace files"></div>
-      <p class="sample-only sample-note">Sample workspace<br>Choose a file to read its contents.</p>
-      <button id="drop"><span data-icon="cloud"></span><b>Drop files here</b><small>or <span>browse to upload</span></small></button>
+      <button id="drop"><span data-icon="cloud"></span><b>Drop files here</b><small>or <span id="browse">browse to upload</span></small></button>
       <input type="file" multiple id="picker" hidden>
       <button id="account" title="Account and connection">
         <span id="avatar"></span><span class="stack"><b id="user"></b><small id="company"></small></span><span data-icon="settings"></span>
@@ -48,37 +54,43 @@
     </aside>
     <main>
       <header>
+        <div class="wordmark"><img src="brand.svg" width="215" height="20" alt="Kirk Tech Solutions and FlatClaw"><span>FlatCoworker</span></div>
         <button id="toggle" data-icon="panel" title="Toggle workspace files"></button>
         <h2 class="clip" id="title">New chat</h2>
-        <button id="leave-example" class="outlined sample-only">Exit example</button>
+        <button id="switch" title="Switch provider" disabled><span id="current-provider">Choose provider</span><span data-icon="down"></span></button>
         <button id="connections" title="Company connections"><span data-icon="plug"></span><span class="wide">Connections</span><span id="count"></span></button>
         <button id="new" class="outlined" title="Start a new chat"><span data-icon="new"></span><span class="wide">New chat</span></button>
       </header>
       <div id="messages">
         <section id="empty">
-          <img src="mark.svg" width="52" height="52" alt="">
-          <h1>What are we working on?</h1>
-          <p>Attach files from your workspace. Pick a draft to edit or ask your own question.</p>
-          <div id="starters" role="group" aria-label="Start a draft"></div>
+          <img src="mark.svg" width="54" height="54" alt="">
+          <h1>What can I help with?</h1>
+          <p id="empty-help">Start with a question, a draft or a few notes.</p>
+          <div id="providers" role="group" aria-label="Choose your provider">
+            <button class="primary" data-provider="synthetic">Use Synthetic</button>
+            <button class="outlined" id="more-providers" aria-expanded="false" aria-controls="other-providers">Other providers <span data-icon="down"></span></button>
+            <div id="other-providers" hidden>
+              <button data-provider="openai">OpenAI</button>
+              <button data-provider="custom">Compatible endpoint</button>
+              <button data-provider="flatclaw">FlatClaw</button>
+            </div>
+          </div>
         </section>
         <div id="thread" class="column" role="log" aria-label="Chat"></div>
       </div>
       <div class="column bottom">
-        <div class="sample-only" id="sample-steps">
-          <div id="examples" role="group" aria-label="Explore sample tasks"></div>
-          <p class="privacy">Offline example. Answers are prewritten. No files are uploaded or messages sent.</p>
-        </div>
-        <div id="banner" class="row" role="status" hidden><span></span><button data-icon="close" title="Dismiss"></button></div>
+        <div id="banner" class="row" role="status" hidden><span></span><button id="edit-key" hidden>Update key</button><button data-icon="close" title="Dismiss"></button></div>
         <form id="composer">
           <div id="attached" class="chips"></div>
-          <textarea id="prompt" aria-label="Message" placeholder="Ask a question or describe a task..." maxlength="24000" rows="1" spellcheck="false"></textarea>
+          <textarea id="prompt" aria-label="Message" placeholder="Type or paste a message..." maxlength="24000" rows="1" spellcheck="false"></textarea>
           <div class="row controls">
-            <button id="attach" type="button" data-icon="attach" title="Attach workspace files"></button>
+            <button id="attach" type="button" title="Attach workspace files"><span data-icon="attach"></span><span class="attach-label">Attach files</span></button>
             <label class="picker model"><span data-icon="model"></span><span class="clip" id="model-name"></span><span data-icon="down"></span><select id="model" aria-label="Assigned model"></select></label>
+            <small id="keyboard-hint">Shift + Enter for a new line</small>
             <button id="send" class="primary" data-icon="send" title="Send message"></button>
           </div>
         </form>
-        <p class="privacy"><span data-icon="lock"></span>Only files you attach are sent to the model.</p>
+        <p class="privacy"><span data-icon="lock"></span><span id="privacy">Your draft stays here until you connect and press Send.</span></p>
       </div>
     </main>
   </section>

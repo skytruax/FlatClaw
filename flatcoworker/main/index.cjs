@@ -4,6 +4,7 @@ const { app, BrowserWindow, dialog, ipcMain, Menu, protocol, safeStorage, sessio
 const { readFile, writeFile } = require('node:fs/promises');
 const path = require('node:path');
 const { Gateway, credentials, Message } = require('./gateway.cjs');
+const { Direct, directCredentials } = require('./direct.cjs');
 const { keychain } = require('./keychain.cjs');
 const { Chat } = require('./chat.cjs');
 
@@ -11,7 +12,7 @@ const page = 'coworker://app/index.html';
 const ui = path.join(__dirname, '../out/app');
 const assets = new Map([
   ['index.html', 'text/html'], ['style.css', 'text/css'], ['ui.js', 'text/javascript'],
-  ['mark.svg', 'image/svg+xml'], ['inter.woff2', 'font/woff2'],
+  ['mark.svg', 'image/svg+xml'], ['brand.svg', 'image/svg+xml'], ['inter.woff2', 'font/woff2'],
 ]);
 protocol.registerSchemesAsPrivileged([{ scheme: 'coworker', privileges: { standard: true, secure: true } }]);
 app.enableSandbox();
@@ -35,7 +36,7 @@ function disconnect(reason = '') {
 
 async function refresh() {
   const client = api;
-  if (!client) return;
+  if (!(client instanceof Gateway)) return;
   lastCheck = Date.now();
   try {
     if (await client.refresh() && client === api) send({ session: api.view() });
@@ -53,26 +54,30 @@ async function confirm(service, tool, args, signal) {
   return result.response === 1;
 }
 
-async function connect(login, restore) {
-  if (api || connecting) throw new Message('A connection is already active.');
+async function connect(login, restore, remember = true, updateKey = false) {
+  if ((api && !updateKey) || connecting) throw new Message('A connection is already active.');
   if (!login) return null;
   connecting = true;
-  const client = new Gateway(login, (error, route) => {
+  const client = login.provider ? new Direct(login) : new Gateway(login, (error, route) => {
     if (client !== api) return;
     if (error.status === 403 && route !== '/session' && error.code !== 'flatcode_off') void refresh();
     else disconnect(readable(error));
   });
   try {
-    await client.refresh();
+    if (client instanceof Gateway) await client.refresh();
     client.remembered = restore;
     if (!restore) {
       store.clear();
-      try { client.remembered = store.save(login); }
+      try { client.remembered = remember && store.save(login); }
       catch { client.remembered = false; } // Exposed to the user as a session-only sign-in.
     }
     lastCheck = Date.now();
+    if (updateKey) {
+      api.close();
+      chat.api = client;
+    }
     api = client;
-    chat = new Chat(api, confirm, notice => send({ notice }));
+    if (!updateKey) chat = new Chat(api, confirm, notice => send({ notice }));
     return api.view();
   } catch (e) {
     client.close();
@@ -95,7 +100,12 @@ async function save(space, file) {
 
 const actions = {
   resume: () => api ? api.view() : connect(store.load(), true),
-  connect: (address, key) => connect(credentials(address, key), false),
+  connect: login => connect(login.provider === 'flatclaw' ? credentials(login.address, login.key) : directCredentials(login), false, login.remember === true),
+  updateKey: (key, remember) => {
+    if (!(api instanceof Direct)) throw new Message('Choose a personal provider first.');
+    // Reuse the original destination, never a URL supplied by the key correction dialog.
+    return connect(directCredentials({ ...api.view(), key }), false, remember === true, true);
+  },
   disconnect, save,
   spaces: () => api.spaces(),
   files: (space, folder) => api.files(space, folder),
@@ -140,9 +150,10 @@ app.whenReady().then(async () => {
       if (event.sender !== win.webContents || frame !== win.webContents.mainFrame || frame?.url !== page) {
         return { error: 'Unrecognized window.' };
       }
-      if (!api && !['resume', 'connect', 'disconnect'].includes(name)) return { error: 'Connect to FlatClaw first.' };
+      if (!api && !['resume', 'connect', 'disconnect'].includes(name)) return { error: 'Choose a provider first.' };
+      if (api instanceof Direct && ['spaces', 'files', 'upload', 'save'].includes(name)) return { error: 'Shared files require FlatClaw.' };
       try { return { value: await action(...args) }; }
-      catch (e) { return { error: readable(e) }; }
+      catch (e) { return { error: readable(e), updateKey: e instanceof Message && e.code === 'provider_key' && api instanceof Direct }; }
     });
   }
   win.on('focus', () => { if (Date.now() - lastCheck >= 600_000) void refresh(); });

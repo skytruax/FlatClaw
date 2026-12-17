@@ -35,7 +35,7 @@ export function Hero() {
                 style={{ filter: "brightness(0) invert(1)" }}
               />
               <span className="text-xs font-semibold uppercase tracking-widest text-[hsl(var(--brand-accent))]">
-                {SITE_VERSION} · {SITE_LICENSE}
+                <a href={`${GITHUB_URL}/releases/tag/${SITE_VERSION}`} className="underline underline-offset-4" aria-label={`FlatClaw ${SITE_VERSION} release notes`}>{SITE_VERSION}</a> · {SITE_LICENSE}
               </span>
             </div>
             <h1 className="text-3xl sm:text-4xl md:text-5xl xl:text-[3.5rem] font-bold tracking-tight leading-[1.1]">
@@ -57,12 +57,12 @@ export function Hero() {
               >
                 Schedule a demo
               </a>
-              <a
-                href="#apps"
+              <Link
+                href="/downloads"
                 className="inline-flex items-center rounded-md ring-1 ring-white/30 px-5 py-2.5 font-medium hover:bg-white/10 transition"
               >
-                Explore the apps
-              </a>
+                Downloads
+              </Link>
               <a href={GITHUB_URL} target="_blank" rel="noreferrer" className="inline-flex items-center px-2 py-2.5 font-medium hover:underline">
                 View on GitHub
               </a>

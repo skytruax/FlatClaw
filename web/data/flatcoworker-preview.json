@@ -1,26 +1,26 @@
 {
-  "tag": "v0.4.8",
-  "version": "0.1.0",
+  "tag": "v0.4.9",
+  "version": "0.2.0",
   "files": [
     {
-      "file": "FlatCoworker-0.1.0-unsigned.1-windows-x64.zip",
-      "bytes": 159029185,
-      "sha256": "e858bc00b725bbf9364d4cdefd69f9d87f321a3fa78b8da52467208cd9f49403"
+      "file": "FlatCoworker-0.2.0-unsigned.1-windows-x64.zip",
+      "bytes": 159038599,
+      "sha256": "7c1243cf72a3e13aa258b7530f463daff41c92a63ae0fb58e78c95d548e31659"
     },
     {
-      "file": "FlatCoworker-0.1.0-unsigned.1-windows-arm64.zip",
-      "bytes": 151465948,
-      "sha256": "d7a72a528f44089233463d79e5dd41dcfe49dd51518055732bb2ec36e72d60bf"
+      "file": "FlatCoworker-0.2.0-unsigned.1-windows-arm64.zip",
+      "bytes": 156790595,
+      "sha256": "b762146f68e944cb8b5f6380a1b5f0116870263bdef1f203f0f6ad60616f0706"
     },
     {
-      "file": "FlatCoworker-0.1.0-unsigned.1-macos-arm64.zip",
-      "bytes": 117746371,
-      "sha256": "3f2386eb7f85b0347664c465bb06129c1e7f3405c965fa21a7e7589d101d3dcf"
+      "file": "FlatCoworker-0.2.0-unsigned.1-macos-arm64.zip",
+      "bytes": 117772366,
+      "sha256": "9b4d679501c8daeba3d13f60fff8270025d970f364934f23ff6f72b789909cf9"
     },
     {
-      "file": "FlatCoworker-0.1.0-unsigned.1-macos-x64.zip",
-      "bytes": 121903392,
-      "sha256": "e053a5d1424a337266e595388e123338388ac79256f342473940b803567a07a0"
+      "file": "FlatCoworker-0.2.0-unsigned.1-macos-x64.zip",
+      "bytes": 121929387,
+      "sha256": "7986d09bf8f78b70c8a42934a514ebd54d9021adbd8c1ddf1a0af6981d6e56df"
     }
   ]
 }

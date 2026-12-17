@@ -9,24 +9,25 @@ import { Roadmap } from "@/components/Roadmap";
 import { CloudGrid } from "@/components/CloudGrid";
 import { PlatformCapabilities } from "@/components/PlatformCapabilities";
 import { EstimatingDeepDive } from "@/components/EstimatingDeepDive";
+import { desktop, extension } from "@/lib/downloads";
 import { GITHUB_URL, GHCR_INFERENCE_URL, SCHEDULE_DEMO_URL } from "@/lib/site";
 
 const apps = [
   {
-    href: "/flatcode",
+    href: "/flatcode/#download",
     screen: "work",
     status: "VS Code extension · Standalone preview",
-    name: "FlatCode",
+    name: `FlatCode ${extension.version}`,
     body: "A thin layer on Kilo Code. Review edits and run tests using your own provider today. With managed access, choose FlatClaw once for your company’s models and MCP tools.",
-    action: "Explore FlatCode and download the VSIX",
+    action: "Download VSIX for Windows, macOS or Linux",
   },
   {
-    href: "/flatcoworker",
+    href: desktop ? "/flatcoworker/#download" : "/flatcoworker/",
     screen: "coworker",
-    status: "Desktop app · Preview",
-    name: "FlatCoworker",
-    body: "Compare two bids, draft a note to the supplier and see how a revised quote changes the decision. Try the Oak Hall example offline, without signing in.",
-    action: "Get the FlatCoworker preview",
+    status: desktop?.unsigned ? "Desktop app · Unsigned preview" : "Desktop app · Preview",
+    name: desktop ? `FlatCoworker ${desktop.version}` : "FlatCoworker",
+    body: "Start a blank chat and attach your own files. Connect to Synthetic, OpenAI or another compatible provider, or choose FlatClaw for shared workspaces.",
+    action: desktop ? "Download for Windows or macOS" : "Explore FlatCoworker",
   },
 ] as const;
 
@@ -39,7 +40,7 @@ export default function HomePage() {
         id="apps"
         eyebrow="FlatClaw apps"
         title="In VS Code or on your desktop"
-        lede="In the managed access preview, your administrator sets up credentials and chooses the models and tools each person can use. Both apps use the same connections as your FlatClaw agent."
+        lede="Use your own model provider in either app. For managed access, your administrator chooses the models, workspaces and tools each person can use."
         variant="soft"
       >
         <div className="grid gap-6 md:grid-cols-2">
@@ -63,8 +64,8 @@ export default function HomePage() {
           ))}
         </div>
         <p className="mt-6 text-sm leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
-          <Link href="/flatcode/#flatclaw" className="font-semibold text-[hsl(var(--brand-accent-deep))] underline underline-offset-4">
-            The managed model and MCP gateway
+          <Link href="/gateway/" className="font-semibold text-[hsl(var(--brand-accent-deep))] underline underline-offset-4">
+            FlatClaw Gateway
           </Link>{" "}
           is required for connected workspaces. The public server does not yet include it.
         </p>
@@ -159,7 +160,7 @@ export default function HomePage() {
           <>
             This diagram shows a browser session with a FlatClaw agent and a model
             running in your own tenancy. For FlatCode and FlatCoworker, the{" "}
-            <Link href="/flatcode/#flatclaw" className="text-[hsl(var(--brand-accent-deep))] underline underline-offset-4">
+            <Link href="/gateway/#data" className="text-[hsl(var(--brand-accent-deep))] underline underline-offset-4">
               managed access preview
             </Link>{" "}
             takes a different path: the Portal sends model requests directly to

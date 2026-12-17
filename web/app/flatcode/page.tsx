@@ -17,19 +17,18 @@ import {
 import { AppHero, AppScreenshot, ProductArt } from "@/components/AppPreview";
 import { Section } from "@/components/Section";
 import { GITHUB_URL } from "@/lib/site";
-import flatcode from "@/data/flatcode.json";
+import { extension as flatcode, fileSize, pycharm } from "@/lib/downloads";
 
 const SOURCE = `${GITHUB_URL}/tree/main/flatcode`;
-const ASSETS = `${GITHUB_URL}/releases/download/${flatcode.release}`;
 
 export const metadata: Metadata = {
-  title: "FlatCode, the coding agent for VS Code",
+  title: "FlatCode for VS Code and PyCharm",
   description:
-    "Download FlatCode for VS Code, built on Kilo Code. Use your own provider today or explore the development preview of FlatClaw’s managed models and MCP tools.",
+    "Download FlatCode for VS Code or the PyCharm plugin for Apple silicon Macs. Connect your own model provider and review edits in your project.",
   alternates: { canonical: "https://flatclaw.org/flatcode/" },
-  openGraph: { title: "FlatCode for VS Code", url: "/flatcode/", siteName: "FlatClaw", type: "website",
+  openGraph: { title: "FlatCode for VS Code and PyCharm", url: "/flatcode/", siteName: "FlatClaw", type: "website",
     description: "Review changes and run tests with a coding agent built on Kilo Code." },
-  twitter: { card: "summary_large_image", title: "FlatCode for VS Code" },
+  twitter: { card: "summary_large_image", title: "FlatCode for VS Code and PyCharm" },
 };
 
 const SYSTEMS = [
@@ -109,7 +108,8 @@ const DATA = [
 ];
 
 const PLACES: Array<[string, string]> = [
-  ["Sessions of all projects", "sessions.db in VS Code's storage for the extension, globalStorage/flatclaw.flatcode/"],
+  ["VS Code sessions", "sessions.db in VS Code's storage for the extension, globalStorage/flatclaw.flatcode/"],
+  ["PyCharm sessions", "~/.local/share/flatcode/pycharm.db"],
   ["Settings, commands, agents and skills for every project", "~/.config/flatcode/"],
   ["Settings and instructions of one project", "kilo.json or .kilo/, AGENTS.md and CLAUDE.md in the project"],
   ["Keys for providers you connect yourself", "~/.local/share/flatcode/auth.json"],
@@ -117,15 +117,13 @@ const PLACES: Array<[string, string]> = [
   ["Logs", "~/.local/share/flatcode/log/"],
 ];
 
-const size = (bytes: number) => `${Math.round(bytes / 1048576)} MB`;
-
 export default function FlatCodePage() {
   return (
     <>
       <AppHero
         eyebrow={`FlatCode ${flatcode.version} · Preview · Open source`}
-        title={<>FlatCode, the coding agent for VS&nbsp;Code.</>}
-        lede="FlatCode is a thin layer on Kilo Code. You get its file comparisons, terminal and Agent Manager. Use your own provider today, or choose FlatClaw once for company models and MCP tools in the development preview."
+        title={<>FlatCode for VS&nbsp;Code and PyCharm.</>}
+        lede="Ask about your project, review edits and run tests with your own model provider. FlatCode builds on Kilo Code. The VS Code extension also includes Agent Manager and a preview of managed access through FlatClaw."
         screen="work"
       >
         <div className="mt-8 flex flex-wrap gap-3 text-sm sm:text-base">
@@ -134,7 +132,11 @@ export default function FlatCodePage() {
             className="inline-flex items-center gap-2 rounded-md bg-[hsl(var(--brand-accent))] px-4 sm:px-5 py-2.5 font-semibold hover:brightness-110 transition"
           >
             <Download className="w-4 h-4" aria-hidden="true" />
-            Download VSIX
+            VS Code · VSIX {flatcode.version}
+          </a>
+          <a href="#pycharm" className="inline-flex items-center gap-2 rounded-md ring-1 ring-white/30 px-4 sm:px-5 py-2.5 font-medium hover:bg-white/10 transition">
+            <Download className="w-4 h-4" aria-hidden="true" />
+            PyCharm · Mac
           </a>
           <a
             href="#flatclaw"
@@ -151,7 +153,7 @@ export default function FlatCodePage() {
       <Section
         id="download"
         eyebrow="Download · Standalone preview"
-        title="Use FlatCode with your own provider"
+        title="FlatCode for VS Code"
         lede={
           <>
             Version {flatcode.version}, released {flatcode.released}, for VS Code {flatcode.vscode} or newer. Connect
@@ -175,7 +177,8 @@ export default function FlatCodePage() {
                   .map((f) => (
                     <li key={f.file}>
                       <a
-                        href={`${ASSETS}/${f.file}`}
+                        href={`${flatcode.assets}/${f.file}`}
+                        aria-label={`Download FlatCode ${flatcode.version} VSIX for ${s.name}, ${f.label}, ${fileSize(f.bytes)}`}
                         className={
                           "flex items-center justify-between gap-3 rounded-md px-4 py-2.5 text-sm transition " +
                           (f.main
@@ -188,7 +191,7 @@ export default function FlatCodePage() {
                           {f.label}
                         </span>
                         <span className={"font-normal tabular-nums whitespace-nowrap " + (f.main ? "text-white/85" : "text-[hsl(var(--fc-fg-secondary))]")}>
-                          {size(f.bytes)}
+                          {fileSize(f.bytes)}
                         </span>
                       </a>
                     </li>
@@ -200,11 +203,11 @@ export default function FlatCodePage() {
         </div>
         <p className="mt-6 text-sm leading-relaxed text-[hsl(var(--fc-fg-secondary))] max-w-3xl">
           The files are attached to{" "}
-          <a className="text-[hsl(var(--brand-accent-deep))] underline" href={`${GITHUB_URL}/releases/tag/${flatcode.release}`} target="_blank" rel="noreferrer">
+          <a className="text-[hsl(var(--brand-accent-deep))] underline" href={flatcode.notes} target="_blank" rel="noreferrer">
             release {flatcode.release} on GitHub
           </a>
           , with their{" "}
-          <a className="text-[hsl(var(--brand-accent-deep))] underline" href={`${ASSETS}/SHA256SUMS`}>
+          <a className="text-[hsl(var(--brand-accent-deep))] underline" href={`${flatcode.assets}/SHA256SUMS`}>
             SHA-256 checksums
           </a>
           . All of them are built from source with the scripts in the{" "}
@@ -214,7 +217,7 @@ export default function FlatCodePage() {
           .
         </p>
 
-        <ol className="mt-12 grid gap-6 md:grid-cols-3">
+        <ol id="install" className="mt-12 scroll-mt-24 grid gap-6 md:grid-cols-3">
           {STEPS.map((s, i) => (
             <li key={s.title}>
               <div className="w-9 h-9 rounded-full bg-[hsl(var(--brand-primary))] text-white flex items-center justify-center text-sm font-bold">
@@ -225,6 +228,33 @@ export default function FlatCodePage() {
             </li>
           ))}
         </ol>
+        <section id="pycharm" className="mt-12 scroll-mt-24 rounded-xl bg-[hsl(var(--fc-bg-surface))] p-6 shadow-sm ring-1 ring-[hsl(var(--fc-bg-tertiary))] sm:p-8">
+          <div className="flex flex-wrap items-start justify-between gap-5">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-widest text-[hsl(var(--brand-accent-deep))]">Mac · Apple silicon (M1 or newer)</p>
+              <h2 className="mt-2 text-2xl font-bold tracking-tight">FlatCode for PyCharm</h2>
+              <p className="mt-2 text-sm text-[hsl(var(--fc-fg-secondary))]">Plugin {pycharm.version} · FlatCode engine {pycharm.engine} · PyCharm {pycharm.requires} or newer</p>
+            </div>
+            <a href={pycharm.url} className="inline-flex items-center gap-2 rounded-md bg-[hsl(var(--brand-accent-deep))] px-4 py-3 text-sm font-semibold text-white hover:brightness-110">
+              <Download className="h-4 w-4" aria-hidden="true" /> Download PyCharm ZIP · {fileSize(pycharm.bytes)}
+            </a>
+          </div>
+          <p className="mt-5 max-w-3xl leading-relaxed">Chat about a project, attach selected code and review actions in the FlatCode tool window. This preview uses your own provider and keeps PyCharm chats on your Mac.</p>
+          <ol className="mt-4 list-decimal space-y-2 pl-5 text-sm leading-relaxed">
+            <li>Keep the ZIP intact. In PyCharm, open <b>Settings → Plugins</b>.</li>
+            <li>Click the gear, choose <b>Install Plugin from Disk…</b> and select the ZIP. Restart if prompted.</li>
+            <li>Open a trusted project, then <b>View → Tool Windows → FlatCode</b>. Click <b>Connect</b> to sign in with ChatGPT or enter a provider API key, then select a model.</li>
+          </ol>
+          <p className="mt-4 text-sm leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
+            Direct download only, not on JetBrains Marketplace. The preview is not notarized. If macOS blocks it, keep your security settings in place.{" "}
+            <a href={`${pycharm.url}.sha256`} className="text-[hsl(var(--brand-accent-deep))] underline">SHA-256 checksum</a>
+          </p>
+          <details className="mt-2 text-sm text-[hsl(var(--fc-fg-secondary))]">
+            <summary className="cursor-pointer">Verify the ZIP on your Mac</summary>
+            <p className="my-2">Run <code className="break-all">shasum -a 256 ~/Downloads/{pycharm.file}</code> in Terminal. The result should start with:</p>
+            <code className="break-all">{pycharm.sha256}</code>
+          </details>
+        </section>
         <div className="mt-10">
           <AppScreenshot screen="providers" />
         </div>
@@ -232,7 +262,7 @@ export default function FlatCodePage() {
 
       <Section
         id="flatclaw"
-        eyebrow="Managed access · Development preview"
+        eyebrow="VS Code · Managed access · Development preview"
         title="Choose FlatClaw once for models and tools"
         lede={
           <>
@@ -243,7 +273,8 @@ export default function FlatCodePage() {
         variant="dark"
       >
         <p className="border-l-2 border-[hsl(var(--brand-accent))] pl-4 text-sm leading-relaxed text-white/90">
-          <strong>A newer Portal is required.</strong> FlatClaw v0.4.7 and v0.4.8 do not include the managed API.
+          <strong>A newer Portal is required.</strong> The public server does not yet include the managed API.{" "}
+          <Link href="/gateway/" className="font-semibold text-sky-200 underline underline-offset-4">Tour the Gateway and try its policy simulator.</Link>
         </p>
         <div className="mt-8 grid items-center gap-8 lg:grid-cols-[2fr_3fr] lg:gap-12">
           <div className="space-y-6">
@@ -298,7 +329,7 @@ export default function FlatCodePage() {
 
       <Section
         id="does"
-        eyebrow="Features"
+        eyebrow="VS Code features"
         title="What FlatCode inherits from Kilo Code"
         lede="Each FlatCode build starts from a specific Kilo Code release. We keep the editor panel and agent engine, leave out Kilo’s account and cloud services, and add the FlatClaw provider."
         variant="soft"
@@ -370,8 +401,8 @@ export default function FlatCodePage() {
             ["Can I use it beside Kilo Code?", "Yes. Each has its own icon, sessions, settings and keys. They share only the files of a project, so a project set up for one works in the other."],
             ["How do I turn on project memory?", "Memory starts off for each project. Use /memory on, then /memory remember followed by a project fact. Check /memory show in a new chat. Notes stay on this machine and can be included in requests to your model."],
             ["How do I add an MCP server?", "With your own provider, open Agent Behaviour, then MCP Servers in FlatCode settings. With managed access, ask your administrator to enable the connection in the Portal."],
-            ["Which editors does it work in?", "FlatCode is an extension for Visual Studio Code. FlatCoworker is a separate desktop app in development for people who don’t need an editor."],
-            ["How do I remove it?", "In the Extensions view, or with: code --uninstall-extension flatclaw.flatcode"],
+            ["Which editors does it work in?", `Use the VSIX for Visual Studio Code or the ZIP for PyCharm ${pycharm.requires} or newer on an Apple silicon Mac. Agent Manager and managed access are not part of the PyCharm preview.`],
+            ["How do I remove it?", "In PyCharm, open Settings → Plugins → Installed and uninstall FlatCode. In VS Code, use the Extensions view or run code --uninstall-extension flatclaw.flatcode."],
           ].map(([q, a]) => (
             <div key={q}>
               <dt className="font-semibold">{q}</dt>

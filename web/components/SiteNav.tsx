@@ -11,6 +11,8 @@ const links = [
   { href: "/use-cases", label: "Use Cases" },
   { href: "/flatcode", label: "FlatCode" },
   { href: "/flatcoworker", label: "FlatCoworker" },
+  { href: "/gateway", label: "Gateway" },
+  { href: "/downloads", label: "Downloads" },
   { href: "/services", label: "Services" },
   { href: "/#architecture", label: "Architecture" },
   { href: "/tokenomics", label: "Tokenomics" },
@@ -35,7 +37,7 @@ export function SiteNav() {
 
   return (
     <header className="sticky top-0 z-50 bg-[hsl(var(--brand-primary))] text-[hsl(var(--brand-accent-fg))] shadow-md">
-      <div className="mx-auto max-w-6xl px-5 h-[72px] flex items-center gap-4">
+      <div className="mx-auto max-w-7xl px-5 h-[72px] flex items-center gap-4">
         <Link
           href="/"
           className="flex items-center gap-2.5 shrink-0"
@@ -56,7 +58,7 @@ export function SiteNav() {
             <Link
               key={l.href}
               href={l.href}
-              className="px-2 py-2 rounded hover:bg-[hsl(var(--brand-accent))/0.18] transition"
+              className="px-1.5 py-2 rounded hover:bg-[hsl(var(--brand-accent))/0.18] transition"
             >
               {l.label}
             </Link>

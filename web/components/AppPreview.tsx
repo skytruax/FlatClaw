@@ -9,9 +9,9 @@ const illustrations = {
     link: "View the change in VS Code",
   },
   coworker: {
-    src: "/branding/flatcoworker.webp",
-    alt: "FlatCoworker compares two bids. Bid A is $8,400 lower but excludes site cleanup.",
-    link: "View the estimating workspace",
+    src: "/flatcoworker/blank.webp",
+    alt: "A blank chat with Use Synthetic and Other providers buttons.",
+    link: "View the provider options",
   },
   gateway: {
     src: "/branding/gateway.webp",
@@ -47,15 +47,15 @@ const screens = {
     alt: "The Agent Manager shows three jobs, lines changed by each and the result of one job.",
   },
   coworker: {
-    src: "/flatcode/coworker.webp",
-    width: 2400,
-    height: 1560,
-    alt: "FlatCoworker with the shared Estimating workspace and drop area on the left, comparing two CSV bids for cleanup and equipment rental.",
+    src: "/flatcoworker/blank.webp",
+    width: 2160,
+    height: 1520,
+    alt: "FlatCoworker ready to start a new chat with your chosen provider.",
   },
   gateway: {
-    src: "/flatcode/gateway.webp",
-    width: 2304,
-    height: 1544,
+    src: "/gateway/access.webp",
+    width: 2208,
+    height: 1548,
     alt: "Portal gateway settings for one person: models, OpenClaw services, shared workspaces, a weekly token limit, instructions and device keys.",
   },
 };

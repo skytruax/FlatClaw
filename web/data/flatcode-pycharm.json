@@ -1,0 +1,9 @@
+{
+  "release": "v0.4.7",
+  "version": "0.1.0",
+  "engine": "7.9.3",
+  "requires": "2025.1",
+  "file": "flatcode-pycharm-0.1.0-darwin-arm64.zip",
+  "bytes": 71698640,
+  "sha256": "cf976e5df1fc0b5459d8d3d2e3114381065e543e615be239d967e86ad5ce42bc"
+}

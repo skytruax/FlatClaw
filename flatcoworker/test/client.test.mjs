@@ -4,11 +4,54 @@ import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { credentials, Gateway } from '../main/gateway.cjs';
+import { Direct, directCredentials } from '../main/direct.cjs';
 import { Chat } from '../main/chat.cjs';
 import { keychain } from '../main/keychain.cjs';
 import { start, newKey } from './server.mjs';
 
 const input = { text: 'Check pricing', model: 'company', space: 'team', paths: ['Bid A.csv'] };
+
+test('Synthetic uses its fixed chat endpoint and never offers tools or sends device credentials', async t => {
+  const login = directCredentials({ provider: 'synthetic', model: 'syn:large:text', address: 'https://example.invalid', key: 'test-only' });
+  const api = new Direct(login);
+  const chat = new Chat(api, assert.fail, assert.fail);
+  assert(!JSON.stringify(api.view()).includes(login.key));
+  const send = { text: 'Write a brief', model: login.model, paths: [], local: [] };
+  await assert.rejects(chat.send({ ...send, space: 'team' }), /Shared files/);
+  await assert.rejects(chat.send({ ...send, paths: ['secret.txt'] }), /Only local/);
+  await assert.rejects(chat.send({ ...send, local: [{path:'large.csv',bytes:new Uint8Array(262145)}] }), /smaller file/);
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.json({ choices: [{ message: { content: 'Ready' } }] }));
+  assert.equal(await chat.send(send), 'Ready');
+  const [url, options] = request.mock.calls[0].arguments;
+  assert.equal(url, 'https://api.synthetic.new/openai/v1/chat/completions');
+  assert.deepEqual(options.headers, { authorization: 'Bearer test-only', 'content-type': 'application/json' });
+  assert.equal(options.redirect, 'error');
+  const data = JSON.parse(options.body);
+  assert.equal(data.model, login.model);
+  assert.equal(data.tools, undefined);
+  request.mock.mockImplementation(async () => Response.json({ error: login.key }, {status: 401}));
+  await assert.rejects(chat.send(send), error => /Access denied/.test(error.message) && !error.message.includes(login.key));
+});
+
+test('direct profiles validate endpoints, reject device keys and round-trip in secure storage', t => {
+  const opts = { provider: 'custom', address: 'http://127.0.0.1:11434/v1/', model: 'vendor/model:7b', key: '' };
+  assert.equal(directCredentials(opts).address, 'http://127.0.0.1:11434/v1');
+  for (const address of ['http://example.invalid', 'https://user@example.invalid/v1', 'https://example.invalid/v1?a=b', 'file:///tmp', 'https://example.invalid/v1/chat/completions']) {
+    assert.throws(() => directCredentials({ ...opts, address }));
+  }
+  assert.throws(() => directCredentials({ ...opts, key: newKey() }), /device key/);
+  assert.throws(() => directCredentials({ ...opts, provider: 'synthetic' }), /API key/);
+  const login = directCredentials({ ...opts, provider: 'openai', key: 'test-only' });
+  assert.equal(login.address, 'https://api.openai.com/v1');
+  const dir = mkdtempSync(join(tmpdir(), 'direct-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const store = keychain(join(dir,'saved'), { isEncryptionAvailable: () => true,
+    encryptString: data => Buffer.from(data), decryptString: bytes => bytes.toString() }, 'darwin');
+  store.save(login);
+  assert.deepEqual(store.load(), login);
+  store.clear();
+  assert.equal(store.load(), null);
+});
 async function connected(t, confirm = () => true) {
   const state = await start(t);
   const client = new Gateway(credentials(state.address, state.key), e => { state.refused = e.status; });

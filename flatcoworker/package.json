@@ -1,14 +1,14 @@
 {
   "name": "flatcoworker",
   "desktopName": "flatcoworker.desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "Apache-2.0",
   "private": true,
   "homepage": "https://github.com/skytruax/FlatClaw",
   "engines": {
     "node": ">=22.18"
   },
-  "description": "A desktop workspace for FlatClaw",
+  "description": "A desktop workspace for FlatClaw or your own model provider",
   "author": "FlatClaw",
   "main": "main/index.cjs",
   "scripts": {

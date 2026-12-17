@@ -36,8 +36,6 @@ function fileIcon(file) {
 }
 
 export function showSession(session) {
-  el('welcome').hidden = true;
-  el('desk').hidden = false;
   el('user').textContent = session.user;
   el('company').textContent = session.company;
   el('avatar').textContent = session.user.split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase();
@@ -68,11 +66,11 @@ export function showFiles(path, files, selected, choose, save) {
     const picked = selected.has(file.path);
     const row = node('div', `row file${picked ? ' picked' : ''}`);
     const button = node('button');
-    button.title = file.directory || !save ? `Open ${file.name}` : `${picked ? 'Remove' : 'Attach'} ${file.name}`;
+    button.title = file.directory ? `Open ${file.name}` : `${picked ? 'Remove' : 'Attach'} ${file.name}`;
     button.onclick = () => choose(file);
     button.append(fileIcon(file), node('span', 'clip', file.name));
     row.append(button);
-    if (!file.directory && save) {
+    if (!file.directory) {
       button.setAttribute('aria-pressed', String(picked));
       if (picked) button.append(icon(Check, 'check'));
       const download = node('button', 'download');
@@ -108,6 +106,7 @@ export function question(text, files) {
   attachments.append(...chips(files));
   q.append(attachments, node('p', '', text));
   el('thread').append(q);
+  return q;
 }
 
 export function answer(text, time) {
@@ -138,5 +137,5 @@ export function answer(text, time) {
 export function busy(active) {
   el('send').replaceChildren(icon(active ? Square : ArrowUp));
   el('send').title = active ? 'Stop' : 'Send message';
-  for (const id of ['prompt', 'space', 'model', 'new', 'refresh', 'attach']) el(id).disabled = active;
+  for (const id of ['prompt', 'space', 'model', 'new', 'refresh', 'attach', 'switch', 'account']) el(id).disabled = active;
 }

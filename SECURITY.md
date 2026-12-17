@@ -18,7 +18,7 @@ We aim to:
 
 **In scope:**
 
-- FlatCoworker desktop preview. The v0.4.8 ZIP files are unsigned and the Mac app is not notarized. Checksums detect file changes but do not verify publisher identity. Keep operating system protections enabled and use the offline example with sample data for evaluation.
+- FlatCoworker desktop preview. The v0.4.9 ZIP files are unsigned and the Mac app is not notarized. Checksums detect file changes but do not verify publisher identity. Keep operating system protections enabled. Use non-sensitive data for evaluation. In direct mode, chat and local attachments go to the selected provider outside the FlatClaw Gateway. Use only approved endpoints and a provider-specific key. Saving a key is optional and requires secure system storage.
 - This repository — Portal, web/, infra scripts, inference Dockerfile + entrypoint, branding assets, documentation.
 - The published GHCR image [`ghcr.io/skytruax/flatclaw-inference:latest`](https://github.com/skytruax/FlatClaw/pkgs/container/flatclaw-inference).
 

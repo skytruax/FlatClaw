@@ -115,28 +115,67 @@ td:not(:first-child), th:not(:first-child) { text-align: right; }
 .privacy svg { width: 13px; height: 13px; }
 #banner { margin-bottom: 8px; background: #fff4df; font-size: 13px; padding: 8px 12px; border-radius: 9px; color: #744811; overflow-wrap: anywhere; max-height: 20vh; overflow: auto; user-select: text; }
 #banner button { margin-left: auto; }
-#empty, #welcome { display: grid; place-items: center; text-align: center; margin: auto; gap: 12px; padding: 16px; }
+#empty { display: grid; place-items: center; text-align: center; margin: auto; gap: 12px; padding: 16px; }
 #empty p, #welcome p, #details, .hint { color: var(--muted); }
-#welcome { height: 100%; background: var(--panel); overflow: auto; }
-#connect, dialog { text-align: left; width: min(390px, 100%); padding: 30px; background: white; border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 8px 40px #1432670e; color: inherit; }
-#connect label, #connect button, #connect img { display: block; font-weight: 580; margin: 18px auto 0; }
-#connect img { margin-top: 0; margin-bottom: 10px; }
-#connect #example { width: 100%; padding: 11px; color: #125fc5; background: #eff6ff; }
-#connect #example:hover { background: #dceaff; }
-#empty p { max-width: 380px; }
-#starters { display: grid; width: min(100%, 380px); gap: 8px; margin-top: 8px; }
-#starters button { gap: 12px; text-align: left; padding: 10px 14px; }
-#starters svg { color: var(--blue); }
-#desk:not(.sample) .sample-only, .sample :is(#composer,#composer + .privacy,#account,#connections,#new,#refresh,#drop,.workspace > span:last-of-type) { display: none; }
-.sample .workspace { pointer-events: none; }
-.sample-note { padding: 18px 10px; color: var(--muted); font-size: 12px; }
-#examples { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
-#examples button { padding: 9px 12px; font-size: 13px; }
-#examples [aria-pressed=true] { background: #e7f1ff; border-color: #a2c6f8; color: #1055b6; }
-#connect input, #sign-in { width: 100%; padding: 10px 12px; border-radius: 9px; }
-#connect input { margin-top: 6px; font-weight: 400; border: 1px solid #bdcbe0; }
-#connect h1, #connect p { text-align: center; }
-#connect p { margin-top: 10px; }
+dialog { text-align: left; width: min(425px, 100%); padding: 25px; background: white; border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 8px 40px #1432670e; color: inherit; }
+#connect label, #sign-in { display: block; font-weight: 580; margin-top: 14px; }
+#connect input:not([type=checkbox]), #connect select, #sign-in { width: 100%; padding: 10px 12px; border-radius: 9px; }
+#connect input:not([type=checkbox]), #connect select { background: white; margin-top: 5px; font-weight: 400; border: 1px solid #bdcbe0; }
+#connect .remember { display: flex; align-items: center; gap: 8px; font-weight: 450; font-size: 13px; }
+#remember { margin: 0; width: 16px; height: 16px; accent-color: var(--blue); }
+#model-field { margin-top: 15px; font-size: 13px; color: #455671; }
+#model-field summary { cursor: pointer; }
+#welcome { max-height: calc(100vh - 32px); overflow-y: auto; }
+#welcome #provider-help { font-size: 14px; line-height: 1.55; }
+#welcome h2 { font-size: 20px; }
+#sign-in { margin-top: 20px; }
+#connect p:not(:empty) { margin-top: 10px; }
+#providers { display: flex; gap: 9px; flex-wrap: wrap; justify-content: center; margin: 12px 0; }
+#providers button { padding: 10px 16px; border-radius: 12px; font-weight: 550; }
+#providers .primary { box-shadow: 0 3px 8px #1051b526; }
+#other-providers { display: flex; flex-basis: 100%; justify-content: center; gap: 6px; color: #125fc5; }
+#other-providers button { font-size: 13px; padding: 7px 10px; }
+#desk:not(.blank) #providers, .blank :is(#switch, #attach, #new), :is(.direct,.blank) :is(aside, #toggle, #connections, .model) { display: none; }
+.attach-label, #keyboard-hint { display: none; }
+header { background: #22314a; color: white; border: none; }
+header button, header #new { color: white; background: transparent; border-color: #ffffff52; }
+header button:hover:not(:disabled), header #new:hover:not(:disabled) { color: white; background: #ffffff20; }
+.wordmark { display: flex; align-items: center; gap: 14px; font-size: 16px; font-weight: 590; letter-spacing: -.02em; }
+.wordmark span { border-left: 1px solid #ffffff4d; padding-left: 16px; }
+#desk:not(.blank,.direct) .wordmark span { display: none; }
+#desk:not(.blank,.direct) #title { font-size: 14px; }
+header button { flex-shrink: 0; }
+:is(.blank,.direct) .wordmark { margin-right: auto; }
+:is(.blank,.direct) header { min-height: 64px; padding: 0 28px; }
+:is(.blank,.direct) #title { display: none; }
+:is(.blank,.direct) main:has(#thread:empty) { background: radial-gradient(ellipse 70% 60% at 48% 50%, #fafcff, transparent), linear-gradient(165deg, #eaf4ff, #fff 45%, #f3f6ff); }
+:is(.blank,.direct) #messages:has(#thread:empty) { flex: 0 1 auto; margin-top: auto; padding-top: 16px; }
+:is(.blank,.direct) #messages:has(#thread:empty) + .bottom { margin-bottom: auto; padding-bottom: clamp(0px, 8vh, 88px); }
+:is(.blank,.direct) #empty { padding: 12px 16px 16px; }
+:is(.blank,.direct) h1 { font-size: clamp(30px, 3.5vw, 40px); line-height: 1.12; letter-spacing: -.02em; color: #22314a; }
+:is(.blank,.direct) #empty-help { font-size: 16px; color: #495f7b; }
+:is(.blank,.direct) #composer { background: white; padding: 18px; border-radius: 22px; box-shadow: 0 10px 30px #112b5310, 0 2px 6px #112b5308; }
+:is(.blank,.direct) #composer:focus-within { border-color: #77aaf0; box-shadow: 0 0 0 3px #1b7cf40e, 0 10px 32px #112b5310; }
+:is(.blank,.direct) #prompt { font-size: 16px; min-height: 44px; }
+:is(.blank,.direct) #keyboard-hint { display: block; margin-left: auto; margin-right: 9px; }
+:is(.blank,.direct) #send { margin-left: 0; width: 40px; height: 40px; border-radius: 14px; }
+.direct #attach { font-size: 13px; color: #355277; }
+.direct .attach-label { display: inline; }
+.direct #current-provider { max-width: 180px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.direct #switch { color: #c8edff; padding: 8px 12px; border-radius: 12px; }
+.direct.dragging #composer { border: 2px dashed var(--blue); background: #f1f7ff; }
+.direct #attached { max-height: 18vh; overflow-y: auto; }
+.direct .controls, .direct #thread { font-size: 16px; }
+#banner #edit-key { white-space: nowrap; text-decoration: underline; }
+#edit-key:not([hidden]) + button { margin-left: 0; }
+.pending { display: flex; align-items: center; gap: 9px; }
+.pending::before { content: ''; width: 14px; height: 14px; border-radius: 50%; border: 2px solid #c3d7f7; border-top-color: var(--blue); }
+@media (prefers-reduced-motion: no-preference) {
+  .pending::before { animation: thinking .9s linear infinite; }
+  @keyframes thinking { to { transform: rotate(360deg); } }
+}
+.model { min-width: 0; }
+#privacy { overflow-wrap: anywhere; }
 #connect .hint, .hint { font-size: 12px; }
 #connect #login-message { color: #a34117; font-size: 13px; }
 dialog::backdrop { background: #10213c3b; }
@@ -145,6 +184,15 @@ dialog::backdrop { background: #10213c3b; }
 #buttons button { padding: 9px 14px; margin-top: 14px; }
 .pending { color: var(--muted); font-size: 14px; }
 #files .hint { padding: 10px; }
+@media (max-width: 1180px) {
+  #desk:not(.blank,.direct) #connections .wide { display: none; }
+  #desk:not(.blank,.direct) header { gap: 6px; padding: 0 12px; }
+  #desk:not(.blank,.direct) .wordmark img { width: 172px; height: auto; }
+}
+@media (max-width: 1000px) {
+  #desk:not(.blank,.direct) #new .wide { display: none; }
+  #desk:not(.blank,.direct) #title { visibility: hidden; width: 0; }
+}
 @media (max-width: 930px) {
   header { gap: 8px; padding: 0 12px; }
   .wide { display: none; }

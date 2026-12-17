@@ -55,9 +55,10 @@ export function SiteFooter() {
           <FooterCol title="Product">
             <FooterLink href="/#what">What it is</FooterLink>
             <FooterLink href="/use-cases">Use case spotlights</FooterLink>
+            <FooterLink href="/downloads">All downloads</FooterLink>
             <FooterLink href="/flatcode">FlatCode for VS Code</FooterLink>
             <FooterLink href="/flatcoworker">FlatCoworker preview</FooterLink>
-            <FooterLink href="/flatcode/#flatclaw">Managed access</FooterLink>
+            <FooterLink href="/gateway">FlatClaw Gateway</FooterLink>
             <FooterLink href="/#architecture">Architecture</FooterLink>
             <FooterLink href="/#privacy">Data locality</FooterLink>
             <FooterLink href="/tokenomics">Tokenomics</FooterLink>

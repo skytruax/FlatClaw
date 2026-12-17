@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const { credentials, Message } = require('./gateway.cjs');
+const { directCredentials } = require('./direct.cjs');
 
 // safeStorage uses Keychain, DPAPI, or the Linux desktop key store. Chromium's
 // basic_text fallback is not a secret store. Never persist on that backend.
@@ -15,10 +16,10 @@ function keychain(file, storage, platform = process.platform) {
       if (!fs.existsSync(file)) return null;
       try {
         if (!available()) throw new Error('locked');
-        const { address, key, device } = JSON.parse(storage.decryptString(fs.readFileSync(file)));
-        return credentials(address, key, device);
+        const saved = JSON.parse(storage.decryptString(fs.readFileSync(file)));
+        return saved.provider ? directCredentials(saved) : credentials(saved.address, saved.key, saved.device);
       } catch {
-        throw new Message('Could not unlock the saved key. Unlock your system keychain or forget this device key.');
+        throw new Message('Could not unlock the saved key. Unlock your system keychain or forget the saved connection.');
       }
     },
     save(login) {

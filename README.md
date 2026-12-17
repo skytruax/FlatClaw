@@ -34,9 +34,15 @@ FlatClaw is the same product shape, built out of open-source components, running
 
 ## FlatCoworker: work with documents on your desktop
 
-[Download FlatCoworker 0.1.0](https://flatclaw.org/flatcoworker/#download) for Windows (x64 or ARM64) or macOS (Apple silicon or Intel). The [v0.4.8 prerelease](https://github.com/skytruax/FlatClaw/releases/tag/v0.4.8) has the four ZIPs and `SHA256SUMS`. **These test builds are unsigned.** Apple has not notarized the Mac app. If your system blocks the app, wait for a signed installer. Keep your security settings in place.
+[Download FlatCoworker 0.2.0](https://flatclaw.org/flatcoworker/#download) for Windows (x64 or ARM64) or macOS (Apple silicon or Intel). The [v0.4.9 prerelease](https://github.com/skytruax/FlatClaw/releases/tag/v0.4.9) has the four ZIPs and `SHA256SUMS`. **These test builds are unsigned.** Apple has not notarized the Mac app. If your system blocks the app, wait for a signed installer. Keep your security settings in place.
 
-Extract the whole ZIP, open FlatCoworker and choose **Explore the Oak Hall example**. Compare two bids, draft a supplier note and review the revised quote. The example uses sample files and prewritten answers offline. Working with your own files requires a device key and a Portal with managed access. The public server does not yet provide that API.
+On Windows, right-click the ZIP, choose **Extract All** and open `FlatCoworker.exe` inside the extracted folder. On macOS, double-click the ZIP and open FlatCoworker. You start with a blank chat. Choose one of these connections:
+
+- **Use Synthetic**: paste your Synthetic API key and select **Start chatting**. The default model is `syn:large:text`. Open **Advanced settings** only if you want another model. Your first message tests the key and model. Provider charges may apply.
+- **Other providers**: choose OpenAI or enter a compatible Chat Completions base URL, model ID and API key if required. Use HTTPS, or HTTP for a local server on this computer. Do not include `/chat/completions` in the base URL.
+- **Other providers > FlatClaw**: enter a Portal address and device key for shared files and tools. This requires the [managed Gateway preview](https://flatclaw.org/gateway/), which the public server does not yet include.
+
+Direct chat accepts up to five local TXT, CSV, TSV, JSON or Markdown files per message, up to 256 KB each. The selected provider receives the messages and attached content when you send. Switching providers clears the current chat, draft, attachments and saved key. Failed requests are never sent to another service automatically.
 
 To build from source with Node 24, run `npm ci`, `npm test` and `npm run pack -- --publish never` in [`flatcoworker/`](flatcoworker/). The build fetches the pinned Kilo Code libraries. The app has no editor, terminal or worktrees.
 
@@ -81,7 +87,9 @@ The [cloud partners page](https://flatclaw.org/partners) has the detail per lane
 
 ---
 
-## v0.4.8 prerelease scope
+## v0.4.9 prerelease scope
+
+**v0.4.9 adds provider choice to FlatCoworker.** The desktop app works without a FlatClaw account. The server runtime, OpenClaw pin and FlatCode downloads have not changed.
 
 **v0.4.8 adds FlatCoworker** as a separate desktop preview. The server runtime, OpenClaw pin and FlatCode downloads are unchanged from v0.4.7.
 
@@ -103,7 +111,7 @@ v0.1.0 shipped the architecture and the published inference image; v0.2.0 made i
 - **Control-plane build.** [`infra/control/`](infra/control/) builds the Portal, the OpenClaw gateway and every MCP server in the repository into one image. The MCP servers are discovered at build time, so adding one means adding a folder and its plugin file, with no list to edit. The scripts in [`infra/scripts/`](infra/scripts/) build and roll out a commit and start and stop the model server inside the project's network, all from one tenant file.
 - Apache 2.0 license, OSI-approved.
 
-**Not in v0.4.8: see [Roadmap](#roadmap)**
+**Not in v0.4.9: see [Roadmap](#roadmap)**
 - **Rule books as files and approvals by role** — the pattern proven on a customer-service agent this quarter (limits and escalation rules the business edits, applied as code; decisions written back to the system of record) generalized to every connector, with approvers routed by role (v0.5).
 - **More first-party connectors** — commerce and CRM, estimating from drawings — through the plugin contract, and the contract documented for partners (v0.5). The approval queue extended to the mailbox and cPanel servers.
 - **Channels** — a chat widget on the storefront, email in and out, Slack or Teams for internal agents (v0.5); **scheduled agents and reports** (v0.5); **model classes per tenant** (v0.5).
@@ -119,7 +127,7 @@ A complete platform, not a framework. Every component is included and pre-integr
 | Component | What it is |
 |---|---|
 | **FlatClaw Portal** | Next.js 16 + React 19 product surface — chat, agent fleet, approvals, cron scheduling, skills management, SSE-streamed tool use, plus FlatClaw-specific Docs and Memory panels and an Admin panel for owner-only RBAC management. |
-| **FlatCoworker** *(preview)* | A desktop app for team documents. The offline example needs no account. Connected workspaces require a compatible Portal. |
+| **FlatCoworker** *(preview)* | A desktop app for documents. Use your own API provider or connect to a compatible Portal for managed workspaces. |
 | **FlatCode** *(preview)* | The coding agent for VS Code. Works on the developer's computer with any model provider, an inference service of your own included. Managed by the Portal from v0.5. |
 | **OpenClaw runtime** | Self-hosted agent loop. Session management, tool use, multi-step planning, cron, approval gates, sandboxed tool execution. Enforces RBAC at every tool call. |
 | **Inference service** | Patched SGLang serving the tenant's models inside its tenancy, in four classes. Small and mid: a specialist model on one L4-class or L40S-class GPU. Flagship: Gemma 4 31B Dense on one NVIDIA H100-class GPU (80 GB, sm_90, native FP8) at its native 256K context. Frontier: Amazon Ergo, a 1.1-trillion-parameter mixture of experts across eight H200-class or B200-class GPUs at 1M context. Model weights live on a tenancy-local volume served internally by the weights-server pod and are fetched at boot. |
@@ -296,7 +304,7 @@ It is the SGLang base plus a single `entrypoint.sh` layer, built registry-to-reg
 | [`portal/`](portal/) | FlatClaw Portal — Next.js 16 + React 19 admin + user surface, chat + fleet + approvals + cron + MCP services + Docs + Memory. |
 | [`mcp/public/`](mcp/public/) | First-party Model Context Protocol servers — `google`, `jira`, `caldav` (the mailbox server) and `cpanel` (third-party code under the ISC license, see its `VENDORED.md`). One self-contained package per service; per-user, per-`(tenant, user, service)` credentials. Private add-on services live in `mcp/private/` (gitignored) and self-register through the same plugin contract. |
 | [`flatcode/`](flatcode/) | FlatCode, the coding agent for VS Code: the thin layer on Kilo Code, the build from source for eight platforms, the tests in a real VS Code, and the design of the FlatClaw side ([architecture](flatcode/ARCHITECTURE.md), [contract](flatcode/CONTRACT.md)). |
-| [`flatcoworker/`](flatcoworker/) | Desktop workspace, sample bid comparison, packaging scripts and tests. |
+| [`flatcoworker/`](flatcoworker/) | Desktop workspace, direct providers, managed connections, packaging scripts and tests. |
 | [`web/`](web/) | flatclaw.org informational site — Next.js static export. `web/data/builds.json` is the source of the [Build recipes](https://flatclaw.org/builds/) section; `web/scripts/price-watch.mjs` reads the Newegg prices it links, `web/scripts/build-sheets.mjs` renders the PDF build sheets. |
 | [`infra/inference/`](infra/inference/) | Inference service — Dockerfile (SGLang base), entrypoint, the reference-lane (Northflank) service manifest, and the stager-job recipe for one-time per-tenant weight staging onto the weights volume. |
 | [`infra/scripts/`](infra/scripts/) | Inference and tenant lifecycle: `provision-tenant.sh` (a tenant from a tenant file), `control-deploy.sh`, `inference-up.sh` / `inference-down.sh` (a tenant's model server, with no public port), `prod-up.sh` / `prod-down.sh` (the developer lane, through a port forward) and `install-openclaw.sh`. `destroy-tenant.sh` is a stub (see Roadmap). |
@@ -310,7 +318,7 @@ It is the SGLang base plus a single `entrypoint.sh` layer, built registry-to-reg
 
 Every release ships with end-to-end tests for the features in scope. Tests grow as features land, never the other way around — silent hangs and feature claims without verification are release blockers.
 
-**v0.4.8 desktop checks:** Linux tests cover the offline example, a connected test workspace, attachment selection and approval prompts. The four ZIPs have matching application payloads and individual checksums. Installation on macOS and Windows remains unverified.
+**v0.4.9 desktop checks:** The packaged Linux app was tested against a local compatible API and a test Portal. Tests cover blank startup, file selection, disconnection and switching providers. Provider request tests use synthetic responses rather than paid API calls. The four ZIPs have matching application payloads and individual checksums. Native installation on macOS and Windows remains unverified.
 
 **v0.4.7 verifies:**
 - FlatCode: packages for five platforms built from source at a pinned commit and checked (identity, licenses, no secrets, an engine for the right processor); 39 checks in a real VS Code on Linux without internet, among them that no address outside VS Code's own is asked for, that the agent's shell cannot find the server key, and that nothing is shared with a Kilo Code on the same computer; a new user's way and a provider of one's own on Windows (x64 and ARM), on a Mac with an Apple chip and on Linux on ARM
@@ -373,6 +381,10 @@ Every release ships with end-to-end tests for the features in scope. Tests grow 
 - **Two more connectors ship as servers.** The mailbox server (CalDAV, CardDAV, IMAP, SMTP) and the cPanel server join Google and Jira in `mcp/public/`. Their Portal plugins shipped in v0.4.0 without them. The cPanel server is third-party code under the ISC license.
 - **Four model classes, and a build for each.** Small, mid, flagship and frontier, as the Managed Service Subscription has them. The builds page carries a machine to buy and a cloud node for each class, hardware prices with the date they were read, and estimates at the on-demand list prices of Azure and AWS read from the providers' own price lists.
 - **Amazon Ergo is the frontier model.** It replaces GLM-5.2. Its weights as released are 626 GB, so the frontier footprint is eight H200-class or B200-class GPUs.
+
+### v0.4.9 (desktop prerelease)
+
+- FlatCoworker 0.2.0 opens to an empty chat with direct provider options and local text attachments. No demo content is bundled.
 
 ### v0.4.8 (desktop prerelease)
 

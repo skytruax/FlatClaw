@@ -203,4 +203,4 @@ class Gateway {
   }
 }
 
-module.exports = { credentials, Gateway, Message, MiB };
+module.exports = { credentials, Gateway, Message, MiB, readBody };

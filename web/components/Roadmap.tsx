@@ -1,9 +1,9 @@
 const milestones = [
   {
-    version: "v0.4.8",
+    version: "v0.4.9",
     status: "Desktop preview",
     points: [
-      "FlatCoworker for Windows and macOS. Try the Oak Hall example offline: compare bids, draft a supplier note and check the revised total. The preview ZIPs are unsigned.",
+      "FlatCoworker 0.2.0 opens to a blank chat on Windows and macOS. Use Synthetic, OpenAI or a compatible endpoint with local files, or connect to FlatClaw. The preview ZIPs are unsigned.",
       "FlatCode standalone preview for VS Code, built on Kilo Code. Download the extension for Windows, macOS or Linux and connect your own provider. This server release does not include the managed API.",
       "A second model for images, and the longest answer of each model, in the Portal's inference settings; long answers are shown whole, and a saved login is never sent to a new endpoint",
       "A local build with a price for the frontier class (since v0.4.6): eight 96 GB Blackwell workstation cards in one 4U server hold Amazon Ergo's 626 GB of 4-bit weights, priced part by part with the date each price was read",

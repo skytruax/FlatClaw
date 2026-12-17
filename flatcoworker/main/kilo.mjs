@@ -7,7 +7,7 @@ import { ToolRuntime } from '@opencode-ai/llm/tool-runtime';
 export { Message, ToolCallPart } from '@opencode-ai/llm/schema';
 
 // Use Kilo's canonical request and protocol, not its provider transport.
-// Only Gateway knows the destination, authentication and retry policy.
+// Each connection owns its destination, authentication and retry policy.
 export function body(id, system, messages, tools, signal) {
   const request = new LLMRequest({
     model: Model.make({ id, provider: 'flatclaw', route }),
