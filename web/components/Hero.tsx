@@ -23,67 +23,62 @@ export function Hero() {
             "radial-gradient(ellipse at top right, hsl(var(--brand-accent)/0.55), transparent 60%), radial-gradient(ellipse at bottom left, hsl(var(--brand-accent-deep)/0.45), transparent 55%)",
         }}
       />
-      <div className="relative mx-auto max-w-6xl px-5 pt-12 md:pt-24 pb-14 md:pb-28">
-        <div className="flex items-center gap-2 mb-6">
-          <Image
-            src="/branding/mark.svg"
-            alt=""
-            width={28}
-            height={28}
-            style={{ filter: "brightness(0) invert(1)" }}
-          />
-          <span className="text-xs font-semibold uppercase tracking-widest text-[hsl(var(--brand-accent))]">
-            {SITE_VERSION} · {SITE_LICENSE}
-          </span>
-        </div>
-        <h1 className="text-3xl sm:text-4xl md:text-6xl font-bold tracking-tight leading-[1.1] md:leading-[1.05] max-w-4xl">
-          The open-source{" "}
-          <span className="text-[hsl(var(--brand-accent))]">Private AI Platform</span>.
-        </h1>
-        <p className="mt-5 md:mt-6 text-base md:text-xl max-w-3xl leading-relaxed text-[hsl(var(--brand-accent-fg))/0.9]">
-          FlatClaw runs AI agents on infrastructure you own. Teams use it to
-          count takeoffs from drawing sets, price and forecast across several
-          ERPs, answer their phone lines, read incoming documents, search their
-          own records within the access rules they already have, and hold any
-          consequential action until a person approves it. The model runs on a
-          GPU inside a tenancy you own on Azure, AWS, Google Cloud, Northflank
-          or your own hardware. Every action is logged, and a packet capture on
-          the tenancy&apos;s egress shows that nothing leaves it.
-        </p>
-        <div className="mt-8 md:mt-9 flex flex-wrap gap-3">
-          <a
-            href={SCHEDULE_DEMO_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-2 rounded-md bg-[hsl(var(--brand-accent))] text-[hsl(var(--brand-accent-fg))] px-5 py-2.5 font-semibold hover:brightness-110 transition"
-          >
-            Schedule a demo
-          </a>
-          <a
-            href={GITHUB_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-2 rounded-md ring-1 ring-[hsl(var(--brand-accent-fg))/0.3] px-5 py-2.5 font-medium hover:bg-[hsl(var(--brand-accent-fg))/0.08] transition"
-          >
-            View on GitHub
-          </a>
-          <Link
-            href="/use-cases"
-            className="inline-flex items-center gap-2 rounded-md ring-1 ring-[hsl(var(--brand-accent-fg))/0.3] px-5 py-2.5 font-medium hover:bg-[hsl(var(--brand-accent-fg))/0.08] transition"
-          >
-            See what it runs
-          </Link>
+      <div className="relative mx-auto max-w-6xl px-5 py-12 md:py-20">
+        <div className="grid items-center gap-10 lg:grid-cols-2">
+          <div>
+            <div className="flex items-center gap-2 mb-6">
+              <Image
+                src="/branding/mark.svg"
+                alt=""
+                width={28}
+                height={28}
+                style={{ filter: "brightness(0) invert(1)" }}
+              />
+              <span className="text-xs font-semibold uppercase tracking-widest text-[hsl(var(--brand-accent))]">
+                {SITE_VERSION} · {SITE_LICENSE}
+              </span>
+            </div>
+            <h1 className="text-3xl sm:text-4xl md:text-5xl xl:text-[3.5rem] font-bold tracking-tight leading-[1.1]">
+              The open-source{" "}
+              <span className="block text-[hsl(var(--brand-accent))]">Private AI Platform.</span>
+            </h1>
+            <p className="mt-5 md:mt-6 text-base md:text-lg max-w-3xl leading-relaxed text-white/90">
+              FlatClaw runs AI agents on infrastructure you own. Manage models,
+              tools and credentials in the Portal. Explore FlatCode for developers
+              and the FlatCoworker desktop preview for teams working with files,
+              estimates and quotes.
+            </p>
+            <div className="mt-8 md:mt-9 flex flex-wrap gap-3 text-sm sm:text-base">
+              <a
+                href={SCHEDULE_DEMO_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center rounded-md bg-[hsl(var(--brand-accent))] px-5 py-2.5 font-semibold hover:brightness-110 transition"
+              >
+                Schedule a demo
+              </a>
+              <a
+                href="#apps"
+                className="inline-flex items-center rounded-md ring-1 ring-white/30 px-5 py-2.5 font-medium hover:bg-white/10 transition"
+              >
+                Explore the apps
+              </a>
+              <a href={GITHUB_URL} target="_blank" rel="noreferrer" className="inline-flex items-center px-2 py-2.5 font-medium hover:underline">
+                View on GitHub
+              </a>
+            </div>
+          </div>
+
+          {/* Demo video — poster cover, plays on click; no autoplay. */}
+          <div className="rounded-2xl overflow-hidden ring-1 ring-[hsl(var(--brand-accent))/0.35] shadow-2xl bg-black/40">
+            <DemoVideo src={DEMO_VIDEO_URL} poster={DEMO_POSTER_URL} />
+          </div>
         </div>
 
-        {/* Demo video — poster cover, plays on click; no autoplay. */}
-        <div className="mt-10 md:mt-12 rounded-2xl overflow-hidden ring-1 ring-[hsl(var(--brand-accent))/0.35] shadow-2xl bg-black/40 max-w-4xl">
-          <DemoVideo src={DEMO_VIDEO_URL} poster={DEMO_POSTER_URL} />
-        </div>
-
-        <dl className="mt-10 md:mt-12 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-5 sm:gap-4 max-w-3xl">
-          <Stat label="GPU per tenant" value="1× H100-class" sub="80 GB · native FP8 · in your tenancy" />
+        <dl className="mt-10 md:mt-12 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-5 sm:gap-4">
+          <Stat label="Flagship GPU" value="1× H100-class" sub="80 GB · native FP8 · in your tenancy" />
           <Stat label="License" value="Apache 2.0" sub="OSI-approved · patent grant" />
-          <Stat label="Vendor egress" value="0 bytes" sub="provable with tcpdump" />
+          <Stat label="Deployment" value="Single tenant" sub="Your cloud account or your hardware" />
         </dl>
 
         {/* Cloud strip — white logos on the navy ground */}

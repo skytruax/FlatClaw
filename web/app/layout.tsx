@@ -13,18 +13,19 @@ const mono = JetBrains_Mono({
   variable: "--font-mono",
 });
 
+const description =
+  "Run AI agents on infrastructure you own with FlatClaw, the open-source Private AI Platform. Explore FlatCode for VS Code and the FlatCoworker desktop preview.";
+
 export const metadata: Metadata = {
   metadataBase: new URL("https://flatclaw.org"),
   title: {
     default: "FlatClaw — the open-source Private AI Platform",
     template: "%s · FlatClaw",
   },
-  description:
-    "FlatClaw is the open-source Private AI Platform: estimating from drawings and job history, voice agents, document intake, consolidated reporting, governed knowledge search, approval-gated operations and content, running entirely inside infrastructure the customer owns, on Azure, AWS, Google Cloud, Northflank, or their own hardware. Open source, single-tenant, no vendor egress.",
+  description,
   openGraph: {
     title: "FlatClaw — the open-source Private AI Platform",
-    description:
-      "The Private AI Platform you own. The capabilities of the frontier-lab products, none of the data egress. Apache 2.0.",
+    description,
     url: "https://flatclaw.org",
     siteName: "FlatClaw",
     type: "website",
@@ -32,8 +33,7 @@ export const metadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     title: "FlatClaw — the open-source Private AI Platform",
-    description:
-      "The Private AI Platform you own. The capabilities of the frontier-lab products, none of the data egress. Apache 2.0.",
+    description,
   },
 };
 

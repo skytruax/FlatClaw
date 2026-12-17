@@ -1,9 +1,10 @@
 const milestones = [
   {
-    version: "v0.4.7",
-    status: "This release",
+    version: "v0.4.8",
+    status: "Desktop preview",
     points: [
-      "FlatCode, the coding agent for VS Code, as a preview: it reads and changes the files of a project, runs commands and shows every step, with any model provider or a server of your own. Downloads for Windows, macOS and Linux are on the FlatCode page",
+      "FlatCoworker for Windows and macOS. Try the Oak Hall example offline: compare bids, draft a supplier note and check the revised total. The preview ZIPs are unsigned.",
+      "FlatCode standalone preview for VS Code, built on Kilo Code. Download the extension for Windows, macOS or Linux and connect your own provider. This server release does not include the managed API.",
       "A second model for images, and the longest answer of each model, in the Portal's inference settings; long answers are shown whole, and a saved login is never sent to a new endpoint",
       "A local build with a price for the frontier class (since v0.4.6): eight 96 GB Blackwell workstation cards in one 4U server hold Amazon Ergo's 626 GB of 4-bit weights, priced part by part with the date each price was read",
       "Tokenomics for all four model classes (since v0.4.5): the cost per million output tokens on the small, mid, flagship and frontier classes, each from a published throughput figure named with its source, and Amazon Ergo charted beside Claude, Kimi and GLM on nine public benchmarks",
@@ -32,7 +33,7 @@ const milestones = [
       "First-party connectors through the plugin contract — commerce and CRM (Shopify, Dynamics 365) and estimating from marked-up drawings, alongside Google, Jira, the mailbox server and cPanel, which ship today; approvals extended to those two; the contract documented so partners ship their own",
       "Channels — the agent where the customer already is: a chat widget on the storefront running the same rule book, email in and out, Slack or Teams for internal agents; every channel ends in the same case record",
       "Scheduled agents and reports — daily and weekly digests, the report that writes itself across several ERPs, exceptions raised to a person",
-      "FlatCode managed by FlatClaw: one administrator sets the models, connections, rules and limits of each person's coding agent, keys and credentials stay on the server, and what would be sent, shared or deleted in another system waits for approval",
+      "Managed model and MCP gateway in development for FlatCode and the separate FlatCoworker desktop preview. Administrators choose each person’s models and tools in the Portal, reusing the connections that their FlatClaw agent already has.",
       "Model classes per tenant: small, mid, flagship (one H100-class card) and frontier (eight GPUs, a mixture-of-experts model) on the same platform, chosen per job and swappable without touching agents; a build sheet for each class on the Builds page",
     ],
   },

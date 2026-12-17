@@ -19,6 +19,7 @@ const ROUTES: Array<{
   { path: "", changeFrequency: "weekly", priority: 1.0 },
   { path: "use-cases", changeFrequency: "weekly", priority: 0.9 },
   { path: "flatcode", changeFrequency: "weekly", priority: 0.9 },
+  { path: "flatcoworker", changeFrequency: "weekly", priority: 0.9 },
   { path: "about", changeFrequency: "monthly", priority: 0.8 },
   { path: "tokenomics", changeFrequency: "monthly", priority: 0.8 },
   { path: "services", changeFrequency: "monthly", priority: 0.8 },

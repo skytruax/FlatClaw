@@ -1,7 +1,7 @@
 // Site-wide constants. Single source of truth for version, external links, and
 // the demo-booking URL so the nav button, hero CTA, and pages stay in sync.
 
-export const SITE_VERSION = "v0.4.7";
+export const SITE_VERSION = "v0.4.8";
 export const SITE_LICENSE = "Apache 2.0";
 
 // Partnership inquiries — cloud providers, GPU platforms, implementation firms.
@@ -13,8 +13,7 @@ export const GHCR_INFERENCE_URL =
 
 // Demo video — lives in web/public/branding/, copied to /branding/ on export.
 export const DEMO_VIDEO_URL = "/branding/RawDemoFlatClaw.mp4";
-// Poster shown before the demo plays — a frame from the demo itself.
-export const DEMO_POSTER_URL = "/branding/demo-poster.jpg";
+export const DEMO_POSTER_URL = "/branding/platform-tour.webp";
 
 // "Schedule Demo" link. Interim Google Calendar event-template link: opens a
 // pre-filled "FlatClaw Demo" event with skyler@kirktechsolutions.com invited,

@@ -56,6 +56,8 @@ export function SiteFooter() {
             <FooterLink href="/#what">What it is</FooterLink>
             <FooterLink href="/use-cases">Use case spotlights</FooterLink>
             <FooterLink href="/flatcode">FlatCode for VS Code</FooterLink>
+            <FooterLink href="/flatcoworker">FlatCoworker preview</FooterLink>
+            <FooterLink href="/flatcode/#flatclaw">Managed access</FooterLink>
             <FooterLink href="/#architecture">Architecture</FooterLink>
             <FooterLink href="/#privacy">Data locality</FooterLink>
             <FooterLink href="/tokenomics">Tokenomics</FooterLink>
@@ -84,7 +86,7 @@ export function SiteFooter() {
 
       <div className="border-t border-[hsl(var(--brand-accent-fg))/0.15]">
         <div className="mx-auto max-w-6xl px-5 py-4 text-xs text-[hsl(var(--brand-accent-fg))/0.7] flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>© {new Date().getFullYear()} FlatClaw · Apache 2.0 — root and all components.</span>
+          <span>© {new Date().getFullYear()} FlatClaw · Apache 2.0. Third-party components retain their licenses.</span>
           <span>
             Inference image:{" "}
             <code className="font-mono text-[10px]">

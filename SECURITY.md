@@ -17,6 +17,8 @@ We aim to:
 ## Scope
 
 **In scope:**
+
+- FlatCoworker desktop preview. The v0.4.8 ZIP files are unsigned and the Mac app is not notarized. Checksums detect file changes but do not verify publisher identity. Keep operating system protections enabled and use the offline example with sample data for evaluation.
 - This repository — Portal, web/, infra scripts, inference Dockerfile + entrypoint, branding assets, documentation.
 - The published GHCR image [`ghcr.io/skytruax/flatclaw-inference:latest`](https://github.com/skytruax/FlatClaw/pkgs/container/flatclaw-inference).
 

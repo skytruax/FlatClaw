@@ -1,0 +1,96 @@
+import { createServer } from 'node:http';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+
+export function newKey() {
+  return `flatcode_${randomBytes(5).toString('hex')}_${randomBytes(32).toString('base64url')}`;
+}
+
+export async function start(t) {
+  const key = newKey();
+  const state = {
+    key, devices: new Set(), methods: [], requests: [], downloads: [], completions: [], calls: [],
+    files: new Map([['Bid A.csv', 'Chosen file data'], ['Schedule.txt', 'Unselected file data']]),
+    session: {
+      server: { name: 'Example Company' }, user: { name: 'Demo User' }, instructions: 'Use full sentences.',
+      config: {
+        model: 'flatclaw/company', provider: { flatclaw: { models: {
+          company: { name: 'Company model', tool_call: true },
+          images: { name: 'Images', tool_call: false, attachment: true, modalities: { input: ['text', 'image'] } },
+        } } },
+        mcp: {
+          office: { type: 'remote', url: '${FLATCODE}/mcp/office', enabled: true },
+          disabled: { type: 'remote', url: '${FLATCODE}/mcp/disabled', enabled: false },
+          external: { type: 'remote', url: 'https://invalid.example/', enabled: true },
+          local: { type: 'local', enabled: true },
+        },
+      },
+    },
+  };
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, state.address);
+    const route = url.pathname.replace(/^\/api\/flatcode\/v1/, '');
+    state.requests.push(route);
+    const respond = (body, status = 200) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+    const refuse = (status, code, message) => respond({ error: { code, message } }, status);
+    if (state.revoked || req.headers.authorization !== `Bearer ${key}`) return refuse(401, 'unknown_key', 'Invalid key');
+    state.devices.add(req.headers['x-flatcode-device']);
+    if (req.headers['x-flatcode-panel'] !== '7.9.3') return refuse(426, 'panel_too_old', 'Update');
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = Buffer.concat(chunks).toString();
+    if (route === '/session') {
+      if (state.redirect) return res.writeHead(302, { location: '/unexpected' }).end();
+      if (req.headers['if-none-match'] === '"v1"') return res.writeHead(304).end();
+      res.setHeader('etag', '"v1"');
+      return respond(state.session);
+    }
+    if (route === '/workspaces') return respond({ workspaces: [{ id: 'personal', name: 'My files' }, { id: 'team', name: 'Estimating' }] });
+    if (route === '/workspaces/personal') return respond({ files: [] });
+    if (route === '/workspaces/team') {
+      const path = url.searchParams.get('path');
+      if (req.method === 'POST') {
+        if (state.files.has(path)) return refuse(409, 'exists', 'That name is taken.');
+        if (req.headers['content-type'] !== 'application/octet-stream') return refuse(400, 'body', 'Use a raw upload.');
+        state.files.set(path, body);
+        return respond({}, 201);
+      }
+      if (url.searchParams.has('download')) {
+        state.downloads.push(path);
+        return res.end(state.files.get(path));
+      }
+      return respond({ files: [...state.files].map(([name, data]) => ({ path: name, name, directory: false, size: data.length })) });
+    }
+    if (route === '/mcp/office') {
+      const { id, method, params } = JSON.parse(body);
+      state.methods.push(method);
+      const rpc = result => respond({ jsonrpc: '2.0', id, result });
+      if (method === 'initialize') return rpc({ protocolVersion: params.protocolVersion });
+      if (req.headers['mcp-protocol-version'] !== '2025-06-18') return refuse(400, 'protocol', 'Unexpected MCP protocol');
+      if (method === 'notifications/initialized') return res.writeHead(202).end();
+      if (method === 'tools/list') return rpc({ tools: [{ name: 'lookup', description: 'Look up a quote',
+        inputSchema: { type: 'object', properties: { quote: { anyOf: [{ type: 'integer' }, { type: 'null' }] } } } }] });
+      if (method === 'tools/call') {
+        state.calls.push(params);
+        if (state.toolFailure) return refuse(...state.toolFailure);
+        return rpc({ content: [{ type: 'text', text: state.result || 'Quote: 42' }] });
+      }
+    }
+    if (route === '/openai/chat/completions') {
+      const input = JSON.parse(body);
+      state.completions.push(input);
+      if (state.fail) return refuse(...state.fail);
+      const tool = !state.noTool && input.messages.at(-1).role === 'user';
+      const message = tool ? { role: 'assistant', content: null, tool_calls: state.batch ?? [{ id: 'request', type: 'function',
+        function: { name: state.unavailable || input.tools?.[0]?.function.name, arguments: '{ "quote": 42 }' } }] }
+        : { role: 'assistant', content: 'The quote is **42**. <img src=x> [link](https://example.invalid)' };
+      return respond({ choices: [{ message, finish_reason: tool ? 'tool_calls' : 'stop' }] });
+    }
+    refuse(404, 'unknown', 'Unexpected route');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  state.address = `http://127.0.0.1:${server.address().port}`;
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  return state;
+}

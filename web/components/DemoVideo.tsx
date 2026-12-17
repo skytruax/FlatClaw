@@ -18,7 +18,9 @@ export function DemoVideo({ src, poster }: { src: string; poster: string }) {
         ref={ref}
         src={src}
         poster={poster}
-        controls
+        controls={started}
+        width={1904}
+        height={1008}
         playsInline
         preload="none"
         onPlay={() => setStarted(true)}
@@ -28,12 +30,14 @@ export function DemoVideo({ src, poster }: { src: string; poster: string }) {
         <button
           type="button"
           aria-label="Play the FlatClaw demo"
-          className="absolute inset-0 cursor-pointer bg-transparent border-0 p-0"
+          className="absolute inset-0 cursor-pointer bg-transparent border-0 p-0 focus-visible:outline-offset-[-5px]"
           onClick={() => {
             const v = ref.current;
             if (!v) return;
-            setStarted(true);
-            void v.play();
+            void v.play().catch((error) => {
+              console.error("The demo could not start", error);
+              setStarted(false);
+            });
           }}
         />
       )}

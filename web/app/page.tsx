@@ -1,3 +1,6 @@
+import Link from "next/link";
+import { ArrowRight } from "lucide-react";
+import { ProductArt } from "@/components/AppPreview";
 import { Hero } from "@/components/Hero";
 import { Section } from "@/components/Section";
 import { FeatureGrid } from "@/components/FeatureGrid";
@@ -8,10 +11,64 @@ import { PlatformCapabilities } from "@/components/PlatformCapabilities";
 import { EstimatingDeepDive } from "@/components/EstimatingDeepDive";
 import { GITHUB_URL, GHCR_INFERENCE_URL, SCHEDULE_DEMO_URL } from "@/lib/site";
 
+const apps = [
+  {
+    href: "/flatcode",
+    screen: "work",
+    status: "VS Code extension · Standalone preview",
+    name: "FlatCode",
+    body: "A thin layer on Kilo Code. Review edits and run tests using your own provider today. With managed access, choose FlatClaw once for your company’s models and MCP tools.",
+    action: "Explore FlatCode and download the VSIX",
+  },
+  {
+    href: "/flatcoworker",
+    screen: "coworker",
+    status: "Desktop app · Preview",
+    name: "FlatCoworker",
+    body: "Compare two bids, draft a note to the supplier and see how a revised quote changes the decision. Try the Oak Hall example offline, without signing in.",
+    action: "Get the FlatCoworker preview",
+  },
+] as const;
+
 export default function HomePage() {
   return (
     <>
       <Hero />
+
+      <Section
+        id="apps"
+        eyebrow="FlatClaw apps"
+        title="In VS Code or on your desktop"
+        lede="In the managed access preview, your administrator sets up credentials and chooses the models and tools each person can use. Both apps use the same connections as your FlatClaw agent."
+        variant="soft"
+      >
+        <div className="grid gap-6 md:grid-cols-2">
+          {apps.map(({ href, screen, status, name, body, action }) => (
+            <Link
+              key={href}
+              href={href}
+              className="group flex flex-col rounded-2xl overflow-hidden bg-[hsl(var(--fc-bg-surface))] ring-1 ring-[hsl(var(--fc-bg-tertiary))] shadow-sm hover:ring-[hsl(var(--brand-accent))/0.6] transition"
+            >
+              <ProductArt screen={screen} thumbnail />
+              <div className="flex flex-1 flex-col p-5 sm:p-7">
+                <div className="text-[11px] font-semibold uppercase tracking-widest text-[hsl(var(--brand-accent-deep))]">{status}</div>
+                <h3 className="mt-2 text-2xl font-bold tracking-tight">{name}</h3>
+                <p className="mt-3 mb-6 leading-relaxed text-[hsl(var(--fc-fg-secondary))]">{body}</p>
+                <span className="mt-auto flex items-center gap-2 text-sm font-semibold text-[hsl(var(--brand-accent-deep))]">
+                  {action}
+                  <ArrowRight className="h-4 w-4 shrink-0 group-hover:translate-x-1 transition-transform" aria-hidden="true" />
+                </span>
+              </div>
+            </Link>
+          ))}
+        </div>
+        <p className="mt-6 text-sm leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
+          <Link href="/flatcode/#flatclaw" className="font-semibold text-[hsl(var(--brand-accent-deep))] underline underline-offset-4">
+            The managed model and MCP gateway
+          </Link>{" "}
+          is required for connected workspaces. The public server does not yet include it.
+        </p>
+      </Section>
 
       <Section
         id="platform"
@@ -100,11 +157,13 @@ export default function HomePage() {
         title="Single-tenant. Customer-owned. End-to-end."
         lede={
           <>
-            Everything — Portal, the agent harness, Inference (GPU), and the
-            weights-server — lives in one tenancy on the cloud the customer
-            already runs: an Azure resource group, an AWS account, a Google
-            Cloud project, a Northflank project, or a rack in their building.
-            The customer holds the account. Nothing leaves it.
+            This diagram shows a browser session with a FlatClaw agent and a model
+            running in your own tenancy. For FlatCode and FlatCoworker, the{" "}
+            <Link href="/flatcode/#flatclaw" className="text-[hsl(var(--brand-accent-deep))] underline underline-offset-4">
+              managed access preview
+            </Link>{" "}
+            takes a different path: the Portal sends model requests directly to
+            SGLang or your configured Chat Completions endpoint, not through OpenClaw chat.
           </>
         }
       >
@@ -117,8 +176,8 @@ export default function HomePage() {
         title="Four model classes, each on its own GPU footprint."
         lede="FlatClaw has four model classes: small, mid, flagship and frontier. Each model runs on the GPU footprint of its class in the customer's own cloud account, and the customer pays the cloud provider directly for that footprint, at the provider's published rates. Nothing is metered by the token or by the seat. Kirk's fee is the Managed Service Subscription: one annual fee per model under management, set by its class."
       >
-        <div className="grid lg:grid-cols-2 gap-8 items-start">
-          <div className="bg-[hsl(var(--fc-bg-surface))] rounded-xl ring-1 ring-[hsl(var(--fc-bg-tertiary))] p-6 shadow-sm">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
+          <div className="bg-[hsl(var(--fc-bg-surface))] rounded-xl ring-1 ring-[hsl(var(--fc-bg-tertiary))] p-4 sm:p-6 shadow-sm">
             <h3 className="font-semibold text-base mb-4 text-[hsl(var(--fc-fg-primary))]">
               The GPU footprint of each class, per month on the reference lane
             </h3>
@@ -137,7 +196,7 @@ export default function HomePage() {
                     <td className="py-2 pr-3 text-[hsl(var(--fc-fg-secondary))]">
                       {d}
                     </td>
-                    <td className="py-2 text-right align-top font-mono text-[hsl(var(--fc-fg-primary))] whitespace-nowrap">
+                    <td className="py-2 text-right align-top font-mono text-[hsl(var(--fc-fg-primary))] sm:whitespace-nowrap">
                       {v}
                     </td>
                   </tr>
@@ -203,8 +262,8 @@ export default function HomePage() {
       <Section
         id="privacy"
         eyebrow="Private LLM"
-        title="Mechanically provable, not marketed."
-        lede="The privacy story is not a marketing claim. It is a test you can run yourself, on whichever cloud you deploy to."
+        title="Check where your model requests go."
+        lede="For the browser deployment above, you can verify that inference stays inside your tenancy. External providers and connected services receive the requests you route to them."
         variant="soft"
       >
         <ol className="space-y-3">
@@ -212,7 +271,7 @@ export default function HomePage() {
             "Provision a tenant in your own cloud tenancy — Azure, AWS, Google Cloud, Northflank, or your own hardware.",
             "Exercise the shipped features end-to-end (chat, memory, MCP services with approval-gated actions, scheduled-task fire, GPU cold-boot). As features land, each is added to this test loop.",
             "Run tcpdump on the tenancy's egress for the full session.",
-            "Confirm zero packets to Anthropic, OpenAI, Google AI, Hugging Face, ElevenLabs, Chroma Cloud, or any third-party inference endpoint. Inference traffic stays inside the tenancy — Portal → Gateway → GPU is all internal network. The only external egress: services the user explicitly connected via OAuth.",
+            "With local inference, check that no requests go to a third-party inference endpoint. Account separately for traffic to services you connected, such as Jira or Google Workspace.",
           ].map((step, i) => (
             <li key={i} className="flex gap-4 items-start">
               <span className="shrink-0 w-7 h-7 rounded-full bg-[hsl(var(--brand-accent))] text-[hsl(var(--brand-accent-fg))] font-bold text-sm flex items-center justify-center">
@@ -224,10 +283,6 @@ export default function HomePage() {
             </li>
           ))}
         </ol>
-        <p className="mt-6 text-sm text-[hsl(var(--fc-fg-muted))] italic">
-          This check runs mechanically on every release. It is the promise the
-          project exists to keep.
-        </p>
       </Section>
 
       <Section
@@ -244,7 +299,7 @@ export default function HomePage() {
             ["Context", "256K on the flagship class · 1M on the frontier class · RadixAttention prefix cache"],
             ["Agent harness", "Built on the minimal open Pi agent core — RBAC at every tool call · per-agent memory built in · gateway layer swappable behind the session API"],
             ["Frontend", "Next.js 16 + React 19 + TypeScript + SQLite"],
-            ["Auth", "Auth.js sign-in with Portal roles · enterprise SSO on the roadmap"],
+            ["Auth", "Auth.js sign-in with Portal roles · per-device keys for managed apps in the development preview"],
             ["Memory", "Harness-native per-agent SQLite — keyword search, seeded per agent"],
             ["Connectors", "One MCP server per service, per user · capability tokens · approval gates"],
             ["Channels", "Storefront chat widget · email · Slack / Teams", "v0.5"],

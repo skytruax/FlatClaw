@@ -1,0 +1,54 @@
+{
+  "name": "flatcoworker",
+  "desktopName": "flatcoworker.desktop",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "homepage": "https://github.com/skytruax/FlatClaw",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "description": "A desktop workspace for FlatClaw",
+  "author": "FlatClaw",
+  "main": "main/index.cjs",
+  "scripts": {
+    "screenshot": "node test/screenshot.mjs",
+    "build": "node build.mjs",
+    "start": "npm run build && electron .",
+    "pretest": "npm run build",
+    "test": "node --test test/*.test.mjs",
+    "test:desktop": "npm run build && node --test test/desktop.mjs",
+    "pack": "npm run build && electron-builder --dir",
+    "dist:mac": "npm run build && electron-builder --mac dmg --x64 --arm64 --publish never",
+    "dist:win": "npm run build && electron-builder --win nsis --x64 --arm64 --publish never",
+    "dist:linux": "npm run build && electron-builder --linux AppImage deb --publish never"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "5.3.2",
+    "effect": "4.0.0-beta.83",
+    "electron": "45.8.1",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "lucide": "1.94.0",
+    "markdown-it": "15.1.0",
+    "playwright-core": "1.66.0",
+    "sharp": "0.35.6"
+  },
+  "build": {
+    "appId": "com.flatclaw.flatcoworker",
+    "productName": "FlatCoworker",
+    "files": [
+      "main/**/*.cjs",
+      "out/app/**"
+    ],
+    "icon": "out/app/icon.png",
+    "mac": {
+      "category": "public.app-category.productivity"
+    },
+    "linux": {
+      "category": "Office",
+      "maintainer": "FlatClaw",
+      "syncDesktopName": true
+    }
+  }
+}

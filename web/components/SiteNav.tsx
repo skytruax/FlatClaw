@@ -10,10 +10,11 @@ const links = [
   { href: "/#what", label: "What It Is" },
   { href: "/use-cases", label: "Use Cases" },
   { href: "/flatcode", label: "FlatCode" },
+  { href: "/flatcoworker", label: "FlatCoworker" },
   { href: "/services", label: "Services" },
   { href: "/#architecture", label: "Architecture" },
   { href: "/tokenomics", label: "Tokenomics" },
-  { href: "/builds", label: "Build Recipes" },
+  { href: "/builds", label: "Builds" },
 ];
 
 export function SiteNav() {
@@ -34,7 +35,7 @@ export function SiteNav() {
 
   return (
     <header className="sticky top-0 z-50 bg-[hsl(var(--brand-primary))] text-[hsl(var(--brand-accent-fg))] shadow-md">
-      <div className="mx-auto max-w-6xl px-5 h-[72px] flex items-center gap-6">
+      <div className="mx-auto max-w-6xl px-5 h-[72px] flex items-center gap-4">
         <Link
           href="/"
           className="flex items-center gap-2.5 shrink-0"
@@ -45,18 +46,17 @@ export function SiteNav() {
             alt="FlatClaw, Private AI Platform"
             width={187}
             height={56}
-            priority
+            preload
             className="h-12 w-auto"
           />
         </Link>
 
-        {/* Desktop nav — shown xl+; below that the drawer, because nine items wrap at 1024–1279 */}
-        <nav className="hidden xl:flex items-center gap-0.5 ml-auto text-[15px] whitespace-nowrap">
+        <nav className="hidden xl:flex items-center gap-0.5 ml-auto text-sm whitespace-nowrap">
           {links.map((l) => (
             <Link
               key={l.href}
               href={l.href}
-              className="px-2.5 py-2 rounded hover:bg-[hsl(var(--brand-accent))/0.18] transition"
+              className="px-2 py-2 rounded hover:bg-[hsl(var(--brand-accent))/0.18] transition"
             >
               {l.label}
             </Link>
@@ -103,7 +103,7 @@ export function SiteNav() {
           />
           <nav
             id="mobile-nav"
-            className="xl:hidden fixed inset-x-0 top-[72px] z-50 bg-[hsl(var(--brand-primary))] shadow-lg border-t border-[hsl(var(--brand-accent))/0.15]"
+            className="xl:hidden fixed inset-x-0 top-[72px] max-h-[calc(100dvh-72px)] overflow-y-auto z-50 bg-[hsl(var(--brand-primary))] shadow-lg border-t border-[hsl(var(--brand-accent))/0.15]"
           >
             <div className="mx-auto max-w-6xl px-5 py-3 flex flex-col gap-1 text-base">
               {links.map((l) => (

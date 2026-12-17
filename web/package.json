@@ -1,8 +1,10 @@
 {
   "name": "flatclaw-web",
-  "version": "0.4.7",
+  "version": "0.4.8",
   "private": true,
   "scripts": {
+    "artwork": "node scripts/product-art.mjs",
+    "desktop:verify": "node scripts/desktop-release.mjs",
     "dev": "next dev --turbopack -p 3001",
     "build": "next build",
     "start": "next start -p 3001",
@@ -15,11 +17,15 @@
     "react-dom": "19.2.4"
   },
   "devDependencies": {
+    "@fontsource-variable/inter": "5.3.2",
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
     "@tailwindcss/postcss": "^4",
     "@tailwindcss/typography": "^0.5",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "playwright-core": "1.66.0",
+    "sharp": "0.34.5",
     "tailwindcss": "^4",
     "typescript": "^5"
   }
