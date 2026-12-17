@@ -55,6 +55,7 @@ export function SiteFooter() {
           <FooterCol title="Product">
             <FooterLink href="/#what">What it is</FooterLink>
             <FooterLink href="/use-cases">Use case spotlights</FooterLink>
+            <FooterLink href="/flatcode">FlatCode for VS Code</FooterLink>
             <FooterLink href="/#architecture">Architecture</FooterLink>
             <FooterLink href="/#privacy">Data locality</FooterLink>
             <FooterLink href="/tokenomics">Tokenomics</FooterLink>

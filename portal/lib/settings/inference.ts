@@ -21,6 +21,8 @@ export * from "./inference-config";
 const KEY_URL = "inference.url";
 const KEY_MODEL = "inference.modelId";
 const KEY_CONTEXT = "inference.contextWindow";
+const KEY_MAX_OUTPUT = "inference.maxOutputTokens";
+const KEY_IMAGE_MODEL = "inference.imageModelId";
 const KEY_API = "inference.api";
 /** Sealed with the portal's vault key, like every other credential the portal stores. */
 const KEY_API_KEY = "inference.apiKey";
@@ -46,6 +48,8 @@ export function readInferenceSettings(): InferenceSettings {
       url: normalizeInferenceUrl(savedUrl),
       modelId: (savedModel ?? "").trim() || process.env.PROD_MODEL_ID?.trim() || DEFAULT_MODEL_ID,
       contextWindow: Number.isInteger(ctx) && ctx > 0 ? ctx : DEFAULT_CONTEXT_WINDOW,
+      maxOutputTokens: Number(getSetting(KEY_MAX_OUTPUT)) || null,
+      imageModelId: getSetting(KEY_IMAGE_MODEL) || null,
       apiKey: readSealedApiKey() ?? (process.env.PROD_INFERENCE_API_KEY?.trim() || null),
       api: apiOf(getSetting(KEY_API) ?? process.env.PROD_INFERENCE_API),
       source: "portal",
@@ -65,21 +69,32 @@ export function readInferenceSettings(): InferenceSettings {
 /**
  * Persist the settings. Does not touch any gateway; see push-inference.ts.
  * `apiKey`: undefined = leave the stored key as it is, null = remove it,
- * a string = replace it.
+ * a string = replace it. `maxOutputTokens` and `imageModelId` belong to the
+ * model being saved, so leaving one out sets it back to its default.
  */
 export function saveInferenceSettings(input: {
-  url: string | null; modelId?: string; contextWindow?: number; api?: string | null; apiKey?: string | null;
+  url: string | null; modelId?: string; contextWindow?: number; maxOutputTokens?: number | null; imageModelId?: string | null;
+  api?: string | null; apiKey?: string | null;
 }): InferenceSettings {
   const url = normalizeInferenceUrl(input.url);
   const modelId = (input.modelId ?? "").trim() || DEFAULT_MODEL_ID;
-  if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(modelId)) {
-    throw new Error(`model id has characters a provider would not accept: ${JSON.stringify(modelId)}`);
+  const imageModelId = (input.imageModelId ?? "").trim() || null;
+  for (const id of [modelId, imageModelId]) {
+    if (id && !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(id)) {
+      throw new Error(`model id has characters a provider would not accept: ${JSON.stringify(id)}`);
+    }
   }
   const contextWindow =
     Number.isInteger(input.contextWindow) && (input.contextWindow as number) > 0 ? (input.contextWindow as number) : DEFAULT_CONTEXT_WINDOW;
+  const maxOutputTokens = input.maxOutputTokens ?? null;
+  if (maxOutputTokens !== null && !(Number.isInteger(maxOutputTokens) && maxOutputTokens >= 256 && maxOutputTokens < contextWindow)) {
+    throw new Error(`the longest answer must be a whole number of tokens, from 256 up to less than the context window (${contextWindow})`);
+  }
   setSetting(KEY_URL, url ?? "");
   setSetting(KEY_MODEL, modelId);
   setSetting(KEY_CONTEXT, String(contextWindow));
+  setSetting(KEY_MAX_OUTPUT, maxOutputTokens === null ? null : String(maxOutputTokens));
+  setSetting(KEY_IMAGE_MODEL, imageModelId);
   setSetting(KEY_API, apiOf(input.api));
   if (input.apiKey === null) setSetting(KEY_API_KEY, null);
   else if (typeof input.apiKey === "string" && input.apiKey.trim()) setSetting(KEY_API_KEY, JSON.stringify(encrypt(input.apiKey.trim(), API_KEY_AAD)));
@@ -91,6 +106,8 @@ export function clearInferenceSettings(): void {
   setSetting(KEY_URL, null);
   setSetting(KEY_MODEL, null);
   setSetting(KEY_CONTEXT, null);
+  setSetting(KEY_MAX_OUTPUT, null);
+  setSetting(KEY_IMAGE_MODEL, null);
   setSetting(KEY_API, null);
   setSetting(KEY_API_KEY, null);
 }

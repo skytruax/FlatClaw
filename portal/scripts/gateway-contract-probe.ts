@@ -82,13 +82,13 @@ import { OPENCLAW_VERIFIED_VERSION } from "../lib/openclaw/version-pin";
 // What the portal uses. Keep in step with the call sites under app/ and lib/.
 // ---------------------------------------------------------------------------
 const PORTAL_METHODS = [
-  "sessions.subscribe", "models.list",
+  "sessions.subscribe", "models.list", "models.authStatus", "models.authLogout",
   "agents.list", "agents.create", "agents.delete", "agents.files.set", "agents.files.get",
   "config.get", "config.set",
   "tools.catalog", "skills.status",
   "sessions.list", "sessions.create", "sessions.patch", "sessions.delete",
   "sessions.usage", "sessions.describe", "sessions.compact",
-  "chat.history", "chat.send", "chat.abort",
+  "chat.history", "chat.message.get", "chat.send", "chat.abort",
   "cron.list", "cron.add", "cron.update", "cron.remove", "cron.run", "cron.runs", "cron.status",
 ];
 /** Callable but historically absent from the advertised list. */
@@ -832,18 +832,27 @@ async function checkSessionIsolation(): Promise<void> {
 }
 
 async function checkPortalSessionFlow(): Promise<void> {
-  // The chat panel talks to keys it builds itself: agent:<id>:main and
-  // agent:<id>:<sessionId from sessions.create>. Both must be usable as-is.
+  // The portal builds its session keys itself: agent:<id>:main, and
+  // agent:<id>:<uuid> given to sessions.create. Both must be usable as-is, and
+  // the gateway must not file a second session beside the one it was given.
   const patched = await readGatewayConfig();
   const entry = findAgentEntry(patched.blob, OWNER);
   if (entry) (entry as Record<string, unknown>).model = MODEL_REF; // these keys carry no per-session model
   await writeGatewayConfig(patched);
 
-  const created = await rpc<{ key?: string; sessionKey?: string; sessionId?: string }>("sessions.create", { agentId: OWNER });
-  expect("sessions.create", created.ok && typeof created.payload.sessionId === "string",
-    `sessions.create {agentId} → {${keysOf(created.ok ? created.payload : null).join(", ")}}`, created.ok ? "no sessionId in the reply" : created.error);
+  const sessionKeys = async () => {
+    const r = await rpc<{ sessions?: Array<{ key?: string; sessionKey?: string }> }>("sessions.list", { agentId: OWNER });
+    return r.ok ? (r.payload.sessions ?? []).map((s) => s.sessionKey ?? s.key ?? "") : [];
+  };
+  const before = new Set(await sessionKeys());
+  const ownKey = `agent:${OWNER}:${randomUUID()}`;
+  const created = await rpc<{ key?: string }>("sessions.create", { agentId: OWNER, key: ownKey });
+  const added = (await sessionKeys()).filter((k) => !before.has(k));
+  expect("sessions.create", created.ok && created.payload.key === ownKey && added.length === 1 && added[0] === ownKey,
+    "sessions.create {agentId, key} files one session, under the portal's key",
+    created.ok ? `asked for one session, the gateway filed ${JSON.stringify(added)}` : created.error);
   for (const [id, key] of [
-    ["chat.portal-built-key", created.ok ? `agent:${OWNER}:${created.payload.sessionId}` : null],
+    ["chat.portal-built-key", created.ok ? ownKey : null],
     ["chat.main-key", `agent:${OWNER}:main`],
   ] as const) {
     if (!key) continue;
@@ -855,7 +864,6 @@ async function checkPortalSessionFlow(): Promise<void> {
       await rpc("sessions.delete", { key });
     }
   }
-  if (created.ok && created.payload.key) await rpc("sessions.delete", { key: created.payload.key });
 }
 
 async function checkProvisioning(): Promise<void> {

@@ -15,6 +15,7 @@
 
 import { gatewayClientFor } from "@/lib/gateways/registry";
 import { readInferenceSettings } from "@/lib/settings/inference";
+import { titleRetry } from "@/lib/openclaw/title-retry";
 import { transcriptToBubbles } from "@/lib/openclaw/transcript";
 
 /** Turn numbers (per session, per portal process) that trigger a retitle. */
@@ -92,7 +93,7 @@ async function retitle(agentId: string, sessionKey: string): Promise<void> {
   // No reasoning flag: with `reasoning_effort` set, Gemma 4 spends the whole
   // budget thinking and returns empty content (seen 2026-10-07). A plain
   // request answers in ~10 tokens. If content still comes back empty, retry
-  // once with the chat template's thinking switched off.
+  // once: see titleRetry.
   const ask = async (extra: Record<string, unknown>): Promise<string> => {
     const res = await fetch(`${settings.url!.replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
@@ -105,8 +106,7 @@ async function retitle(agentId: string, sessionKey: string): Promise<void> {
     return sanitizeTitle(json.choices?.[0]?.message?.content ?? "");
   };
   let title = await ask({ max_tokens: 64 });
-  // the thinking switch is an SGLang chat-template argument; a hosted endpoint rejects unknown fields
-  if (!title && !settings.apiKey) title = await ask({ max_tokens: 400, chat_template_kwargs: { enable_thinking: false } });
+  if (!title) title = await ask(titleRetry(Boolean(settings.apiKey)));
   if (!title) {
     console.warn(`[session-titles] ${sessionKey}: model returned no title text`);
     return;

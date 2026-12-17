@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-NONCE'; script-src 'nonce-NONCE'">
+<style nonce="NONCE">
+  body { padding: 12px 16px; color: var(--vscode-foreground); font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); line-height: 1.45; }
+  h1 { font-size: 1.25em; font-weight: 600; margin: 8px 0; }
+  label { display: block; margin: 16px 0 4px; }
+  input { box-sizing: border-box; width: 100%; padding: 6px 8px; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 2px; }
+  input:focus, button:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+  button { width: 100%; margin-top: 16px; padding: 7px; font: inherit; cursor: pointer; color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: 0; border-radius: 2px; }
+  button:hover { background: var(--vscode-button-hoverBackground); }
+  button:disabled { opacity: .6; cursor: default; }
+  button.second { margin-top: 8px; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); border: 1px solid var(--vscode-button-secondaryBorder, var(--vscode-button-border, var(--vscode-widget-border, currentColor))); }
+  button.second:hover { background: var(--vscode-button-secondaryHoverBackground); }
+  #other { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--vscode-panel-border, var(--vscode-input-border)); }
+  #message { min-height: 1.45em; margin-top: 12px; color: var(--vscode-errorForeground); }
+  #message.quiet { color: var(--vscode-descriptionForeground); }
+</style>
+</head>
+<body>
+<h1>Connect to FlatClaw</h1>
+<p>Enter the address of your company's FlatClaw server and the key your administrator gave you.</p>
+<form id="form">
+  <label for="address">Server address</label>
+  <input id="address" type="text" placeholder="https://" autocomplete="off" spellcheck="false" required>
+  <label for="key">Key</label>
+  <input id="key" type="password" placeholder="flatcode_…" autocomplete="off" required>
+  <button id="go" type="submit">Connect</button>
+  <p id="message" role="status"></p>
+</form>
+<section id="other">
+  <div id="why">
+    <h1>Or use a provider of your own</h1>
+    <p>Any model provider you have a key for, or a model on your own computer. You can connect to FlatClaw later.</p>
+  </div>
+  <button id="own" class="second" type="button">Use my own provider</button>
+</section>
+<script nonce="NONCE">
+  const vscode = acquireVsCodeApi(), $ = (id) => document.getElementById(id);
+  const say = (text, quiet) => { $("message").textContent = text ?? ""; $("message").className = quiet ? "quiet" : ""; };
+  $("form").addEventListener("submit", (e) => { e.preventDefault(); $("go").disabled = true; say("Connecting…", true); vscode.postMessage({ type: "connect", address: $("address").value, key: $("key").value }); });
+  $("own").addEventListener("click", () => vscode.postMessage({ type: "own" }));
+  addEventListener("message", ({ data }) => { $("go").disabled = false; $("own").textContent = data.back ? "Back to FlatCode" : "Use my own provider"; $("why").hidden = data.back; if (data.address && !$("address").value) $("address").value = data.address; say(data.message); });
+  vscode.postMessage({ type: "ready" });
+</script>
+</body>
+</html>

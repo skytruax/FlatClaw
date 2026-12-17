@@ -1,0 +1,21 @@
+{
+  "security.workspace.trust.enabled": false,
+  "workbench.startupEditor": "none",
+  "update.mode": "none",
+  "extensions.autoUpdate": false,
+  "extensions.autoCheckUpdates": false,
+  "telemetry.telemetryLevel": "off",
+  "workbench.enableExperiments": false,
+  "workbench.settings.enableNaturalLanguageSearch": false,
+  "chat.disableAIFeatures": true,
+  "workbench.colorTheme": "Default Dark Modern",
+  "window.titleBarStyle": "custom",
+  "window.commandCenter": false,
+  "git.openRepositoryInParentFolders": "never",
+  "workbench.tips.enabled": false,
+  "window.zoomLevel": 0,
+  "typescript.disableAutomaticTypeAcquisition": true,
+  "js/ts.tsserver.automaticTypeAcquisition.enabled": false,
+  "npm.fetchOnlinePackageInfo": false,
+  "workbench.secondarySideBar.defaultVisibility": "hidden"
+}

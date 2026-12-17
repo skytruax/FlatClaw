@@ -53,7 +53,12 @@ The container needs one persistent volume mounted at `/data` and port 3000 publi
 | `FLATCLAW_TOOL_SEARCH` | no | `0` offers MCP tools to the model by name. Default: OpenClaw's Tool Search. |
 | `FLATCLAW_SUBAGENT_TOOLS` | no | `0` takes the sub-agent tools away from every agent. |
 
-Keep the secrets in the platform's secret store, not in the image and not in the repository. An admin can also set the inference endpoint on the Portal's Settings page; a saved setting wins over the two variables.
+Keep the secrets in the platform's secret store, not in the image and not in the repository. An admin can also set the inference endpoint on the Portal's Settings page; a saved setting wins over the two variables. That page has two more settings, which belong to the model saved there:
+
+- **Longest answer.** The most tokens the model may write in one response, reasoning included. 8,192 unless it is set. A provider refuses a request above its model's own maximum.
+- **Model for images.** A second model on the same endpoint, for when the main model reads only text. The gateway sends it the picture and gives the main model its description.
+
+Saving also removes any login stored in a gateway's own store for the Portal's provider, because OpenClaw would send that key first, to the new address too.
 
 Any `FLATCLAW_*_MCP_ENTRY` or server default written at build time can be overridden by setting the same name on the container.
 

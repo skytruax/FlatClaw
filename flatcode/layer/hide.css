@@ -1,0 +1,11 @@
+/* Pieces of Kilo's own account, cloud and marketplace that the panel would show. This text is added to the end of each
+   style sheet in dist/. One name on each line: apply.py checks that every one of them still exists in Kilo's scripts. */
+.account-switcher,
+.kilo-notifications,
+.feedback-button,
+#history-tab-cloud,
+.history-import-btn,
+.provider-connect-byok,
+[data-component="remote-settings"],
+[data-key="aboutKiloCode"] { display: none !important; }
+:root { --kilo-yellow: #0099ff !important; --kilo-yellow-hover: #51c5ff !important; }

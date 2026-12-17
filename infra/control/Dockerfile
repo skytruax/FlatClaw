@@ -40,7 +40,10 @@ RUN cd portal && npm ci
 # Portal source + standalone build. prebuild regenerates the plugin barrel from
 # whatever *.plugin.ts files are present in this repository.
 COPY portal ./portal
-RUN cd portal && npm run build
+# The build loads every route in several workers at once, and each opens the
+# portal's database. On one new file they collide now and then ("database is
+# locked") and the build fails, so each worker gets its own in memory.
+RUN cd portal && PORTAL_DB_PATH=:memory: npm run build
 
 # Portal scripts as single files (the standalone Portal build carries neither
 # tsx nor the script sources):

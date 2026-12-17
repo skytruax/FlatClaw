@@ -9,6 +9,7 @@ import { GITHUB_URL, SCHEDULE_DEMO_URL } from "@/lib/site";
 const links = [
   { href: "/#what", label: "What It Is" },
   { href: "/use-cases", label: "Use Cases" },
+  { href: "/flatcode", label: "FlatCode" },
   { href: "/services", label: "Services" },
   { href: "/#architecture", label: "Architecture" },
   { href: "/tokenomics", label: "Tokenomics" },
@@ -49,13 +50,13 @@ export function SiteNav() {
           />
         </Link>
 
-        {/* Desktop nav — shown xl+; below that the drawer, because eight items wrap at 1024–1279 */}
+        {/* Desktop nav — shown xl+; below that the drawer, because nine items wrap at 1024–1279 */}
         <nav className="hidden xl:flex items-center gap-0.5 ml-auto text-[15px] whitespace-nowrap">
           {links.map((l) => (
             <Link
               key={l.href}
               href={l.href}
-              className="px-3 py-2 rounded hover:bg-[hsl(var(--brand-accent))/0.18] transition"
+              className="px-2.5 py-2 rounded hover:bg-[hsl(var(--brand-accent))/0.18] transition"
             >
               {l.label}
             </Link>

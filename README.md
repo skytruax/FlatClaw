@@ -15,7 +15,7 @@
   </a>
 </p>
 <p align="center">
-  <em>▶ <a href="https://flatclaw.org/branding/RawDemoFlatClaw.mp4">Watch the 4-minute demo</a> · <a href="https://flatclaw.org">flatclaw.org</a> · <a href="https://flatclaw.org/builds/">Build recipes</a></em>
+  <em>▶ <a href="https://flatclaw.org/branding/RawDemoFlatClaw.mp4">Watch the 4-minute demo</a> · <a href="https://flatclaw.org">flatclaw.org</a> · <a href="https://flatclaw.org/builds/">Build recipes</a> · <a href="https://flatclaw.org/flatcode/">FlatCode for VS Code</a></em>
 </p>
 
 **The open-source Private AI Platform.** Chat, agents, approvals, scheduled automation, connectors to the systems you already run, persistent agent memory, role-based access, and the families of work that go with them (estimating, voice agents, documents in, reporting, knowledge search, approval-gated operations, content) — packaged as a single-tenant appliance that deploys into the customer's own cloud tenancy — Microsoft Azure, AWS, Google Cloud, Northflank, or their own hardware. Everything — control plane and GPU — runs inside that tenancy, starting at 1× NVIDIA H100-class GPU (80 GB) and scaling horizontally as the tenant grows (bigger GPU plans, additional nodes — same architecture). Nothing leaves their tenancy. Every line of code is auditable. Data locality is mechanically verifiable, not marketed.
@@ -29,6 +29,31 @@ Between January and April 2026, the entire frontier-lab industry converged on a 
 Every one of those products is structurally cloud-hosted and sends your data to the vendor's servers on every request. For firms whose data contractually or legally cannot leave their own infrastructure — legal, healthcare, accounting, finance, government, and everyone adjacent — that category is unreachable.
 
 FlatClaw is the same product shape, built out of open-source components, running entirely inside infrastructure the operator controls.
+
+---
+
+## FlatCode: the coding agent, in VS Code
+
+FlatCode is the part of FlatClaw that works on a developer's computer. It reads and changes the files of a project, runs commands and tests, and shows every step. It works with the model you choose: one on your own hardware, or any provider you have a key for. It has no account and no cloud of its own.
+
+![FlatCode in VS Code: at the left the agent explains what it did and shows the passing tests, at the right the changed files as a comparison](./web/public/flatcode/work.webp)
+
+| Download ([all files and checksums](https://github.com/skytruax/FlatClaw/releases/tag/v0.4.7)) | |
+|---|---|
+| **Windows** | [Intel or AMD](https://github.com/skytruax/FlatClaw/releases/download/v0.4.7/flatcode-7.9.3-win32-x64.vsix) · [ARM](https://github.com/skytruax/FlatClaw/releases/download/v0.4.7/flatcode-7.9.3-win32-arm64.vsix) |
+| **macOS** | [Apple chip, M1 or newer](https://github.com/skytruax/FlatClaw/releases/download/v0.4.7/flatcode-7.9.3-darwin-arm64.vsix) |
+| **Linux** | [Intel or AMD](https://github.com/skytruax/FlatClaw/releases/download/v0.4.7/flatcode-7.9.3-linux-x64.vsix) · [ARM](https://github.com/skytruax/FlatClaw/releases/download/v0.4.7/flatcode-7.9.3-linux-arm64.vsix) |
+
+In VS Code, open the Extensions view, choose "Install from VSIX…" in its menu and pick the file. Open FlatCode from the bar at the left, press "Use my own provider", and connect a provider with your key. The [FlatCode page](https://flatclaw.org/flatcode/) walks through it.
+
+| | |
+|---|---|
+| ![FlatCode shows the change it wants to make, with the buttons Allow once and Deny](./web/public/flatcode/asks.webp) | ![The Agent Manager with three jobs, each with the number of lines it has changed](./web/public/flatcode/agents.webp) |
+| It asks before every edit and every command, or works on its own inside the project. You choose. | Several jobs at once, each in its own working copy of the repository. |
+
+FlatClaw is one of the providers in it. A person who chooses it will enter their company's server address and a key, and an administrator will manage the models, the connections and the rules for them, in the same pages that manage their FlatClaw agent. The panel side of this is in the preview; the server side comes with one of the next releases.
+
+FlatCode is a preview. It is built from [Kilo Code](https://github.com/Kilo-Org/kilocode) (MIT) with a thin layer of our own, and the source, the build and the design are in [`flatcode/`](flatcode/).
 
 ---
 
@@ -48,13 +73,16 @@ The [cloud partners page](https://flatclaw.org/partners) has the detail per lane
 
 ---
 
-## v0.4.6 release scope
+## v0.4.7 release scope
 
 v0.1.0 shipped the architecture and the published inference image; v0.2.0 made it real to use (matured Portal, live H100 inference, first MCP services); v0.3.0 added the human-approval engine and the public/private MCP split. **v0.4.0 makes it multi-user for real:** an opt-in mode with one OpenClaw gateway per user under its own operating-system account, the runtime moved to OpenClaw 2026.9.8 on Node 24 behind a pinned tenant baseline and a live gateway contract probe, the inference endpoint as a Portal setting, and an approvals queue that shows an approver the facts, the reasons and the outcome. What's working today vs. what's coming next is enumerated in the [Roadmap](#roadmap) section below. **v0.4.1 keeps it current and makes it buildable by anyone:** the runtime moves to OpenClaw 2026.12.1 with the tenant baseline carried forward, and the control-plane image (Portal, gateway and MCP servers in one container) is now built from this repository by one Dockerfile that discovers the MCP servers it finds. **v0.4.2 creates a tenant with one command:** a provisioning script that builds a tenant on Northflank from nothing, two more connectors shipped as servers (a mailbox server and cPanel), and four model classes with a build for each, the frontier class now on Amazon Ergo.
 
+**v0.4.7 adds FlatCode,** the coding agent for VS Code, as a preview for Windows, macOS and Linux (above). In the Portal, the inference setting can name a second model that reads images for a main model that reads only text, and sets the longest answer of each model; long answers are shown whole; and a saved login is never sent to a new inference endpoint.
+
 **Working today**
+- **FlatCode (preview)** — the coding agent for VS Code, in [`flatcode/`](flatcode/): edits files, runs commands, shows changes as comparisons, runs several jobs side by side in their own working copies, and connects to MCP servers, with any model provider or OpenAI-compatible server.
 - **Live inference, four model classes.** The **flagship class**, Gemma 4 31B-IT (FP8) on a single NVIDIA H100 via patched SGLang at the model's native **256K context window**, runs on tenants today. The **small** and **mid** classes (a specialist model on one L4-class or L40S-class GPU) and the **frontier class** (Amazon Ergo, a 1.1-trillion-parameter mixture of experts with a 1M window, across eight H200-class or B200-class GPUs) are built per deployment. A build sheet for each class, local and cloud, is on [flatclaw.org/builds](https://flatclaw.org/builds/). Same weights-server cold-boot pattern and one-command lane scripts (`prod-up.sh` / `prod-down.sh`, `dev-up.sh` / `dev-down.sh`).
-- **FlatClaw Portal** — Next.js 16 + React 19 product surface: SSE-streamed chat with live token-usage + compaction markers (a message sent while the agent is still working is queued for the next turn, never injected mid-run), sessions the model names itself after the first turns, a workspace file explorer with upload, an MCP services panel, per-user OAuth credential management, scheduled tasks, an inference-endpoint setting (model URL and id live in the Portal, not in a platform secret and a redeploy), and an Admin panel for user + RBAC management that shows each user's gateway status.
+- **FlatClaw Portal** — Next.js 16 + React 19 product surface: SSE-streamed chat with live token-usage + compaction markers (a message sent while the agent is still working is queued for the next turn, never injected mid-run), sessions the model names itself after the first turns, a workspace file explorer with upload, an MCP services panel, per-user OAuth credential management, scheduled tasks, an inference-endpoint setting (model URL and id, the longest answer, and a second model for images live in the Portal, not in a platform secret and a redeploy), and an Admin panel for user + RBAC management that shows each user's gateway status.
 - **MCP service integrations** — first-party Model Context Protocol servers shipping in [`mcp/public/`](mcp/public/): **Google** (Gmail / Calendar / Drive / Docs / Sheets / Contacts, OAuth), **Jira** (Atlassian Cloud), a **mailbox** server (calendar over CalDAV, contacts over CardDAV, mail over IMAP and SMTP) and **cPanel** hosting. Per-user credentials, scoped per `(tenant, user, service)`, never tenant-wide. The approval queue covers Google and Jira today. The mailbox and cPanel servers act directly: what an agent may do with them is set by the tool groups an admin allows, and the cPanel server holds a whole hosting account, so connect it for administrators only. Private add-on services (CRM, banking-core connectors) follow the same plugin contract from `mcp/private/`, which stays out of the public repo by design.
 - **Human approval engine** — consequential tools (`gmail_send`, `gmail_send_draft`, `drive_delete`, `drive_share`, Jira `delete_attachment`; operator-configurable) are never executed by the agent. The MCP composes the exact REST call and pauses it as a pending approval; a human signs off in the Portal queue and the portal replays the request with that user's own credentials. Deny records the rejection; every decision lands in the audit log. The approvals card shows the request's facts (what, how much, for whom, how to reach the person affected), the tool's own reasons for not acting alone, and, when a replay fails, the error under the card while the item stays pending. The owning service's executor receives the approver's name, so it can write the sign-off back into its own record.
 - **Per-agent memory** via the OpenClaw runtime — built-in per-agent SQLite engine with keyword (BM25) search over each agent's `MEMORY.md` + `memory/*.md`; a starter `MEMORY.md` is seeded into every agent on creation / sync / backfill. No separate memory service to deploy or babysit. (Semantic recall arrives with knowledge search, v0.6.)
@@ -65,11 +93,12 @@ v0.1.0 shipped the architecture and the published inference image; v0.2.0 made i
 - **Control-plane build.** [`infra/control/`](infra/control/) builds the Portal, the OpenClaw gateway and every MCP server in the repository into one image. The MCP servers are discovered at build time, so adding one means adding a folder and its plugin file, with no list to edit. The scripts in [`infra/scripts/`](infra/scripts/) build and roll out a commit and start and stop the model server inside the project's network, all from one tenant file.
 - Apache 2.0 license, OSI-approved.
 
-**Not in v0.4.6: see [Roadmap](#roadmap)**
+**Not in v0.4.7: see [Roadmap](#roadmap)**
 - **Rule books as files and approvals by role** — the pattern proven on a customer-service agent this quarter (limits and escalation rules the business edits, applied as code; decisions written back to the system of record) generalized to every connector, with approvers routed by role (v0.5).
 - **More first-party connectors** — commerce and CRM, estimating from drawings — through the plugin contract, and the contract documented for partners (v0.5). The approval queue extended to the mailbox and cPanel servers.
 - **Channels** — a chat widget on the storefront, email in and out, Slack or Teams for internal agents (v0.5); **scheduled agents and reports** (v0.5); **model classes per tenant** (v0.5).
-- **Voice agents on the customer's own lines, knowledge search with walls in it, managed provisioning on the Azure / AWS / Google Cloud lanes, enterprise sign-in, a developer agent** (v0.6 and later).
+- **Voice agents on the customer's own lines, knowledge search with walls in it, managed provisioning on the Azure / AWS / Google Cloud lanes, enterprise sign-in** (v0.6 and later).
+- **FlatCode managed by FlatClaw** — one administrator sets the models, connections, rules and limits of each person's FlatCode, with approvals for what leaves to another system (v0.5).
 
 ---
 
@@ -80,6 +109,7 @@ A complete platform, not a framework. Every component is included and pre-integr
 | Component | What it is |
 |---|---|
 | **FlatClaw Portal** | Next.js 16 + React 19 product surface — chat, agent fleet, approvals, cron scheduling, skills management, SSE-streamed tool use, plus FlatClaw-specific Docs and Memory panels and an Admin panel for owner-only RBAC management. |
+| **FlatCode** *(preview)* | The coding agent for VS Code. Works on the developer's computer with any model provider, an inference service of your own included. Managed by the Portal from v0.5. |
 | **OpenClaw runtime** | Self-hosted agent loop. Session management, tool use, multi-step planning, cron, approval gates, sandboxed tool execution. Enforces RBAC at every tool call. |
 | **Inference service** | Patched SGLang serving the tenant's models inside its tenancy, in four classes. Small and mid: a specialist model on one L4-class or L40S-class GPU. Flagship: Gemma 4 31B Dense on one NVIDIA H100-class GPU (80 GB, sm_90, native FP8) at its native 256K context. Frontier: Amazon Ergo, a 1.1-trillion-parameter mixture of experts across eight H200-class or B200-class GPUs at 1M context. Model weights live on a tenancy-local volume served internally by the weights-server pod and are fetched at boot. |
 | **Per-agent memory** | OpenClaw's built-in per-agent SQLite memory engine. Keyword (BM25) search over each agent's `MEMORY.md` and `memory/*.md`, indexed to `~/.openclaw/memory/<agentId>.sqlite`. A starter `MEMORY.md` is seeded into every agent on creation / sync / backfill; the agent maintains it across sessions. No separate memory service. Semantic recall arrives with knowledge search (v0.6). |
@@ -254,6 +284,7 @@ It is the SGLang base plus a single `entrypoint.sh` layer, built registry-to-reg
 |---|---|
 | [`portal/`](portal/) | FlatClaw Portal — Next.js 16 + React 19 admin + user surface, chat + fleet + approvals + cron + MCP services + Docs + Memory. |
 | [`mcp/public/`](mcp/public/) | First-party Model Context Protocol servers — `google`, `jira`, `caldav` (the mailbox server) and `cpanel` (third-party code under the ISC license, see its `VENDORED.md`). One self-contained package per service; per-user, per-`(tenant, user, service)` credentials. Private add-on services live in `mcp/private/` (gitignored) and self-register through the same plugin contract. |
+| [`flatcode/`](flatcode/) | FlatCode, the coding agent for VS Code: the thin layer on Kilo Code, the build from source for eight platforms, the tests in a real VS Code, and the design of the FlatClaw side ([architecture](flatcode/ARCHITECTURE.md), [contract](flatcode/CONTRACT.md)). |
 | [`web/`](web/) | flatclaw.org informational site — Next.js static export. `web/data/builds.json` is the source of the [Build recipes](https://flatclaw.org/builds/) section; `web/scripts/price-watch.mjs` reads the Newegg prices it links, `web/scripts/build-sheets.mjs` renders the PDF build sheets. |
 | [`infra/inference/`](infra/inference/) | Inference service — Dockerfile (SGLang base), entrypoint, the reference-lane (Northflank) service manifest, and the stager-job recipe for one-time per-tenant weight staging onto the weights volume. |
 | [`infra/scripts/`](infra/scripts/) | Inference and tenant lifecycle: `provision-tenant.sh` (a tenant from a tenant file), `control-deploy.sh`, `inference-up.sh` / `inference-down.sh` (a tenant's model server, with no public port), `prod-up.sh` / `prod-down.sh` (the developer lane, through a port forward) and `install-openclaw.sh`. `destroy-tenant.sh` is a stub (see Roadmap). |
@@ -267,7 +298,10 @@ It is the SGLang base plus a single `entrypoint.sh` layer, built registry-to-reg
 
 Every release ships with end-to-end tests for the features in scope. Tests grow as features land, never the other way around — silent hangs and feature claims without verification are release blockers.
 
-**v0.4.6 verifies:**
+**v0.4.7 verifies:**
+- FlatCode: packages for five platforms built from source at a pinned commit and checked (identity, licenses, no secrets, an engine for the right processor); 39 checks in a real VS Code on Linux without internet, among them that no address outside VS Code's own is asked for, that the agent's shell cannot find the server key, and that nothing is shared with a Kilo Code on the same computer; a new user's way and a provider of one's own on Windows (x64 and ARM), on a Mac with an Apple chip and on Linux on ARM
+- Inference settings: a login saved by the runtime is removed before a new endpoint is written and at every start, so that it never reaches the new address; unit tests for both and for the settings of the image model
+- Chat: a message longer than the gateway's limit for the history is fetched whole; a hosted model that always reasons gets a second try at a title
 - Inference image build pipeline: GitHub Actions republishes `:latest` on every change to `Dockerfile` or `entrypoint.sh`
 - License + data-locality smoke: image manifest + LICENSE files match what the README claims
 - MCP service round-trip: Google / Jira tool call through the Portal with per-user credentials
@@ -326,7 +360,17 @@ Every release ships with end-to-end tests for the features in scope. Tests grow 
 - **Four model classes, and a build for each.** Small, mid, flagship and frontier, as the Managed Service Subscription has them. The builds page carries a machine to buy and a cloud node for each class, hardware prices with the date they were read, and estimates at the on-demand list prices of Azure and AWS read from the providers' own price lists.
 - **Amazon Ergo is the frontier model.** It replaces GLM-5.2. Its weights as released are 626 GB, so the frontier footprint is eight H200-class or B200-class GPUs.
 
-### v0.4.6 (this release)
+### v0.4.7 (this release)
+
+- **FlatCode, the coding agent for VS Code, as a preview.** It reads and changes the files of a project, runs commands, shows each change as a comparison, and runs several jobs side by side. It works with any model provider and with any server that has an OpenAI-compatible address, has no account and no usage reporting, and comes as a package for Windows, macOS on Apple chips, and Linux. It is built from Kilo Code (MIT) with a thin layer, from source, by the scripts in `flatcode/`. FlatClaw is one of its providers; the server side of that is next.
+- **A model for images.** The inference setting can name a second model on the same endpoint that reads images, for a main model that reads only text. The gateway sends it the picture and gives the main model its description.
+- **The longest answer is a setting** of each model, 8,192 tokens unless it is set.
+- **No old login sent to a new endpoint.** The runtime prefers a login saved in its own store over the key in its configuration, so after a change of provider the previous provider's key went to the new address. The Portal now removes saved logins for its provider before it writes an endpoint, and at every start. If you have changed the inference endpoint of a running deployment, replace the key of the previous provider.
+- **Long answers are shown whole.** The gateway shortens messages over 8,000 characters in the history it returns; the Portal fetches the whole message. Hosted models that always reason now give session titles, and a new chat no longer leaves an empty second session beside it.
+- **The control image builds every time.** The Portal's build opened one database file from several workers, and about half of the clean builds failed with "database is locked".
+
+### v0.4.6
+
 
 - **A local build with a price for the frontier class.** The builds page and the Amazon Ergo build sheet now open on eight 96 GB Blackwell workstation cards in one 4U server, priced part by part with the date each price was read: about $179,000 at the prices read October 14, 2026. Ergo's 4-bit weights are 626 GB, about 74 GiB on each card in SGLang's eight-GPU layout. Six of these cards hold 576 GB, less than the weights, so eight is the smallest count. The data-center server bought by quote and the two-station recipe stay on the page as the other local options.
 - **The control image builds again from a clean install.** The version of the calendar library that the mailbox server pinned, `node-ical` 0.20.1, is no longer on the npm registry, so the image build stopped at that server. It now uses `node-ical` 0.22.1, which reads calendars the same way and no longer brings in `axios`, `moment-timezone` or `uuid`.
@@ -355,6 +399,7 @@ Every release ships with end-to-end tests for the features in scope. Tests grow 
 - **First-party connectors through the plugin contract.** Commerce and CRM (Shopify, Dynamics 365) and estimating from marked-up drawings, alongside Google, Jira, the mailbox server and cPanel, which ship today. The approval queue extended to the mailbox and cPanel servers. The contract (tool groups, role-denied groups, workspace skills, prompt sections, approval executor) documented so partners ship their own add-ons without touching the public tree.
 - **Channels.** The agent where the customer already is: a chat widget on the storefront that runs the same rule book, email in and out, Slack or Teams for internal agents. Every channel ends in the same case record.
 - **Scheduled agents and reports.** Daily and weekly digests, the report that writes itself across several ERPs, exceptions raised to a person; run by the gateway's own scheduler and shown in the Portal.
+- **FlatCode managed by FlatClaw.** An administrator switches FlatCode on for a person, chooses their models, connections, rules and limits in the pages that set up their agent, and gives them one key per device. Provider keys and system credentials stay on the server, and what would be sent, shared or deleted in another system waits for approval.
 - **Model classes per tenant.** Small, mid, flagship (one H100-class card: Gemma 4 31B at FP8) and frontier (eight GPUs, a mixture-of-experts model) served by the same platform, chosen per job and swappable without touching agents; Tool Search for tenants with large tool rosters. Build sheets for the local and cloud versions of each class live on [flatclaw.org/builds](https://flatclaw.org/builds/).
 
 ### v0.6 and later
@@ -363,7 +408,6 @@ Every release ships with end-to-end tests for the features in scope. Tests grow 
 - **Knowledge search with walls in it**: cited answers over the tenant's documents, each user seeing only what their role may read.
 - **Managed provisioning** on the Azure, AWS and Google Cloud lanes with implementation partners; backup and restore of agent state; rehearsed upgrades gated by the contract probe.
 - **Enterprise sign-in** (Okta, Entra ID, Google Workspace) when a tenant needs it.
-- **A developer agent on the same platform** for the teams that build connectors.
 
 - **Retired from the roadmap:** the April component list (RAGFlow as a named service, bge-m3, Scrapling, VoxCPM2, ComfyUI + SDXL, cascade routing, TurboQuant 1M-token context, shared-GPU tiers, a skills studio). The families they served are above, described by what customers get rather than by component; the components come back only when a family needs them.
 

@@ -1,0 +1,25 @@
+{
+  "repository": "Kilo-Org/kilocode",
+  "version": "7.9.0",
+  "tag": "v7.9.0",
+  "commit": "d472b22d96acf6fd51994ada3ed94f80d788eb48",
+  "released": "2026-12-15",
+  "layer": 3,
+  "publish": [
+    "linux-x64",
+    "linux-arm64",
+    "win32-x64",
+    "win32-arm64",
+    "darwin-arm64"
+  ],
+  "packages": {
+    "linux-x64": "0c8d6383e88d8147be56cb62acc750fa9f858db25fcb4ed6c83cb6d968243155",
+    "linux-arm64": "4227a75c731f924d0953c0f74b4f18cc628d74335654e6d343e61cdab473a45f",
+    "alpine-x64": "1435b0ef65b495669ead744c7d40956593d3964d15d22353c582e2fe19b29eb7",
+    "alpine-arm64": "e2a4b4d4053de8e996c97ce5838aa8863678d89ad23781677ef25141b883a5b3",
+    "darwin-x64": "710fd0affb1a49ba92be3c1366ad9fe8d471017a2003730c16f2c6256ebe5dfa",
+    "darwin-arm64": "6849451d4d8fe041be9d709207d834551aa97c68f05dcd4cb7c0a0dba453c5d8",
+    "win32-x64": "88d656cc16afbc9b4ef3c6eb524af0a3e6602050cd5824fd2052fe7972482125",
+    "win32-arm64": "a483d162d4ad35a2733733adb65f32aed8c8967747461d5a206795d05ee5ef45"
+  }
+}

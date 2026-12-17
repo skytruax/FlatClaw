@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth/config";
 import { gatewayClientForSessionKey } from "@/lib/gateways/registry";
+import { withFullText, type HistoryEntry } from "@/lib/openclaw/full-messages";
 import { transcriptToBubbles } from "@/lib/openclaw/transcript";
 import { db, schema } from "@/lib/db/client";
 import { eq } from "drizzle-orm";
@@ -48,7 +49,7 @@ export async function GET(
     const r = (await client.call("chat.history", {
       sessionKey: decoded,
     })) as ChatHistoryResult;
-    const messages = Array.isArray(r.messages) ? r.messages : [];
+    const messages = await withFullText(client, decoded, Array.isArray(r.messages) ? (r.messages as HistoryEntry[]) : []);
     const bubbles = transcriptToBubbles(messages as never[]);
     return NextResponse.json({
       sessionKey: r.sessionKey ?? decoded,

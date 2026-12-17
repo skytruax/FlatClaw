@@ -10,6 +10,7 @@ import { PendingButton } from "@/components/PendingButton";
 import { gatewayMode } from "@/lib/gateways/paths";
 import { listGatewayRecords } from "@/lib/gateways/registry";
 import {
+  DEFAULT_MAX_OUTPUT_TOKENS,
   clearInferenceSettings,
   readInferenceSettings,
   saveInferenceSettings,
@@ -35,12 +36,14 @@ async function saveInference(formData: FormData) {
     const url = String(formData.get("url") ?? "").trim();
     const modelId = String(formData.get("modelId") ?? "").trim();
     const contextWindow = Number(String(formData.get("contextWindow") ?? "").trim());
+    const maxOutputTokens = Number(String(formData.get("maxOutputTokens") ?? "").trim()) || null;
+    const imageModelId = String(formData.get("imageModelId") ?? "").trim() || null;
     const api = String(formData.get("api") ?? "").trim() || null;
     const typedKey = String(formData.get("apiKey") ?? "").trim();
     // empty field = keep the stored key; the checkbox removes it
     const apiKey = formData.get("clearApiKey") ? null : typedKey || undefined;
-    saveInferenceSettings({ url: url || null, modelId, contextWindow, api, apiKey });
-    const pushed = await pushInferenceSettings();
+    saveInferenceSettings({ url: url || null, modelId, contextWindow, maxOutputTokens, imageModelId, api, apiKey });
+    const pushed = await pushInferenceSettings({ keyReplaced: apiKey !== undefined });
     msg = `${pushed.updated.length} gateway config(s) updated`;
     if (pushed.failed.length) {
       status = "fail";
@@ -65,7 +68,7 @@ async function resetInference() {
   let msg = "";
   try {
     clearInferenceSettings();
-    const pushed = await pushInferenceSettings();
+    const pushed = await pushInferenceSettings({ keyReplaced: true });
     msg = `back to the environment values; ${pushed.updated.length} gateway config(s) updated`;
     if (pushed.failed.length) status = "fail";
   } catch (err) {
@@ -166,6 +169,14 @@ export default async function SettingsPage({
           <label className="block">
             <span className="text-xs text-[hsl(var(--fc-fg-muted))]">Context window (tokens)</span>
             <input name="contextWindow" type="number" min={1024} step={1024} defaultValue={inference.contextWindow} className={inputClass} />
+          </label>
+          <label className="block">
+            <span className="text-xs text-[hsl(var(--fc-fg-muted))]">Model for images (optional; same endpoint, used when the model above cannot read them)</span>
+            <input name="imageModelId" type="text" defaultValue={inference.imageModelId ?? ""} placeholder="none" className={inputClass} />
+          </label>
+          <label className="block">
+            <span className="text-xs text-[hsl(var(--fc-fg-muted))]">Longest answer (tokens)</span>
+            <input name="maxOutputTokens" type="number" min={256} step={1} defaultValue={inference.maxOutputTokens ?? ""} placeholder={String(DEFAULT_MAX_OUTPUT_TOKENS)} className={inputClass} />
           </label>
           <label className="block">
             <span className="text-xs text-[hsl(var(--fc-fg-muted))]">Wire protocol (self-hosted: chat completions; OpenAI hosted reasoning models: Responses)</span>

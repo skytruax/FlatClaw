@@ -1,0 +1,12 @@
+{
+  "name": "FlatCode",
+  "id": "flatcode",
+  "publisher": "FlatClaw",
+  "description": "The coding agent of FlatClaw, the open-source Private AI Platform. Use it with a model provider of your own, or let your company's FlatClaw server manage it.",
+  "site": "https://flatclaw.org/flatcode/",
+  "source": "https://github.com/skytruax/FlatClaw",
+  "categories": ["AI", "Chat", "Programming Languages"],
+  "keywords": ["flatclaw", "flatcode", "private ai", "coding agent", "agent", "chat"],
+  "preview": true,
+  "preRelease": false
+}

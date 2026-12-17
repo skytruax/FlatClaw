@@ -241,20 +241,16 @@ export async function POST(req: Request) {
 
   try {
     const client = await gatewayClientFor(agentId);
-    const r = (await client.call("sessions.create", {
+    // The key is ours: without one the gateway files the session under
+    // `agent:<id>:dashboard:<uuid>`, which the list above hides, and the chat
+    // would then open a second session beside it.
+    const sessionKey = `agent:${agentId}:${randomUUID()}`;
+    await client.call("sessions.create", {
       agentId,
+      key: sessionKey,
       // OpenClaw 2026.9 names it `label` and rejects an unknown `title`.
       ...(typeof body.title === "string" && body.title.trim() ? { label: body.title.trim() } : {}),
-    })) as { sessionKey?: string; sessionId?: string };
-    const sessionKey =
-      r.sessionKey ??
-      (r.sessionId ? `agent:${agentId}:${r.sessionId}` : null);
-    if (!sessionKey) {
-      return NextResponse.json(
-        { error: "gateway returned no sessionKey" },
-        { status: 502 },
-      );
-    }
+    });
     await db.insert(schema.sessionsMeta).values({
       id: randomUUID(),
       userId: session.user.id,

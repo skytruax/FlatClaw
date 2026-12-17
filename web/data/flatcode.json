@@ -1,0 +1,48 @@
+{
+  "version": "7.9.3",
+  "released": "December 17, 2026",
+  "release": "v0.4.7",
+  "vscode": "1.105.1",
+  "files": [
+    {
+      "system": "windows",
+      "label": "Intel or AMD (x64)",
+      "main": true,
+      "file": "flatcode-7.9.3-win32-x64.vsix",
+      "bytes": 127010020,
+      "sha256": "065520ab0d6eac4fab2d2a199db59ca60eb2f1d72b3f33b8b4449797e7842048"
+    },
+    {
+      "system": "windows",
+      "label": "ARM (arm64)",
+      "main": false,
+      "file": "flatcode-7.9.3-win32-arm64.vsix",
+      "bytes": 121295151,
+      "sha256": "3b9220a7c29ace29497f1a5fed3237211b48def2fcad4c53df6a9a288151cacb"
+    },
+    {
+      "system": "macos",
+      "label": "Apple chip (M1 or newer)",
+      "main": true,
+      "file": "flatcode-7.9.3-darwin-arm64.vsix",
+      "bytes": 113365510,
+      "sha256": "f7eaf6fde8b46510d66a4ed0429bb3c0b8dc598748c7bf7b051bb55dd57df6aa"
+    },
+    {
+      "system": "linux",
+      "label": "Intel or AMD (x64)",
+      "main": true,
+      "file": "flatcode-7.9.3-linux-x64.vsix",
+      "bytes": 124371653,
+      "sha256": "77936c525b5d8c279d06e599608f33a747d93b1f1dc7f04e811059266e02dc6e"
+    },
+    {
+      "system": "linux",
+      "label": "ARM (arm64)",
+      "main": false,
+      "file": "flatcode-7.9.3-linux-arm64.vsix",
+      "bytes": 123841732,
+      "sha256": "aaca0bd41b2c43adb264bed793c2ffaf0541f0172082f180de7fb6844a130c06"
+    }
+  ]
+}

@@ -11,6 +11,9 @@ import type { ConfigBlob } from "@/lib/openclaw/agent-roster";
 export const INFERENCE_PROVIDER_ID = "openai";
 export const DEFAULT_MODEL_ID = "gemma-4-31b-it";
 export const DEFAULT_CONTEXT_WINDOW = 262144;
+/** The longest single answer, reasoning included. Providers refuse a request above their
+ *  model's own maximum, so a higher value is set per model and never assumed. */
+export const DEFAULT_MAX_OUTPUT_TOKENS = 8192;
 /** The wire protocol the gateway speaks to the endpoint. SGLang serves chat
  *  completions; OpenAI's hosted reasoning models only take function tools
  *  through the Responses API. */
@@ -25,6 +28,12 @@ export interface InferenceSettings {
   url: string | null;
   modelId: string;
   contextWindow: number;
+  /** The longest single answer in tokens; absent or null = DEFAULT_MAX_OUTPUT_TOKENS. */
+  maxOutputTokens?: number | null;
+  /** A model on the same endpoint that reads images, for when `modelId` cannot. The gateway
+   *  sends it the picture and gives `modelId` its description. The same id as `modelId` says
+   *  that the main model reads images itself. Absent or null = text only. */
+  imageModelId?: string | null;
   /** Bearer key for a hosted endpoint; null = none (self-hosted). */
   apiKey?: string | null;
   api?: InferenceApi;
@@ -57,26 +66,33 @@ export function modelRefFor(s: InferenceSettings): string | null {
   return s.url ? `${INFERENCE_PROVIDER_ID}/${s.modelId}` : null;
 }
 
+/** The separate model that reads images, or null when there is none or the main model does it. */
+export function imageModelRefFor(s: InferenceSettings): string | null {
+  return s.url && s.imageModelId && s.imageModelId !== s.modelId ? `${INFERENCE_PROVIDER_ID}/${s.imageModelId}` : null;
+}
+
 /** The provider entry a gateway needs for these settings (same shape start-control.sh seeds). */
 export function inferenceProviderEntry(s: InferenceSettings): Record<string, unknown> | null {
   if (!s.url) return null;
   const api = inferenceApiOf(s);
+  const model = (id: string, maxTokens: number, input: string[]) => ({
+    id,
+    name: modelDisplayName(id),
+    api,
+    contextWindow: s.contextWindow,
+    maxTokens,
+    reasoning: true,
+    input,
+    compat: { supportsTools: true, supportsReasoningEffort: true },
+  });
   return {
     baseUrl: s.url,
     apiKey: s.apiKey || NO_AUTH_KEY,
     api,
     timeoutSeconds: 600,
     models: [
-      {
-        id: s.modelId,
-        name: modelDisplayName(s.modelId),
-        api,
-        contextWindow: s.contextWindow,
-        maxTokens: 8192,
-        reasoning: true,
-        input: ["text"],
-        compat: { supportsTools: true, supportsReasoningEffort: true },
-      },
+      model(s.modelId, s.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS, s.imageModelId === s.modelId ? ["text", "image"] : ["text"]),
+      ...(imageModelRefFor(s) ? [model(s.imageModelId!, DEFAULT_MAX_OUTPUT_TOKENS, ["text", "image"])] : []),
     ],
   };
 }
@@ -104,19 +120,22 @@ function sameProvider(current: unknown, desired: Record<string, unknown>): boole
  * Write the settings into a gateway config document. With no URL the
  * provider is removed and the default model unset (turns then fail with a
  * clear "no model" error instead of reaching a dead endpoint). Returns the
- * keys changed.
+ * keys changed. `keyReplaced` writes the provider even when it looks the same:
+ * a running gateway hands its key back masked, so a new key alone cannot be
+ * told from the old one.
  */
-export function applyInferenceSettings(cfg: ConfigBlob, s: InferenceSettings): string[] {
+export function applyInferenceSettings(cfg: ConfigBlob, s: InferenceSettings, opts: { keyReplaced?: boolean } = {}): string[] {
   const changed: string[] = [];
   const blob = cfg as ConfigBlob & { models?: { providers?: Record<string, unknown> } };
   blob.models = blob.models ?? {};
   blob.models.providers = blob.models.providers ?? {};
   blob.agents = blob.agents ?? {};
   blob.agents.defaults = blob.agents.defaults ?? {};
+  const defaults = blob.agents.defaults as { imageModel?: unknown };
   const desired = inferenceProviderEntry(s);
   const current = blob.models.providers[INFERENCE_PROVIDER_ID];
   if (desired) {
-    if (!sameProvider(current, desired)) {
+    if (opts.keyReplaced || !sameProvider(current, desired)) {
       blob.models.providers[INFERENCE_PROVIDER_ID] = desired;
       changed.push(`models.providers.${INFERENCE_PROVIDER_ID}`);
     }
@@ -125,6 +144,12 @@ export function applyInferenceSettings(cfg: ConfigBlob, s: InferenceSettings): s
       blob.agents.defaults.model = ref;
       changed.push("agents.defaults.model");
     }
+    const imageRef = imageModelRefFor(s);
+    if (imageRef && defaults.imageModel !== imageRef) {
+      defaults.imageModel = imageRef;
+      changed.push("agents.defaults.imageModel");
+    }
+    if (!imageRef) dropOurImageModel(defaults, changed);
   } else {
     if (current !== undefined) {
       delete blob.models.providers[INFERENCE_PROVIDER_ID];
@@ -134,6 +159,14 @@ export function applyInferenceSettings(cfg: ConfigBlob, s: InferenceSettings): s
       delete blob.agents.defaults.model;
       changed.push("agents.defaults.model");
     }
+    dropOurImageModel(defaults, changed);
   }
   return changed;
+}
+
+/** Take away an image model this module set. One on another provider is an operator's choice and stays. */
+function dropOurImageModel(defaults: { imageModel?: unknown }, changed: string[]): void {
+  if (typeof defaults.imageModel !== "string" || !defaults.imageModel.startsWith(`${INFERENCE_PROVIDER_ID}/`)) return;
+  delete defaults.imageModel;
+  changed.push("agents.defaults.imageModel");
 }

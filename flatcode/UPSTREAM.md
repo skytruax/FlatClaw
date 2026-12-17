@@ -1,0 +1,168 @@
+# Following Kilo Code
+
+FlatCode is a fork of Kilo Code, but not a changed copy that we merge into. There is no branch of ours with Kilo's code
+in it. Each release of FlatCode is made anew from a release of Kilo:
+
+```
+ Kilo's source at a pinned commit
+   │  build/source.py      the engine's name for itself, no address of Kilo, folders of our own
+   │  Kilo's build scripts unchanged, in a container, for all eight platforms
+   ▼
+ eight packages of Kilo Code
+   │  layer/apply.py       name, mark, ids, Kilo's account and services out, our files in
+   ▼
+ eight packages of FlatCode
+```
+
+So there is never a merge conflict. What can happen is that Kilo moves something a change of ours looks for. Then the
+run stops and names it.
+
+**How often that will be.** Checked on December 16, 2026: the layer as it is now fits all 30 packages that Kilo
+published between October 1 and December 15, from 7.8.1 to 7.9.0. Kilo publishes two or three releases a week, about
+one of them stable.
+
+## 1. The pin: `upstream.json`
+
+`tag` and `commit` say what we build. The build stops when the tag no longer points to that commit. `layer` counts our own
+versions on the same Kilo release and goes back to 1 with each new one: raising it makes a new version (PUBLISHING.md section 2).
+`publish` lists the platforms that go to the Marketplace. `packages` holds the checksums of the packages Kilo published,
+for the quick way (below).
+
+## 2. Two ways to make a package
+
+| | `build/from-source.sh` | `build/from-release.sh <platform>` |
+|---|---|---|
+| Starts from | Kilo's source at the pinned commit | the package Kilo published |
+| Takes | about 11 minutes for all eight platforms, 6 for one | under a minute |
+| Includes the source step and the license texts | yes | no: the model's visible reasoning says "You are Kilo", and the folders are shared with Kilo Code |
+| Use it for | everything we give to other people | trying a change in the layer or the panel, and checking a new Kilo release |
+
+Why we publish only what we built: the MIT license covers Kilo's source without any doubt. Kilo's published package
+carries the same license text, but Kilo's terms of service also restrict changes to its software, and only say that an
+open source license may override that. Building from source leaves nothing to argue about, and it proves that we can go
+on without Kilo.
+
+The engines we build carry no certificate. Macs need at least a simple signature that matches the file. The build tool
+gives one to the engine for Apple chips, and not to the one for Intel chips (PUBLISHING.md section 6).
+
+## 3. What we change, and why
+
+In the source (`build/source.py`):
+
+| Change | Why |
+|---|---|
+| "You are Kilo …" becomes "You are FlatCode …" in 22 instruction files, with our addresses for help | The agent says who it is, and the model's visible reasoning quotes these lines |
+| The name in the engine's code: pages after a sign-in, titles of tools, errors, and the headers sent to providers such as OpenRouter and to connections one signs in to | We are not Kilo Code, and must not say so to others |
+| Kilo's website is not asked whether this computer is online. The document that describes us to connections is on our own website | Nothing contacts Kilo |
+| Folders of our own in the user's home (`flatcode`, `flatcode-uts`, `.flatcode`) and for a whole computer (`/etc/flatcode`). The storage of Kilo's older extension is not read | Settings, logins, connections with their tokens and a Kilo account on the same computer stay apart. Kilo 8 will also move and change its folder |
+| A settings file that exists before the first start does not get "run commands without asking" written into it | Kilo does that for its older users, and we have none |
+| The engine's help on itself names our folders and says where things are (`layer/WHERE.md`) | The agent reads it when a person asks about FlatCode. With Kilo's folders in it, it would change the settings of a Kilo Code beside it |
+
+In the package (`layer/apply.py`):
+
+| Change | Why |
+|---|---|
+| Name, description, version, icon, links and keywords in the two manifests | Our identity on the Marketplace |
+| "Kilo" and "Kilo Code" in all texts for people, in every language | White label |
+| The welcome sentence in the chat points to FlatClaw or a provider of the person's choice | Explains both ways to use FlatCode |
+| Ids of commands, settings and views: `kilo-code.new.…` becomes `flatcode.…` | Two extensions cannot register the same ones, and people see them in VS Code's settings |
+| The entry file is ours | It starts first, then starts Kilo's extension |
+| One call in Kilo's code asks `panel/engine.js` for the engine's settings | The only place where our code is called from Kilo's |
+| Five addresses of Kilo's services lead nowhere, links to Kilo's site lead to ours | Nothing contacts Kilo, even when something is overlooked |
+| Both prompt bundles skip a full text diff and list replacement when no collapsed pastes exist. Modern Chromium uses `field-sizing: content` for nonempty input, capped at Kilo's 200 px, instead of forcing height layout on each key; empty input and older engines keep Kilo's native sizing | Reduce avoidable input highlighting and synchronous layout work without changing the prompt protocol or how visible text is painted |
+| `/remote`, and the buttons for Kilo's profile and marketplace, are gone. "Browse Marketplace" shows a sentence instead | They need a Kilo account |
+| `layer/hide.css` hides seven pieces: account switcher, notices, feedback, cloud history (two), the gateway link, remote control, and the About page | Same. They are spread over 50 to 70 of Kilo's files, so cutting them out would break with nearly every release. Hidden, they cost one line each |
+| ffmpeg, Kilo's logos, change log, tests and notes are left out | License (PUBLISHING.md section 3), identity, size |
+| `CLAUDE.md` files are read by default | Many projects have one |
+
+With settings and environment only (`panel/engine.js`, `panel/provider.js`): usage reporting, sharing, session upload,
+presence, self-update and the download of model lists are off. The providers "Kilo Gateway" and "Anaconda Desktop"
+(Kilo's owner) are not in the list. `panel/display.js` uses the same webview seam to add font colors and reasoning window
+height to Display, and stores them locally. Theme defaults have no overrides. The layer stops if Kilo moves the Display
+tab or changes the 120 px reasoning rule, rather than silently losing these additions.
+
+`panel/provider.js` relies on the names of these messages between Kilo's pages and its extension: `providersLoaded`,
+`connectProvider`, `disconnectProvider`, `providerConnected`, `providerDisconnected`, `providerActionError`,
+`configLoaded`, `configUpdated`, `updateConfig`, `configUpdateFailed`, `autoApproveState`, `workStyleLoaded`,
+`requestMcpStatus`. The panel test "provider" fails when one of them changes.
+
+## 4. Taking over a release of Kilo
+
+1. Put the new tag, commit, version, date and checksums into `upstream.json`, and set `layer` to 1. Kilo publishes the
+   checksums as `kilo-vscode-SHA256SUMS`.
+2. `./build/from-release.sh linux-x64`. If it stops, find where Kilo moved the piece it names, and correct the pattern.
+   Do not loosen it.
+3. Run the panel tests (section 6).
+4. Read what changed in the places that matter: `git diff <old tag> <new tag> --` followed by the paths in section 5.
+5. `./build/from-source.sh`, the panel tests again on the result, and `tests/panel/native.mjs` on Windows and a Mac.
+6. Open a pull request with the test results, the list from step 4 and one sentence on each point that matters to us.
+   A person reads it, tries the package, and merges.
+
+Look at every new release of Kilo once a week, and at once when it mentions security.
+
+## 5. What to look at in a new release
+
+| Place in Kilo's repository | Why |
+|---|---|
+| `packages/kilo-vscode/src/services/cli-backend/server-manager.ts` | How the engine is started and what it is told |
+| `packages/opencode/src/config/config.ts`, `paths.ts` | The order in which settings win. Ours must stay last |
+| `packages/opencode/src/permission/`, `src/kilocode/permission/` | What is asked, what is forbidden |
+| `packages/opencode/src/kilocode/process/env.ts` | What the agent's shell gets to see |
+| `packages/kilo-telemetry/`, `src/services/telemetry/` | New ways to report usage |
+| `packages/kilo-gateway/`, `src/kilocode/account/`, `src/kilo-sessions/` | New calls to Kilo's services |
+| `packages/opencode/src/mcp/` | How connections are called |
+| `packages/kilo-vscode/webview-ui/src/components/chat/PromptInput.tsx`, `prompt-input.css`, `hooks/usePasteCollapse.ts` | Prompt painting, height measurement and paste reconciliation are guarded for latency improvements |
+| `LICENSE`, the licenses of bundled programs | We may stop at the last release we can use |
+
+Three kinds of finding stop an upgrade: a new address that is contacted, a setting of ours that no longer wins, and a
+change of license.
+
+## 6. The panel tests
+
+They run a real VS Code in a container, with the stand-in server and without internet. Every name that anything asks
+for is written down, and the test fails when one does not belong to VS Code itself. Pictures are in `.work/shots/`.
+
+```bash
+./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix                          # a new user, 9 checks
+SCENARIO=own ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix             # a provider of one's own, 5 checks
+SCENARIO=provider ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix        # FlatClaw as a provider, and nothing of Kilo Code's taken over, 9 checks
+SCENARIO=beside ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix <Kilo's own package>    # side by side, 7 checks
+SCENARIO=display ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix          # Display additions, 9 checks
+SCENARIO=latency ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix <Kilo's own package> # typed input against stock Kilo
+```
+
+On Windows and macOS, and on a Linux that is not in a container, the same tests run in a VS Code that is fetched for them
+and has empty folders of its own. They need internet, and nobody writes down the names that are asked for:
+
+```bash
+node tests/panel/native.mjs <FlatCode's package for this system>          # a new user, and a provider of one's own, 11 checks
+```
+
+## 7. Version 2 of Kilo
+
+Kilo is moving to a new engine. New features go only to its `v2` branch, and the 7.x line we use gets fixes. A preview
+of version 2 is on the Marketplace. It will replace the present extension as version 8.0.0. Kilo has named no date.
+
+What we know from a trial on December 16, 2026: FlatCode builds from that branch and answers in VS Code. The seams we
+use exist there too, the engine can also take its settings from a server by itself, and rules sent that way held where
+7.x can be talked out of them. The ids, the messages between the pages and the extension, and the settings' format
+are different.
+
+So: start on 7.x, which works today. Keep the panel thin, and the engine's format on the server's side, where one
+change serves everyone. Take the move when three things are true: 8.0.0 is
+Kilo's stable release, our panel tests pass on it, and the first point release after it is out. Until then, take the
+fixes from 7.x.
+
+FlatCode's own folders matter here: Kilo 8 will take over Kilo's folder and change what is in it, and a 7.x engine that
+shares it may stop working.
+
+## 8. If Kilo stops, is sold or changes its license
+
+- **The mirror.** We keep a copy of Kilo's repository with all tags, untouched, in our GitHub organization. The build
+  can use it by changing `repository` in `upstream.json`.
+- **The license.** What was released under MIT stays under MIT. We can go on from the last such release.
+- **It has happened to others.** Another well-known coding extension was bought on December 16, 2026 and put into
+  maintenance on the same day. Kilo itself was bought by Anaconda in July 2026.
+- **The second choice** is the panel of Kimi Code (MIT and Apache 2.0), whose settings and rules also come from a
+  configuration file. The server side of FlatCode would stay as it is: only `config` in the contract is made for one
+  engine.

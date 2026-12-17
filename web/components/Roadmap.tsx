@@ -1,9 +1,11 @@
 const milestones = [
   {
-    version: "v0.4.6",
+    version: "v0.4.7",
     status: "This release",
     points: [
-      "A local build with a price for the frontier class: eight 96 GB Blackwell workstation cards in one 4U server hold Amazon Ergo's 626 GB of 4-bit weights, priced part by part with the date each price was read",
+      "FlatCode, the coding agent for VS Code, as a preview: it reads and changes the files of a project, runs commands and shows every step, with any model provider or a server of your own. Downloads for Windows, macOS and Linux are on the FlatCode page",
+      "A second model for images, and the longest answer of each model, in the Portal's inference settings; long answers are shown whole, and a saved login is never sent to a new endpoint",
+      "A local build with a price for the frontier class (since v0.4.6): eight 96 GB Blackwell workstation cards in one 4U server hold Amazon Ergo's 626 GB of 4-bit weights, priced part by part with the date each price was read",
       "Tokenomics for all four model classes (since v0.4.5): the cost per million output tokens on the small, mid, flagship and frontier classes, each from a published throughput figure named with its source, and Amazon Ergo charted beside Claude, Kimi and GLM on nine public benchmarks",
       "The developer lane reaches a tenant's own model server through a port forward, so no inference endpoint is public anywhere",
       "Live prices for parts: each named part on the builds page links to today's prices, beside the dated price a person read",
@@ -30,6 +32,7 @@ const milestones = [
       "First-party connectors through the plugin contract — commerce and CRM (Shopify, Dynamics 365) and estimating from marked-up drawings, alongside Google, Jira, the mailbox server and cPanel, which ship today; approvals extended to those two; the contract documented so partners ship their own",
       "Channels — the agent where the customer already is: a chat widget on the storefront running the same rule book, email in and out, Slack or Teams for internal agents; every channel ends in the same case record",
       "Scheduled agents and reports — daily and weekly digests, the report that writes itself across several ERPs, exceptions raised to a person",
+      "FlatCode managed by FlatClaw: one administrator sets the models, connections, rules and limits of each person's coding agent, keys and credentials stay on the server, and what would be sent, shared or deleted in another system waits for approval",
       "Model classes per tenant: small, mid, flagship (one H100-class card) and frontier (eight GPUs, a mixture-of-experts model) on the same platform, chosen per job and swappable without touching agents; a build sheet for each class on the Builds page",
     ],
   },
@@ -41,7 +44,6 @@ const milestones = [
       "Knowledge search with walls in it — cited answers over your documents, each user seeing only what their role may read",
       "Managed provisioning on the Azure, AWS and Google Cloud lanes with implementation partners; backup and restore of agent state; rehearsed upgrades",
       "Enterprise sign-in (Okta, Entra ID, Google Workspace) when a tenant needs it",
-      "A developer agent on the same platform for the teams that build connectors",
     ],
   },
 ];

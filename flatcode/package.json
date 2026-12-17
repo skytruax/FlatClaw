@@ -1,0 +1,14 @@
+{
+  "name": "flatcode",
+  "private": true,
+  "description": "FlatCode, the coding agent of FlatClaw: a thin layer on Kilo Code. See README.md.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "test": "node --test tests/unit/*.test.mjs",
+    "package": "./build/from-release.sh",
+    "build": "./build/from-source.sh",
+    "try": "./try.sh",
+    "test:panel": "./tests/panel/run.sh"
+  },
+  "engines": { "node": ">=22" }
+}

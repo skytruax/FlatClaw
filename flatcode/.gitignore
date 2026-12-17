@@ -1,0 +1,4 @@
+.work/
+node_modules/
+# The root .gitignore leaves out every folder of this name. Here it holds the build scripts.
+!build/

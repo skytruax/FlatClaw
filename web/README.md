@@ -15,6 +15,9 @@ Stack: Next.js 16 + React 19 + Tailwind 4, static export.
 - `/partners` — cloud partners (Azure, AWS, Google Cloud, Northflank, your own
   hardware; data in `lib/clouds.ts`) and implementation partners.
 - `/tokenomics` — per-token API pricing vs a dedicated H100.
+- `/flatcode`: FlatCode, the coding agent for VS Code, with its downloads. `data/flatcode.json` names the files and their
+  release; `flatcode/build/release.py` writes it. The pictures and `oauth/client.json`, which tells the servers people
+  connect FlatCode to who it is, are in `public/flatcode/`.
 - `/about`, `/contributors`.
 
 ## Design system
