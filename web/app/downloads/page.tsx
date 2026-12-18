@@ -75,6 +75,7 @@ export default function DownloadsPage() {
               <p className="mt-3 text-sm leading-relaxed">Select <strong>Use Synthetic</strong>, paste your API key and choose <strong>Start chatting</strong>. See <Link className={textLink} href="/flatcoworker/#workspace">other connection options</Link>.</p>
             </>
           ) : <p className="mt-3">Desktop downloads are currently unavailable.</p>}
+          <p className="mt-5 border-t border-slate-200 pt-4 text-sm leading-relaxed">Looking for the full Kilo Desktop workspace? <Link className={textLink} href="/flatcoworker/#kilo-eval">FlatCoworker Eval</Link> is a separate source-only evaluation. No Kilo Desktop installer is included here.</p>
         </section>
         <section id="flatcode" className="scroll-mt-24 rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200 lg:p-7">
           <p className="text-xs font-semibold uppercase tracking-widest text-[hsl(var(--brand-accent-deep))]">VS Code and PyCharm</p>

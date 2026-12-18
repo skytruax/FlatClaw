@@ -12,6 +12,9 @@
   "author": "FlatClaw",
   "main": "main/index.cjs",
   "scripts": {
+    "kilo:build": "node kilo-eval/build.mjs",
+    "kilo:start": "node kilo-eval/launch.mjs",
+    "kilo:test": "node --test kilo-eval/desktop.test.mjs",
     "screenshot": "node test/screenshot.mjs",
     "build": "node build.mjs",
     "start": "npm run build && electron .",

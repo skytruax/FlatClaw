@@ -1,0 +1,12 @@
+/* Decorate the unused part of Kilo's drag strip without resizing it or adding controls. */
+[data-qa-id="sidebar-titlebar"] > .drag-region::after {
+  content: "";
+  position: absolute;
+  inset: 50% 8px auto 4px;
+  transform: translateY(-50%);
+  max-width: 190px;
+  height: 24px;
+  border-radius: 5px;
+  background: #22314a url("./evaluation-brand.svg") center / 88% auto no-repeat;
+  pointer-events: none;
+}

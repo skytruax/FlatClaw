@@ -46,6 +46,24 @@ Direct chat accepts up to five local TXT, CSV, TSV, JSON or Markdown files per m
 
 To build from source with Node 24, run `npm ci`, `npm test` and `npm run pack -- --publish never` in [`flatcoworker/`](flatcoworker/). The build fetches the pinned Kilo Code libraries. The app has no editor, terminal or worktrees.
 
+### FlatCoworker Eval
+
+This separate, source-only evaluation builds [Kilo Desktop v1.0.2](https://github.com/Kilo-Org/kilo-desktop/tree/v1.0.2) at commit `4aba46bffdeaee1a7391bfb3106409823e767ec0` with its bundled Kilo CLI 7.8.40. The [source changes](flatcoworker/kilo-eval/) add a separate app identity, title bar branding, a profile launcher and an optional FlatClaw test connection. The original Kilo workspace, onboarding, provider list and plugins stay intact. The FlatCoworker 0.2.0 ZIPs above are a different app.
+
+**Evaluation only.** Review [Anaconda's Kilo Desktop license](flatcoworker/kilo-eval/LICENSE.md) before building. Production use requires a valid commercial agreement with the copyright holder. No compiled Kilo Desktop package is distributed here.
+
+Use a fresh checkout of this tag with Git, Node.js 24, npm and Corepack available. On Windows, build natively with Python and Visual Studio's Desktop development with C++ workload and Windows SDK. See [Windows prerequisites](https://github.com/Kilo-Org/kilo-desktop/blob/v1.0.2/docs/windows-setup.md). The build needs internet access to fetch and verify the pinned source, install dependencies and package the app on your machine.
+
+```sh
+cd flatcoworker
+npm ci --ignore-scripts
+npm run kilo:build
+npm run kilo:test
+npm run kilo:start
+```
+
+Use a test folder with non-sensitive files. For personal testing, select Synthetic in Kilo's AI Providers settings. Provider usage can incur charges. For managed testing, use `npm run kilo:start -- --gateway` with a compatible test Portal and device key. This uses a disposable profile. The public server does not include that managed API. See [security notes](SECURITY.md#scope).
+
 ## FlatCode: the coding agent, in VS Code
 
 FlatCode is the part of FlatClaw that works on a developer's computer. It reads and changes the files of a project, runs commands and tests, and shows every step. It works with the model you choose: one on your own hardware, or any provider you have a key for. It has no account and no cloud of its own.
@@ -87,7 +105,9 @@ The [cloud partners page](https://flatclaw.org/partners) has the detail per lane
 
 ---
 
-## v0.4.9 prerelease scope
+## v0.4.10 prerelease scope
+
+**v0.4.10 adds the FlatCoworker Eval source changes.** No Kilo Desktop binary is included. The public server runtime, OpenClaw version and existing download links are unchanged.
 
 **v0.4.9 adds provider choice to FlatCoworker.** The desktop app works without a FlatClaw account. The server runtime, OpenClaw pin and FlatCode downloads have not changed.
 
@@ -111,7 +131,7 @@ v0.1.0 shipped the architecture and the published inference image; v0.2.0 made i
 - **Control-plane build.** [`infra/control/`](infra/control/) builds the Portal, the OpenClaw gateway and every MCP server in the repository into one image. The MCP servers are discovered at build time, so adding one means adding a folder and its plugin file, with no list to edit. The scripts in [`infra/scripts/`](infra/scripts/) build and roll out a commit and start and stop the model server inside the project's network, all from one tenant file.
 - Apache 2.0 license, OSI-approved.
 
-**Not in v0.4.9: see [Roadmap](#roadmap)**
+**Not in v0.4.10: see [Roadmap](#roadmap)**
 - **Rule books as files and approvals by role** — the pattern proven on a customer-service agent this quarter (limits and escalation rules the business edits, applied as code; decisions written back to the system of record) generalized to every connector, with approvers routed by role (v0.5).
 - **More first-party connectors** — commerce and CRM, estimating from drawings — through the plugin contract, and the contract documented for partners (v0.5). The approval queue extended to the mailbox and cPanel servers.
 - **Channels** — a chat widget on the storefront, email in and out, Slack or Teams for internal agents (v0.5); **scheduled agents and reports** (v0.5); **model classes per tenant** (v0.5).
@@ -318,6 +338,8 @@ It is the SGLang base plus a single `entrypoint.sh` layer, built registry-to-reg
 
 Every release ships with end-to-end tests for the features in scope. Tests grow as features land, never the other way around — silent hangs and feature claims without verification are release blockers.
 
+**v0.4.10 evaluation checks:** On Linux, the packaged Kilo desktop opened and the bundled CLI streamed a reply from a local fixture through the relay. Tests also check source parity, the Synthetic model catalog, profile isolation, loss of access on revocation, Windows command handling and icon generation. These checks do not establish native Windows or macOS support or test a paid provider.
+
 **v0.4.9 desktop checks:** The packaged Linux app was tested against a local compatible API and a test Portal. Tests cover blank startup, file selection, disconnection and switching providers. Provider request tests use synthetic responses rather than paid API calls. The four ZIPs have matching application payloads and individual checksums. Native installation on macOS and Windows remains unverified.
 
 **v0.4.7 verifies:**
@@ -382,6 +404,10 @@ Every release ships with end-to-end tests for the features in scope. Tests grow 
 - **Four model classes, and a build for each.** Small, mid, flagship and frontier, as the Managed Service Subscription has them. The builds page carries a machine to buy and a cloud node for each class, hardware prices with the date they were read, and estimates at the on-demand list prices of Azure and AWS read from the providers' own price lists.
 - **Amazon Ergo is the frontier model.** It replaces GLM-5.2. Its weights as released are 626 GB, so the frontier footprint is eight H200-class or B200-class GPUs.
 
+### v0.4.10 (source-only evaluation)
+
+- Build [FlatCoworker Eval](#flatcoworker-eval) locally with Kilo Desktop and its bundled CLI. No changes to the standalone preview downloads.
+
 ### v0.4.9 (desktop prerelease)
 
 - FlatCoworker 0.2.0 opens to an empty chat with direct provider options and local text attachments. No demo content is bundled.
@@ -445,6 +471,8 @@ Every release ships with end-to-end tests for the features in scope. Tests grow 
 ---
 
 ## License
+
+**Kilo Desktop and modifications to it**: Copyright 2026-present Anaconda, Inc. The [Open Core Ventures Source Available License v1.0](flatcoworker/kilo-eval/LICENSE.md) permits modification, testing and publication of modifications. Anaconda retains all right, title and interest in the modifications. Production use requires a valid commercial agreement. FlatClaw's Apache license does not relicense Kilo Desktop or modifications to it. Third-party components retain their original terms.
 
 **FlatClaw itself**: Apache 2.0. See [`LICENSE`](LICENSE). Read, audit, fork, run, modify, redistribute — explicit patent grant included. OSI-approved.
 

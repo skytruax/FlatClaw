@@ -18,6 +18,7 @@ We aim to:
 
 **In scope:**
 
+- FlatCoworker Eval build and launch scripts in `flatcoworker/kilo-eval/`. This is a source-only evaluation of Kilo Desktop. Build in a disposable test environment with non-sensitive data. The agent can run commands and change files. A separate profile is not a security sandbox. Only use a trusted test Portal, and never share its device key, temporary relay address or logs. The tests use local fixtures and require no live keys.
 - FlatCoworker desktop preview. The v0.4.9 ZIP files are unsigned and the Mac app is not notarized. Checksums detect file changes but do not verify publisher identity. Keep operating system protections enabled. Use non-sensitive data for evaluation. In direct mode, chat and local attachments go to the selected provider outside the FlatClaw Gateway. Use only approved endpoints and a provider-specific key. Saving a key is optional and requires secure system storage.
 - This repository — Portal, web/, infra scripts, inference Dockerfile + entrypoint, branding assets, documentation.
 - The published GHCR image [`ghcr.io/skytruax/flatclaw-inference:latest`](https://github.com/skytruax/FlatClaw/pkgs/container/flatclaw-inference).

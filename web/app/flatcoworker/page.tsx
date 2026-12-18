@@ -5,7 +5,7 @@ import { ArrowDown, ArrowRight, Download } from "lucide-react";
 import { Section } from "@/components/Section";
 import { Screenshot } from "@/components/Screenshot";
 import { desktop as desktopRelease, fileSize } from "@/lib/downloads";
-import { SCHEDULE_DEMO_URL } from "@/lib/site";
+import { GITHUB_URL, SCHEDULE_DEMO_URL, SITE_VERSION } from "@/lib/site";
 import { BidCalculator, OakHallTour, WorkspaceTour } from "./Tour";
 
 const title = "FlatCoworker for Windows and macOS";
@@ -40,6 +40,7 @@ export default function FlatCoworkerPage() {
                 <Download size={18} aria-hidden="true" />{desktop.unsigned ? "Download the unsigned preview" : "Download FlatCoworker"}
               </a>}
               <a href="#workspace" className="inline-flex items-center gap-2 py-2 underline-offset-4 hover:underline">Choose a provider <ArrowDown size={17} aria-hidden="true" /></a>
+              <a href="#kilo-eval" className="inline-flex items-center gap-2 py-2 text-sky-200 underline-offset-4 hover:underline">Kilo Desktop evaluation <ArrowDown size={17} aria-hidden="true" /></a>
             </div>
             <p className="mt-4 text-sm text-slate-200">{desktop ? "Windows and macOS. Use your own provider without a FlatClaw server." : "Desktop downloads are currently unavailable."}</p>
           </div>
@@ -91,6 +92,25 @@ export default function FlatCoworkerPage() {
           </figure>
         </div>
         <Link href="/gateway/#portal" className="mt-7 inline-flex items-center gap-2 font-semibold text-sky-800 hover:underline">See the Gateway permissions behind this workspace <ArrowRight size={17} aria-hidden="true" /></Link>
+      </Section>
+
+      <Section id="kilo-eval" variant="dark" eyebrow="FlatCoworker Eval · Source only" title="Try the full Kilo Desktop workspace"
+        lede="Build a separate evaluation of Kilo Desktop 1.0.2 with its original workspace, plugins and Kilo CLI 7.8.40. It uses a separate profile and leaves your existing Kilo installation in place.">
+        <div className="grid gap-8 md:grid-cols-2 md:gap-14">
+          <div>
+            <h3 className="text-xl font-semibold">Work across a project</h3>
+            <p className="mt-3 leading-relaxed text-sky-100">Open a test folder, resume a session and review proposed changes alongside the files. Choose Synthetic in Kilo’s AI Providers settings or use a compatible FlatClaw test Portal.</p>
+            <a href={`${GITHUB_URL}/blob/${SITE_VERSION}/README.md#flatcoworker-eval`} className="mt-5 inline-flex items-center gap-2 rounded-lg bg-white px-5 py-3 text-sm font-semibold text-sky-950 hover:bg-sky-100">Build from source <ArrowRight size={17} aria-hidden="true" /></a>
+          </div>
+          <div className="border-l-2 border-sky-400 pl-5">
+            <h3 className="text-xl font-semibold">For evaluation only</h3>
+            <p className="mt-3 leading-relaxed text-sky-100">The evaluation is separate from the desktop downloads above. We publish our source changes only. Kilo Desktop is copyright Anaconda, Inc. Its license requires a valid commercial agreement for production use.</p>
+            <div className="mt-5 flex flex-wrap gap-5 text-sm font-semibold text-sky-200 underline underline-offset-4">
+              <a href={`${GITHUB_URL}/tree/${SITE_VERSION}/flatcoworker/kilo-eval`}>View source changes</a>
+              <a href="https://github.com/Kilo-Org/kilo-desktop/blob/v1.0.2/LICENSE.md">Kilo Desktop license</a>
+            </div>
+          </div>
+        </div>
       </Section>
 
       <Section id="teams" variant="soft" eyebrow="Connected workspaces · Development preview" title="From the invoice to the job site"

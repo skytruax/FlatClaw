@@ -1,5 +1,12 @@
 const milestones = [
   {
+    version: "v0.4.10",
+    status: "Source preview",
+    points: [
+      "FlatCoworker Eval adds a local build for testing the original Kilo Desktop workspace with its own profile and optional FlatClaw connection. The existing FlatCoworker downloads are unchanged.",
+    ],
+  },
+  {
     version: "v0.4.9",
     status: "Desktop preview",
     points: [
