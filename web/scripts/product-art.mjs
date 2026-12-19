@@ -129,7 +129,7 @@ const gateway = `<div class="scene gateway">${field()}
 const stack = `<div class="stack"><div class="slab"></div><div class="slab"></div><div class="slab">${icon(Cpu, 120)}</div></div>`;
 const poster = `<div class="scene poster">${field()}${stack}
   <div class="brand">${logo("wordmark-tagline-white")}</div>
-  <div class="watch"><span class="play"><svg width="28" height="32"><path fill="#006bb2" d="M5 1L28 16L5 31Z"/></svg></span>Play demo <small>4:09</small></div>
+  <div class="watch"><span class="play"><svg width="28" height="32"><path fill="#006bb2" d="M5 1L28 16L5 31Z"/></svg></span>Play demo <small>0:30</small></div>
   </div>`;
 
 function share(title, detail, visual) {

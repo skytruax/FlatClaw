@@ -55,7 +55,7 @@ const screens = {
   gateway: {
     src: "/gateway/access.webp",
     width: 2208,
-    height: 1548,
+    height: 1772,
     alt: "Portal gateway settings for one person: models, OpenClaw services, shared workspaces, a weekly token limit, instructions and device keys.",
   },
 };

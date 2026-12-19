@@ -8,7 +8,7 @@ import { PolicyDemo } from "./PolicyDemo";
 
 const title = "FlatClaw Gateway for models and company tools";
 const description = "Explore managed access for FlatCoworker and FlatCode. Try sample requests, inspect Portal controls and see which Gateway features are still on the roadmap.";
-const image = { url: "/gateway/access.webp", width: 2208, height: 1548, alt: "Portal access profile with two selected models, three shared folders, a weekly token limit and two device keys." };
+const image = { url: "/gateway/access.webp", width: 2208, height: 1772, alt: "Portal access profile with two selected models, three shared folders, a weekly token limit and two device keys." };
 
 export const metadata: Metadata = {
   title,
@@ -20,7 +20,7 @@ export const metadata: Metadata = {
 
 const controls = [
   { icon: KeyRound, label: "Device keys", body: "Issue a key for each installation. Name it, give it an expiry date and revoke it independently. A revoked key stops working on the next request." },
-  { icon: Cpu, label: "Model selection", body: "Assign models and a default for each person. Set context and output limits, image support and the number of concurrent requests for each model." },
+  { icon: Cpu, label: "Model selection", body: "Choose a default and other models from the ones the person’s OpenClaw agent can use. Set context and output limits, image support and concurrent requests for each model." },
   { icon: Network, label: "Company connections", body: "Reuse assigned connections such as Google Workspace and Jira. Check the requested tool against the person’s access before calling the service." },
   { icon: FolderOpen, label: "Shared files", body: "Assign named workspaces such as Estimating. Members can see uploaded files. In FlatCoworker, the user selects which files to attach to a question." },
   { icon: Gauge, label: "Weekly limits", body: "Set a token allowance per person across devices. The Portal counts uncached input and output tokens. A full budget stops new model requests until the Monday UTC reset." },
@@ -38,8 +38,9 @@ const roadmap = [
 
 const questions = [
   ["Can I install the Gateway today?", "The managed API is part of a newer Portal in development. It is not a separate download or a feature you can enable in the public server. FlatCode and FlatCoworker can both connect to your own provider without it."],
-  ["What would an administrator set up first?", "Configure the inference endpoint and the available models in the Portal. Connect the company services, assign models, tools and workspaces to a user, then issue a separate device key for each installation. The user enters the Portal address and that key in the app."],
-  ["Is this the same as the OpenClaw agent gateway?", "No. OpenClaw runs agent sessions. This Gateway handles requests from managed apps in the Portal and reuses the agent’s connector permissions. A shared OpenClaw runtime does not isolate mutually untrusted users. Those workloads need per-user gateways."],
+  ["What would an administrator set up first?", "Provision an OpenClaw agent for the user. In Admin > Settings, configure inference and add or import models in the FlatClaw Gateway catalog. Under Models by user, choose a person and select Assign models. Star their default and save. In the Gateway overview, choose Manage to enable access, assign connections and folders, and issue a separate device key for each installation."],
+  ["Can two people use different models on Synthetic?", "Yes. With Synthetic configured as the primary provider, import the models once and assign each person a separate list. Synthetic receives prompts, attachments and tool results included in requests to its models. The provider key stays on the server. Importing a model does not verify your subscription or give everyone access."],
+  ["How does this work with OpenClaw?", "OpenClaw manages the agent’s models and tool permissions. FlatClaw Gateway is part of the Portal. It checks the device and can narrow those permissions, never expand them. A shared OpenClaw runtime does not isolate mutually untrusted users. Those workloads need per-user gateways."],
   ["What if someone loses a laptop?", "Revoke that installation’s key in the Portal. The next managed request is refused. This does not erase downloaded files or local session history, and it does not revoke another device’s key."],
   ["Does Gateway policy lock down the whole computer?", "No. The Portal enforces checks on requests that go through it. Local editor prompts and instructions guide the user. They do not replace operating system permissions or device management."],
 ];
@@ -76,16 +77,16 @@ export default function GatewayPage() {
       </nav>
 
       <Section id="portal" eyebrow="Inside the Portal / Development preview" title="Set up an estimating team"
-        lede="These screens come from a running Portal connected to FlatCoworker with sample data. The administrator defines the catalog, selects the models and folders for each person, then issues a key for each device.">
+        lede="These screens come from a running Portal with sample accounts. The administrator defines the catalog, selects the models and folders for each person, then issues a key for each device.">
         <div className="grid items-start gap-10 md:grid-cols-[1.4fr_1fr] lg:gap-16">
           <figure>
-            <Screenshot src="/gateway/catalog.webp" width={1696} height={1652} caption="Gateway catalog" alt="The Portal catalog lists Company model, Document review, Engineering and four shared folders." />
-            <figcaption className="mt-6 leading-relaxed text-slate-600"><strong className="mb-1 block text-xl text-slate-900">Give the team a shorter list</strong>Three models and four folders are available in this catalog. The estimator can use two models and open Estimating, Purchasing and Operations. Engineering and Contracts stay out of the app.</figcaption>
+            <Screenshot src="/gateway/catalog.webp" width={1696} height={1914} caption="FlatClaw Gateway catalog" alt="The estimator is selected under Models by user. The catalog lists FlatClaw Gateway, Document review, Engineering and four shared folders." />
+            <figcaption className="mt-6 leading-relaxed text-slate-600"><strong className="mb-1 block text-xl text-slate-900">Choose models for each person</strong>Under <strong>Models by user</strong>, select the estimator and choose <strong>Assign models</strong>. The estimator can use their primary model through FlatClaw Gateway and has Document review starred as the default. Engineering stays out of their app.</figcaption>
           </figure>
           <div className="grid gap-9 sm:grid-cols-2 md:grid-cols-1">
             <figure>
-              <Screenshot src="/gateway/model.webp" width={1024} height={992} caption="Edit a model" alt="Document review accepts images, has a 65,536-token context and allows two parallel requests." />
-              <figcaption className="mt-5 text-sm leading-relaxed text-slate-600"><strong className="block text-lg text-slate-900">Set model limits</strong>Document review accepts images and runs up to two requests at once.</figcaption>
+              <Screenshot src="/gateway/model.webp" width={1024} height={1056} caption="Edit a model" alt="Document review has a 65,536-token context, a 4,096-token output limit and image input turned off." />
+              <figcaption className="mt-5 text-sm leading-relaxed text-slate-600"><strong className="block text-lg text-slate-900">Set model limits</strong>This private model takes text only and runs up to two requests at once.</figcaption>
             </figure>
             <figure>
               <Screenshot src="/gateway/device.webp" width={1024} height={664} caption="Issue a device key" alt="New device key form with a name for the workshop laptop and an optional expiration date." />
@@ -93,10 +94,26 @@ export default function GatewayPage() {
             </figure>
           </div>
         </div>
+        <div className="mt-12 grid gap-10 border-t border-slate-200 pt-10 md:grid-cols-2 lg:gap-16">
+          <figure>
+            <figcaption className="mb-6 leading-relaxed text-slate-600">
+              <h3 className="mb-2 text-xl font-bold text-slate-900">Check a private model</h3>
+              Choose <strong>Check access</strong> to see why a device can use Document review. The Portal checks saved permissions and the remaining budget without sending a prompt or testing the endpoint.
+            </figcaption>
+            <Screenshot src="/gateway/check.webp" width={1024} height={1228} caption="Check access" alt="The office desktop is eligible for private Document review with 317,600 tokens remaining this week." />
+          </figure>
+          <figure>
+            <figcaption className="mb-6 leading-relaxed text-slate-600">
+              <h3 className="mb-2 text-xl font-bold text-slate-900">Assign a hosted model instead</h3>
+              With Synthetic as the primary provider, import models once. For fixed access, uncheck <strong>FlatClaw Gateway</strong> and select only Amazon Ergo for one user and Kimi K3.1 Pro for another. Synthetic receives the content each user sends to its models.
+            </figcaption>
+            <Screenshot src="/gateway/assignment.webp" width={1024} height={1052} caption="Assign models" alt="Only Amazon Ergo on Synthetic is selected and starred as the default for this sample account." />
+          </figure>
+        </div>
       </Section>
 
       <Section id="simulator" variant="soft" eyebrow="Interactive example" title="What happens when someone asks to send an email?"
-        lede="Choose a request, then change the device or access settings. This simulation runs in your browser with sample data. It never sends a message, contacts a service or changes a real permission.">
+        lede="Try a request and change the access settings. Choose Compare two bids to test a private model outage or a weekly limit. This example runs in your browser. It never sends a message, contacts a service or changes real permissions.">
         <PolicyDemo />
         <h3 className="mt-12 text-2xl font-bold tracking-tight">What administrators can control in the preview</h3>
         <div className="mt-6 grid gap-x-9 gap-y-8 md:grid-cols-2 lg:grid-cols-3">
@@ -113,7 +130,7 @@ export default function GatewayPage() {
         lede="The Portal checks the device key and the user’s current permissions. What happens next depends on whether the app needs an answer, a company tool or a file.">
         <div className="divide-y divide-white/20 border-y border-white/20">
           {[
-            ["Model request", "Selected inference endpoint", "The Portal checks the model, token allowance and capacity, then streams the answer from SGLang or a configured Chat Completions endpoint. It does not start an OpenClaw chat."],
+            ["Model request", "Selected inference endpoint", "The Portal checks the app assignment, OpenClaw model policy, token allowance and capacity. It streams the answer from the approved provider without starting another agent session. If a private SGLang endpoint is unavailable, the request stops. It does not switch to a hosted provider."],
             ["Tool request", "Assigned company service", "The Model Context Protocol (MCP) connects the app to tools. A permitted read can return a Jira issue. A connector that requires approval can hold a proposed action for a person to review."],
             ["File request", "Personal or shared workspace", "The Portal checks workspace membership before listing or retrieving files. Uploads are visible to workspace members. Attaching a file in FlatCoworker adds its content to the model request."],
           ].map(([route, target, body]) => (

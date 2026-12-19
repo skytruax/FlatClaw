@@ -7,9 +7,9 @@ const requests = [
   {
     icon: FileSpreadsheet, label: "Compare two bids", client: "FlatCoworker", route: "Model",
     question: "Which Oak Hall costs are missing from Bid A?",
-    permission: "Estimating model assigned", enabled: true,
+    permission: "Document review assigned", enabled: true,
     blocked: "This model is not assigned. The Portal stops the request before it reaches inference.",
-    result: "The configured model receives the question and the two attached bid sheets. Other workspace files stay out of the request.",
+    result: "The private Document review model receives the question and the two attached bid sheets. Other workspace files stay out of the request.",
   },
   {
     icon: ListChecks, label: "Read a Jira issue", client: "FlatCode", route: "MCP tool",
@@ -34,12 +34,22 @@ const requests = [
   },
 ];
 
+const modelChecks = [
+  { label: "OpenClaw agent allows this model", blocked: "The app assignment cannot override an OpenClaw restriction. No model receives the bid sheets." },
+  { label: "Private model available", blocked: "The private endpoint is unavailable. The Gateway does not switch to a hosted model or forward the bid sheets elsewhere." },
+  { label: "Weekly tokens remaining", blocked: "This person has reached the weekly limit across their devices. Model requests can resume after the Monday UTC reset." },
+];
+
 export function PolicyDemo() {
   const [index, setIndex] = useState(2);
   const [active, setActive] = useState(true);
   const [permissions, setPermissions] = useState(() => requests.map(request => request.enabled));
+  const [checks, setChecks] = useState(() => modelChecks.map(() => true));
   const request = requests[index];
-  const allowed = active && permissions[index];
+  const isModel = request.route === "Model";
+  const permitted = active && permissions[index];
+  const failedCheck = isModel ? checks.indexOf(false) : -1;
+  const allowed = permitted && failedCheck === -1;
   const review = allowed && request.review;
   const status = !allowed ? "Blocked" : review ? "Awaiting approval" : "Allowed";
   const Icon = !allowed ? Ban : review ? Clock3 : CheckCircle2;
@@ -52,6 +62,7 @@ export function PolicyDemo() {
           setIndex(2);
           setActive(true);
           setPermissions(requests.map(item => item.enabled));
+          setChecks(modelChecks.map(() => true));
         }}><RotateCcw size={15} aria-hidden="true" /> Reset example</button>
       </div>
       <div className="grid lg:grid-cols-[0.8fr_1.4fr]">
@@ -76,6 +87,12 @@ export function PolicyDemo() {
               <input type="checkbox" className="size-4 accent-sky-700" checked={permissions[index]}
                 onChange={() => setPermissions(values => values.map((value, i) => i === index ? !value : value))} />{request.permission}
             </label>
+            {isModel && modelChecks.map(({ label }, i) => (
+              <label key={label} className="flex cursor-pointer items-center gap-2.5">
+                <input type="checkbox" className="size-4 shrink-0 accent-sky-700" checked={checks[i]}
+                  onChange={() => setChecks(values => values.map((value, j) => j === i ? !value : value))} />{label}
+              </label>
+            ))}
           </fieldset>
         </div>
         <div id="decision" aria-live="polite" aria-atomic="true" className="flex flex-col justify-center p-5 sm:p-8 lg:px-10">
@@ -87,13 +104,17 @@ export function PolicyDemo() {
               {active ? "Device key accepted" : "Device key revoked"}
             </li>
             <li className="flex items-center gap-3">
-              {!active ? <CircleDashed size={18} aria-hidden="true" /> : allowed ? <CheckCircle2 size={18} aria-hidden="true" className="text-emerald-700" /> : <Ban size={18} aria-hidden="true" className="text-rose-700" />}
-              {!active ? "Permission check skipped" : allowed ? request.permission : "Required permission missing"}
+              {!active ? <CircleDashed size={18} aria-hidden="true" /> : permitted ? <CheckCircle2 size={18} aria-hidden="true" className="text-emerald-700" /> : <Ban size={18} aria-hidden="true" className="text-rose-700" />}
+              {!active ? "Permission check skipped" : permitted ? request.permission : "Required permission missing"}
             </li>
+            {isModel && permitted && <li className="flex items-center gap-3">
+              {allowed ? <CheckCircle2 size={18} aria-hidden="true" className="shrink-0 text-emerald-700" /> : <Ban size={18} aria-hidden="true" className="shrink-0 text-rose-700" />}
+              {allowed ? "Agent policy, private model and budget checked" : `Failed check: ${modelChecks[failedCheck].label}`}
+            </li>}
           </ol>
           <div className={`rounded-xl border-l-4 p-4 ${!allowed ? "border-rose-600 bg-rose-50 text-rose-950" : review ? "border-amber-500 bg-amber-50 text-amber-950" : "border-emerald-600 bg-emerald-50 text-emerald-950"}`}>
             <strong className="flex items-center gap-2"><Icon size={19} aria-hidden="true" />{status}</strong>
-            <p className="mt-1.5 text-sm leading-relaxed">{!active ? "The Portal rejects this device before it can reach a model, a tool or a workspace. Other devices keep their own keys." : allowed ? request.result : request.blocked}</p>
+            <p className="mt-1.5 text-sm leading-relaxed">{!active ? "The Portal rejects this device before it can reach a model, a tool or a workspace. Other devices keep their own keys." : !permitted ? request.blocked : failedCheck >= 0 ? modelChecks[failedCheck].blocked : request.result}</p>
           </div>
         </div>
       </div>

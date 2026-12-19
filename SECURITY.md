@@ -2,10 +2,7 @@
 
 ## Reporting a vulnerability
 
-If you discover a security vulnerability in FlatClaw, please report it privately:
-
-- **Preferred — GitHub Security Advisories:** [Open a private advisory](https://github.com/skytruax/FlatClaw/security/advisories/new) directly against this repository.
-- **Email fallback:** skyler.truax@gmail.com — please include "FlatClaw security" in the subject line.
+If you discover a security vulnerability in FlatClaw, email [hi@flatclaw.org](mailto:hi@flatclaw.org?subject=FlatClaw%20security) with the subject "FlatClaw security" to request a private reporting channel. Do not include credentials, customer data or sensitive technical details in that first message.
 
 **Do not** open a public issue for security problems. Public issues let unrelated parties weaponize the report before a fix is available.
 
@@ -18,8 +15,8 @@ We aim to:
 
 **In scope:**
 
-- FlatCoworker Eval build and launch scripts in `flatcoworker/kilo-eval/`. This is a source-only evaluation of Kilo Desktop. Build in a disposable test environment with non-sensitive data. The agent can run commands and change files. A separate profile is not a security sandbox. Only use a trusted test Portal, and never share its device key, temporary relay address or logs. The tests use local fixtures and require no live keys.
-- FlatCoworker desktop preview. The v0.4.9 ZIP files are unsigned and the Mac app is not notarized. Checksums detect file changes but do not verify publisher identity. Keep operating system protections enabled. Use non-sensitive data for evaluation. In direct mode, chat and local attachments go to the selected provider outside the FlatClaw Gateway. Use only approved endpoints and a provider-specific key. Saving a key is optional and requires secure system storage.
+- FlatCoworker desktop and the separate source-only evaluation in `flatcoworker/kilo-eval/`. Use only non-sensitive test files. The evaluation can run commands and change files. A separate profile is not a security sandbox.
+- The v0.4.9 desktop ZIP files are unsigned and the Mac app is not notarized. Keep operating system protections enabled. Direct chat sends messages and attachments to the provider you select outside FlatClaw Gateway. Never share device keys or temporary relay addresses.
 - This repository — Portal, web/, infra scripts, inference Dockerfile + entrypoint, branding assets, documentation.
 - The published GHCR image [`ghcr.io/skytruax/flatclaw-inference:latest`](https://github.com/skytruax/FlatClaw/pkgs/container/flatclaw-inference).
 

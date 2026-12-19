@@ -59,6 +59,11 @@ branding/preview.html
 
 # Docs — fully ignored at any depth. Internal-only working notes.
 docs/
+# Workstation-only material is never part of a source release.
+/documents/
+/agent-handoff/
+/.kilo/
+/kilo.jsonc
 # Cloned openclaw upstream — for reference only, not part of this project.
 # Anchored to repo root so we don't accidentally ignore portal/lib/openclaw/.
 /openclaw/
