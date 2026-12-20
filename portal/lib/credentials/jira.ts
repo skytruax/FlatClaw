@@ -24,7 +24,7 @@ const AAD_PREFIX = "jira-credential";
 export interface JiraCredentialPayload {
   /** Atlassian account email — used as the basic-auth username. */
   email: string;
-  /** Workspace URL, e.g. `https://kirktechsolutions.atlassian.net`. */
+  /** HTTPS origin of the user's Atlassian Cloud site. */
   workspaceUrl: string;
   /** The Atlassian API token, generated at id.atlassian.com. */
   apiToken: string;
@@ -42,9 +42,11 @@ function aadFor(userId: string): string {
   return `${AAD_PREFIX}:${userId}`;
 }
 
-function normalizeWorkspaceUrl(raw: string): string {
-  // Strip trailing slash; the REST client appends `/rest/api/3/...`.
-  return raw.replace(/\/+$/, "");
+export function jiraOrigin(raw: string): string {
+  if (!/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.atlassian\.net\/?$/i.test(raw)) {
+    throw new Error("Expected an Atlassian Cloud site URL");
+  }
+  return new URL(raw).origin;
 }
 
 export async function setJiraCredential(
@@ -53,7 +55,7 @@ export async function setJiraCredential(
 ): Promise<void> {
   const sealed = encrypt(payload.apiToken, aadFor(userId));
   const now = new Date();
-  const workspaceUrl = normalizeWorkspaceUrl(payload.workspaceUrl);
+  const workspaceUrl = jiraOrigin(payload.workspaceUrl);
 
   const existing = await db
     .select()
@@ -111,7 +113,7 @@ export async function readJiraCredential(
     .catch((err) => console.error("[jira] lastUsedAt update failed:", err));
   return {
     email: r.email,
-    workspaceUrl: r.workspaceUrl,
+    workspaceUrl: jiraOrigin(r.workspaceUrl),
     apiToken,
   };
 }
@@ -138,7 +140,7 @@ export async function readJiraStatus(
       lastUsedAt: null,
     };
   }
-  return { connected: true, ...rows[0] };
+  return { connected: true, ...rows[0], workspaceUrl: jiraOrigin(rows[0].workspaceUrl) };
 }
 
 export async function deleteJiraCredential(userId: string): Promise<void> {

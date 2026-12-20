@@ -4,43 +4,30 @@ import { redirect } from "next/navigation";
 import "@/lib/openclaw/services";
 import { listManagedMcpServices } from "@/lib/openclaw/managed-mcp";
 import { readOauthAppStatus } from "@/lib/credentials/oauth-app";
+import { browserAuth } from "@/lib/credentials/oauth-browser";
 import { OauthAppForm } from "@/components/services/OauthAppForm";
 
 export const dynamic = "force-dynamic";
 
-/**
- * Tenant-level OAuth app configuration. One card per OAuth-kind plugin
- * (google today; slack/notion/jira/hubspot when those plugins land).
- *
- * The OAuth client_id / client_secret / redirect_uri must be configured
- * here before any user can hit the per-user "Connect with <provider>"
- * button — without it, the OAuth start route 412s with "tenant OAuth
- * app for '<svc>' not configured."
- */
 export default async function OauthAppsPage() {
   const session = await auth();
   if (!session?.user) redirect("/login");
   if (session.user.role !== "admin") redirect("/me/chat");
 
-  const services = listManagedMcpServices().filter(
-    (s) => s.auth.kind === "oauth",
-  );
+  const services = listManagedMcpServices().flatMap((svc) => {
+    const oauth = browserAuth(svc);
+    return oauth ? [{ svc, oauth }] : [];
+  });
   const tiles = await Promise.all(
-    services.map(async (svc) => {
+    services.map(async ({ svc, oauth }) => {
       const status = await readOauthAppStatus(svc.service);
-      // svc.auth.kind === "oauth" was just filtered above.
-      const oauthAuth = svc.auth as Extract<
-        typeof svc.auth,
-        { kind: "oauth" }
-      >;
       return {
         service: svc.service,
         label: svc.label,
         emoji: svc.emoji ?? null,
         description: svc.description,
-        provider: oauthAuth.provider,
-        providerLabel: oauthAuth.providerLabel,
-        scopes: oauthAuth.scopes,
+        providerLabel: oauth.providerLabel,
+        scopes: oauth.scopes,
         status,
       };
     }),
@@ -51,7 +38,7 @@ export default async function OauthAppsPage() {
       <PageHeader
         eyebrow="Admin"
         title="OAuth applications"
-        description="Tenant-level OAuth client configuration for every service that uses an OAuth flow: one client id, secret and redirect URI per provider. Set these once; users then connect their own accounts."
+        description="Configure one OAuth app per provider. Members then sign in with their own accounts. Slack, Fireflies and Figma also accept personal credentials."
       />
       <div className="mx-auto max-w-4xl p-6 space-y-4">
 
@@ -90,6 +77,8 @@ export default async function OauthAppsPage() {
                 <p className="text-xs text-[hsl(var(--fc-fg-muted))] mt-0.5">
                   {t.description}
                 </p>
+                {t.service === "slack" && <p className="mt-1 text-xs">Use a Slack app enabled for MCP and PKCE with user scopes, not bot scopes.</p>}
+                {t.service === "figma" && <p className="mt-1 text-xs">This is a Figma REST app. Variables require Enterprise. Pair Canvas separately in FlatCrates.</p>}
                 <details className="text-[10.5px] mt-2 text-[hsl(var(--fc-fg-muted))]">
                   <summary className="cursor-pointer hover:text-[hsl(var(--fc-fg-secondary))]">
                     Required scopes ({t.scopes.length})
@@ -128,16 +117,8 @@ export default async function OauthAppsPage() {
           <code className="font-mono">
             {"{portal-base}"}/api/portal/oauth/{"{service}"}/callback
           </code>
-          . For Google specifically this is{" "}
-          <code className="font-mono">
-            http://localhost:3000/api/portal/oauth/google/callback
-          </code>{" "}
-          on a dev box and{" "}
-          <code className="font-mono">
-            https://flatclaw.{"{tenant}"}.app/api/portal/oauth/google/callback
-          </code>{" "}
-          on a deployed tenant. Update both Google Cloud Console and this
-          form to match.
+          . Use the public HTTPS origin of this Portal (HTTP only for local development).
+          Register the same URL and scopes with the provider before members connect.
         </p>
       </div>
       </div>

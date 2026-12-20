@@ -1,5 +1,5 @@
 import { findAgentEntry, type ConfigBlob as BaseConfigBlob } from "./agent-roster";
-import { readGatewayConfig, writeGatewayConfig } from "./gateway-config";
+import { readGatewayConfig, updateGatewayConfig } from "./gateway-config";
 import { applyTenantBaseline } from "./tenant-baseline";
 import type { OpenClawClient } from "./adapter";
 import { gatewayClientFor, listGatewayHandles } from "@/lib/gateways/registry";
@@ -90,9 +90,7 @@ export async function ensureTenantBaseline(): Promise<boolean> {
   // Every gateway this portal runs: the one shared gateway, or one per user.
   let wrote = false;
   for (const handle of await listGatewayHandles()) {
-    const snapshot = await readGatewayConfig<ConfigBlob>(handle.client);
-    applyTenantBaseline(snapshot.blob);
-    if (await writeGatewayConfig(snapshot, handle.client)) wrote = true;
+    if (await updateGatewayConfig(applyTenantBaseline, handle.client)) wrote = true;
   }
   return wrote;
 }
@@ -118,9 +116,10 @@ export async function ensureTenantBaseline(): Promise<boolean> {
  * provision only writes once.
  */
 export async function ensureGlobalConfig(client?: OpenClawClient): Promise<void> {
-  const snapshot = await readGatewayConfig<ConfigBlob>(client);
-  const { blob, before } = snapshot;
+  await updateGatewayConfig(applyGlobalConfig, client);
+}
 
+function applyGlobalConfig(blob: ConfigBlob): void {
   // Isolation + tool-surface settings that must not follow upstream defaults.
   applyTenantBaseline(blob);
 
@@ -151,30 +150,6 @@ export async function ensureGlobalConfig(client?: OpenClawClient): Promise<void>
   if (blob.mcp?.servers?.cpanel) {
     delete blob.mcp.servers.cpanel;
   }
-
-  const after = JSON.stringify(blob);
-  if (after === before) return; // already in shape — no reload triggered
-
-  // Diagnostic: show the first character offset where before/after diverge.
-  // Only logs when we actually decide to write, so it's quiet on no-op runs.
-  let div = -1;
-  for (let i = 0; i < Math.min(before.length, after.length); i++) {
-    if (before[i] !== after[i]) {
-      div = i;
-      break;
-    }
-  }
-  if (div === -1) div = Math.min(before.length, after.length);
-  console.warn(
-    "[ensureGlobalConfig] writing config — diff @",
-    div,
-    "before:",
-    before.slice(Math.max(0, div - 30), div + 60),
-    "after:",
-    after.slice(Math.max(0, div - 30), div + 60),
-  );
-
-  await writeGatewayConfig(snapshot, client);
 }
 
 /**

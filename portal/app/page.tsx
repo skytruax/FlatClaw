@@ -1,8 +1,7 @@
 import { redirect } from "next/navigation";
-import { auth } from "@/lib/auth/config";
+import { requireSession } from "@/lib/auth/guards";
 
 export default async function HomePage() {
-  const session = await auth();
-  if (!session?.user) redirect("/login");
-  redirect(session.user.role === "admin" ? "/admin/users" : "/me/chat");
+  const me = await requireSession();
+  redirect(me.role === "admin" ? "/admin/users" : "/me/flatcrates");
 }

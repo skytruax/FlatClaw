@@ -10,21 +10,25 @@
  * `keyReplaced`: the caller has just saved or removed an API key.
  */
 import { listGatewayHandles } from "@/lib/gateways/registry";
-import { readGatewayConfig, writeGatewayConfig } from "@/lib/openclaw/gateway-config";
-import { applyInferenceSettings, readInferenceSettings } from "./inference";
+import { updateGatewayConfig } from "@/lib/openclaw/gateway-config";
+import { applyAppModels, applyInferenceSettings, openClawInferenceSettings } from "./inference";
 import { removeSavedLogins } from "./saved-logins";
 
-export async function pushInferenceSettings(opts: { keyReplaced?: boolean } = {}): Promise<{ updated: Array<string | null>; failed: Array<{ agentId: string | null; error: string }> }> {
-  const settings = readInferenceSettings();
+export async function pushInferenceSettings(opts: { keyReplaced?: boolean; privateKeyReplaced?: boolean; previousAppModels?: string[] } = {}): Promise<{ updated: Array<string | null>; failed: Array<{ agentId: string | null; error: string }> }> {
   const updated: Array<string | null> = [];
   const failed: Array<{ agentId: string | null; error: string }> = [];
   for (const handle of await listGatewayHandles()) {
     try {
-      const logins = await removeSavedLogins(handle.client);
-      if (logins.length) console.log(`[inference] ${handle.agentId ?? "shared gateway"}: removed ${logins.length} saved login(s): ${logins.join(", ")}`);
-      const snapshot = await readGatewayConfig(handle.client);
-      applyInferenceSettings(snapshot.blob, settings, opts);
-      if (await writeGatewayConfig(snapshot, handle.client)) updated.push(handle.agentId);
+      if (!opts.previousAppModels) {
+        const logins = await removeSavedLogins(handle.client);
+        if (logins.length) console.log(`[inference] ${handle.agentId ?? "shared gateway"}: removed ${logins.length} saved login(s)`);
+      }
+      const changed = await updateGatewayConfig(blob => {
+        const settings = openClawInferenceSettings();
+        if (opts.previousAppModels) applyAppModels(blob, settings, opts.previousAppModels);
+        else applyInferenceSettings(blob, settings, opts);
+      }, handle.client);
+      if (changed) updated.push(handle.agentId);
     } catch (err) {
       failed.push({ agentId: handle.agentId, error: err instanceof Error ? err.message : String(err) });
     }

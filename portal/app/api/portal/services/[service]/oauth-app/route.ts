@@ -1,5 +1,5 @@
-import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth/config";
+import { admin, json } from "@/lib/flatcode/admin";
+import { browserAuth, browserCallback } from "@/lib/credentials/oauth-browser";
 import "@/lib/openclaw/services"; // register plugins
 import { getManagedMcpService } from "@/lib/openclaw/managed-mcp";
 import {
@@ -25,7 +25,7 @@ export const runtime = "nodejs";
  *     → { ok, configured: true }
  *
  *   DELETE /api/portal/services/<service>/oauth-app
- *     → { ok: true }   (also wipes user OAuth tokens; rotating requires re-auth)
+ *     → { ok: true }   (removes the app, not individual user grants)
  *
  * Each plugin that uses OAuth (gmail, slack, notion, …) has exactly one row
  * here. The client_secret is encrypted at rest. The redirect URI must
@@ -33,42 +33,22 @@ export const runtime = "nodejs";
  * `<portal-base>/api/portal/oauth/<service>/callback`.
  */
 
-async function requireAdmin() {
-  const session = await auth();
-  if (!session?.user) return { error: "unauthorized" as const, status: 401 };
-  if (session.user.role !== "admin")
-    return { error: "admin only" as const, status: 403 };
-  return { actorId: session.user.id };
-}
-
 export async function GET(
-  _req: Request,
+  req: Request,
   { params }: { params: Promise<{ service: string }> },
 ) {
-  const guard = await requireAdmin();
-  if ("error" in guard)
-    return NextResponse.json({ error: guard.error }, { status: guard.status });
+  const actor = await admin(req);
+  if (actor instanceof Response) return actor;
   const { service } = await params;
-  const svc = getManagedMcpService(service);
-  if (!svc) {
-    return NextResponse.json(
-      { error: `unknown service '${service}'` },
-      { status: 404 },
-    );
-  }
-  if (svc.auth.kind !== "oauth") {
-    return NextResponse.json(
-      { error: `service '${service}' does not use OAuth` },
-      { status: 400 },
-    );
-  }
+  const oauth = browserAuth(getManagedMcpService(service));
+  if (!oauth) return json({ error: "Unknown OAuth service." }, 404);
   const status = await readOauthAppStatus(service);
-  return NextResponse.json({
+  return json({
     ok: true,
     service,
-    provider: svc.auth.provider,
-    providerLabel: svc.auth.providerLabel,
-    scopes: svc.auth.scopes,
+    provider: oauth.provider,
+    providerLabel: oauth.providerLabel,
+    scopes: oauth.scopes,
     configured: status.configured,
     clientId: status.clientId,
     redirectUri: status.redirectUri,
@@ -80,35 +60,25 @@ export async function PATCH(
   req: Request,
   { params }: { params: Promise<{ service: string }> },
 ) {
-  const guard = await requireAdmin();
-  if ("error" in guard)
-    return NextResponse.json({ error: guard.error }, { status: guard.status });
+  const actor = await admin(req);
+  if (actor instanceof Response) return actor;
   const { service } = await params;
-  const svc = getManagedMcpService(service);
-  if (!svc) {
-    return NextResponse.json(
-      { error: `unknown service '${service}'` },
-      { status: 404 },
-    );
-  }
-  if (svc.auth.kind !== "oauth") {
-    return NextResponse.json(
-      { error: `service '${service}' does not use OAuth` },
-      { status: 400 },
-    );
-  }
-  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!browserAuth(getManagedMcpService(service))) return json({ error: "Unknown OAuth service." }, 404);
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== "object") return json({ error: "Invalid form." }, 400);
   const clientId = typeof body.clientId === "string" ? body.clientId.trim() : "";
   const redirectUri =
     typeof body.redirectUri === "string" ? body.redirectUri.trim() : "";
   const clientSecretRaw =
     typeof body.clientSecret === "string" ? body.clientSecret.trim() : "";
 
-  if (!clientId || !redirectUri) {
-    return NextResponse.json(
-      { error: "clientId and redirectUri are required" },
-      { status: 400 },
-    );
+  if (!/^[\x21-\x7e]{1,512}$/.test(clientId) || clientId.includes(":") ||
+      !redirectUri || redirectUri !== browserCallback(req, service).redirectUri) {
+    return json({ error: "Enter a client ID and the exact callback URL on this Portal." }, 400);
+  }
+  if ((body.clientSecret !== undefined && typeof body.clientSecret !== "string") ||
+      !/^[\x21-\x7e]{0,4096}$/.test(clientSecretRaw)) {
+    return json({ error: "Enter the OAuth client secret as a single value." }, 400);
   }
 
   // If the secret is omitted on PATCH, preserve the existing one (rotation
@@ -118,13 +88,7 @@ export async function PATCH(
   if (!clientSecret) {
     const existing = await readOauthApp(service);
     if (!existing) {
-      return NextResponse.json(
-        {
-          error:
-            "clientSecret required on first configure (no existing secret to preserve)",
-        },
-        { status: 400 },
-      );
+      return json({ error: "Client secret required for initial configuration." }, 400);
     }
     clientSecret = existing.clientSecret;
   }
@@ -133,37 +97,30 @@ export async function PATCH(
 
   await db.insert(schema.auditLog).values({
     id: randomUUID(),
-    actorUserId: guard.actorId,
+    actorUserId: actor,
     action: `service.${service}.oauth-app.set`,
     targetUserId: null,
-    metadata: { clientId, redirectUri, secretRotated: clientSecretRaw !== "" },
+    metadata: { secretRotated: clientSecretRaw !== "" },
   });
 
-  return NextResponse.json({ ok: true, configured: true });
+  return json({ ok: true, configured: true });
 }
 
 export async function DELETE(
-  _req: Request,
+  req: Request,
   { params }: { params: Promise<{ service: string }> },
 ) {
-  const guard = await requireAdmin();
-  if ("error" in guard)
-    return NextResponse.json({ error: guard.error }, { status: guard.status });
+  const actor = await admin(req);
+  if (actor instanceof Response) return actor;
   const { service } = await params;
-  const svc = getManagedMcpService(service);
-  if (!svc) {
-    return NextResponse.json(
-      { error: `unknown service '${service}'` },
-      { status: 404 },
-    );
-  }
+  if (!browserAuth(getManagedMcpService(service))) return json({ error: "Unknown OAuth service." }, 404);
   await deleteOauthApp(service);
   await db.insert(schema.auditLog).values({
     id: randomUUID(),
-    actorUserId: guard.actorId,
+    actorUserId: actor,
     action: `service.${service}.oauth-app.delete`,
     targetUserId: null,
     metadata: null,
   });
-  return NextResponse.json({ ok: true });
+  return json({ ok: true });
 }

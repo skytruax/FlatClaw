@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { db, schema } from "@/lib/db/client";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { encrypt, decrypt } from "@/lib/crypto/aes-gcm";
 
 /**
@@ -47,6 +47,7 @@ export async function setServiceCredential(
   userId: string,
   service: string,
   input: ServiceCredentialInput,
+  replaceOAuth = false,
 ): Promise<void> {
   const now = new Date();
   const data = (input.data ?? null) as Record<string, unknown> | null;
@@ -70,34 +71,21 @@ export async function setServiceCredential(
     )
     .limit(1);
 
-  if (existing.length > 0) {
-    const patch: Record<string, unknown> = { data, updatedAt: now };
-    if (sealed) {
-      patch.secretCipher = sealed.ciphertext;
-      patch.secretIv = sealed.iv;
-      patch.secretAuthTag = sealed.authTag;
-    } else if (clearSecret) {
-      patch.secretCipher = null;
-      patch.secretIv = null;
-      patch.secretAuthTag = null;
+  db.transaction(tx => {
+    const { serviceCredentials: form, serviceOauthTokens: oauth } = schema;
+    const fields = { secretCipher: sealed?.ciphertext ?? null, secretIv: sealed?.iv ?? null, secretAuthTag: sealed?.authTag ?? null };
+    if (existing.length) {
+      const updatedAt = new Date(Math.max(now.getTime(), existing[0].updatedAt.getTime() + 1));
+      const result = tx.update(form).set({ data, updatedAt, ...(sealed || clearSecret ? fields : {}) })
+        .where(and(eq(form.id, existing[0].id), eq(form.updatedAt, existing[0].updatedAt))).run();
+      if (!result.changes) throw new Error("Connection changed during update");
+    } else {
+      tx.insert(form).values({ id: randomUUID(), userId, service, data, ...fields, createdAt: now, updatedAt: now }).run();
     }
-    await db
-      .update(schema.serviceCredentials)
-      .set(patch)
-      .where(eq(schema.serviceCredentials.id, existing[0].id));
-    return;
-  }
-
-  await db.insert(schema.serviceCredentials).values({
-    id: randomUUID(),
-    userId,
-    service,
-    data,
-    secretCipher: sealed?.ciphertext ?? null,
-    secretIv: sealed?.iv ?? null,
-    secretAuthTag: sealed?.authTag ?? null,
-    createdAt: now,
-    updatedAt: now,
+    if (replaceOAuth) {
+      if (!sealed) throw new Error("A verified replacement credential is required");
+      tx.delete(oauth).where(and(eq(oauth.userId, userId), eq(oauth.service, service))).run();
+    }
   });
 }
 
@@ -138,6 +126,7 @@ export async function readServiceCredential(
 export async function readServiceStatus(
   userId: string,
   service: string,
+  requireSecret = false,
 ): Promise<ServiceCredentialStatus> {
   const rows = await db
     .select({
@@ -150,6 +139,9 @@ export async function readServiceStatus(
       and(
         eq(schema.serviceCredentials.userId, userId),
         eq(schema.serviceCredentials.service, service),
+        requireSecret ? isNotNull(schema.serviceCredentials.secretCipher) : undefined,
+        requireSecret ? isNotNull(schema.serviceCredentials.secretIv) : undefined,
+        requireSecret ? isNotNull(schema.serviceCredentials.secretAuthTag) : undefined,
       ),
     )
     .limit(1);

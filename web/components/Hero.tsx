@@ -43,10 +43,9 @@ export function Hero() {
               <span className="block text-[hsl(var(--brand-accent))]">Private AI Platform.</span>
             </h1>
             <p className="mt-5 md:mt-6 text-base md:text-lg max-w-3xl leading-relaxed text-white/90">
-              FlatClaw runs AI agents on infrastructure you own. Manage models,
-              tools and credentials in the Portal. Explore FlatCode for developers
-              and the FlatCoworker desktop preview for teams working with files,
-              estimates and quotes.
+              Run agents on infrastructure you own. Use FlatCode in VS Code or
+              FlatCoworker on the desktop. FlatClaw Gateway connects both apps
+              to the models and tools your team manages in the Portal.
             </p>
             <div className="mt-8 md:mt-9 flex flex-wrap gap-3 text-sm sm:text-base">
               <a
@@ -61,7 +60,7 @@ export function Hero() {
                 href="/downloads"
                 className="inline-flex items-center rounded-md ring-1 ring-white/30 px-5 py-2.5 font-medium hover:bg-white/10 transition"
               >
-                Downloads
+                Downloads and source
               </Link>
               <a href={GITHUB_URL} target="_blank" rel="noreferrer" className="inline-flex items-center px-2 py-2.5 font-medium hover:underline">
                 View on GitHub

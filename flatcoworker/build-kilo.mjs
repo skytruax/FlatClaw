@@ -1,23 +1,25 @@
 import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { devNull } from 'node:os';
 import { resolve } from 'node:path';
 
 // Treat the FlatCode checkout as an object cache, never as build input. In
 // particular, don't resolve dependencies or run scripts from that worktree.
-export async function buildKilo(target, checkout = '../flatcode/.work/upstream-790') {
+export async function buildKilo(target) {
   const { repository, version, tag, commit } = JSON.parse(await readFile('../flatcode/upstream.json', 'utf8'));
-  if (repository !== 'Kilo-Org/kilocode' || version !== '7.9.0' || tag !== `v${version}` ||
-      commit !== 'd472b22d96acf6fd51994ada3ed94f80d788eb48') {
-    throw new Error('The FlatCode pin changed. Review the desktop Kilo integration and license before upgrading.');
+  if (repository !== 'Kilo-Org/kilocode' || !/^\d+\.\d+\.\d+$/.test(version) || tag !== `v${version}` || !/^[a-f0-9]{40}$/.test(commit)) {
+    throw new Error('Invalid FlatCode source pin.');
   }
+  const checkout = `../flatcode/.work/upstream-${version.replaceAll('.', '')}`;
   await mkdir('out', { recursive: true });
+  await mkdir('../flatcode/.work', { recursive: true });
   const { PATH, SystemRoot, TEMP, TMP } = process.env;
   const env = { PATH, SystemRoot, TEMP, TMP, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull,
     GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0' };
-  const repo = existsSync(`${checkout}/.git`) ? checkout : `out/kilo-${commit}.git`;
+  const repo = existsSync(`${checkout}/.git`) ? checkout : `../flatcode/.work/engine-${commit}.git`;
   const url = `https://github.com/${repository}`;
   if (!existsSync(repo)) {
     execFileSync('git', ['clone', '--bare', '--depth=1', '--single-branch', '--branch', tag, `${url}.git`, repo], { env });
@@ -27,32 +29,40 @@ export async function buildKilo(target, checkout = '../flatcode/.work/upstream-7
     throw new Error(`Expected Kilo ${version} at ${commit}. Refusing to use ${repo}.`);
   }
 
+  if (git('rev-parse', `${commit}:LICENSE`).toString().trim() !== 'c5762eb3ad5a0e1788ef155772fe3c240ab23e42' ||
+      git('ls-tree', '-r', '--name-only', commit, '--', 'packages/llm', 'packages/schema').toString().split('\n').some(p => /\/(license|copying|notice)(\.|$)/i.test(p))) {
+    throw new Error('Kilo Code license changed. Review the new notices before building.');
+  }
   const dir = await mkdtemp('out/kilo-src-');
   try {
     const input = git('archive', '--format=tar', commit, '--', 'LICENSE', 'packages/llm/src',
       'packages/schema/src/llm.ts', 'packages/schema/src/schema.ts');
     execFileSync('tar', ['-xf', '-', '-C', dir], { input, env });
     const { metafile } = await build({
-      entryPoints: ['main/kilo.mjs'], outfile: `${target}/kilo.cjs`, bundle: true, minify: true,
-      platform: 'node', target: 'node22', format: 'cjs', metafile: true,
+      entryPoints: ['main/kilo.mjs'], outfile: `${target}/engine.js`, bundle: true, minify: true,
+      platform: 'browser', target: ['safari16','chrome105'], format: 'esm', metafile: true,
+      define: { ENGINE_VERSION: JSON.stringify(version) },
       alias: {
+        'node:buffer': 'buffer/',
         '@opencode-ai/llm': resolve(dir, 'packages/llm/src'),
         '@opencode-ai/schema/llm': resolve(dir, 'packages/schema/src/llm.ts'),
       },
     });
     const [output] = Object.values(metafile.outputs);
     // Fail closed on new runtime dependencies, including native modules and process APIs.
-    if (output.imports.some(i => i.path !== 'node:buffer')) throw new Error('Unexpected external import in Kilo bundle.');
+    if (output.imports.length) throw new Error('Unexpected external import in Kilo bundle.');
     const licenses = new Set();
     for (const file of Object.keys(output.inputs)) {
-      if (file === 'main/kilo.mjs' || file.startsWith(`${dir}/packages/`)) continue;
-      const name = /^node_modules\/(effect|fast-check|pure-rand)\//.exec(file)?.[1];
+      if (file === 'main/kilo.mjs' || file.startsWith(`${dir.replaceAll('\\', '/')}/packages/`)) continue;
+      const name = /^node_modules\/(effect|fast-check|pure-rand|buffer|ieee754|base64-js)\//.exec(file)?.[1];
       if (!name) throw new Error(`Unexpected Kilo dependency: ${file}`);
       licenses.add(`${name}/LICENSE`);
     }
     console.log(`Kilo ${version} ${commit}: ${output.bytes} bytes`);
     const license = await readFile(`${dir}/LICENSE`, 'utf8');
-    return { licenses, notice: `Kilo ${version} (packages/llm and packages/schema)\n${url}/tree/${commit}\n${license}` };
+    const sha256 = createHash('sha256').update(await readFile(`${target}/engine.js`)).digest('hex');
+    await writeFile(`${target}/core.json`, JSON.stringify({repository, version, tag, commit, sha256}));
+    return { licenses, notice: `Kilo Code ${version} (packages/llm and packages/schema)\n${url}/tree/${commit}\n${license}` };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -1,23 +1,34 @@
 # FlatClaw — web
 
-Companion informational site for FlatClaw. Lives at **flatclaw.org**.
+The [FlatClaw website](https://flatclaw.org/) is a static export. It explains setup and links to public releases. It does not host a Portal, sign users in, issue device keys or run the Gateway API.
 
-Stack: Next.js 16 + React 19 + Tailwind 4, static export.
+## Release information
+
+**v0.4.11 | December 20, 2026**
+
+| Page | Source of truth |
+|---|---|
+| [Downloads](https://flatclaw.org/downloads/) | [Site constants](lib/site.ts) identify the public repository and site tag. [Download helpers](lib/downloads.ts) build links from the corresponding product release, not necessarily the newest tag. |
+| [FlatCode](https://flatclaw.org/flatcode/#download) | [VSIX manifest](data/flatcode.json): 7.9.5. Show only the files, sizes, checksums and minimum VS Code version in the matching release. The [PyCharm manifest](data/flatcode-pycharm.json) is separate. |
+| [FlatCoworker](https://flatclaw.org/flatcoworker/) | [Native 0.3.3 source and build instructions](../flatcoworker/README.md). No new installers because signing is unavailable. The unsigned v0.4.9 ZIPs are historical, not a fallback. |
+| [FlatClaw Gateway](https://flatclaw.org/gateway/) | [Portal setup and migration](../portal/README.md#flatclaw-gateway) and [service capabilities](../mcp/public/README.md). Use the v0.4.11 Portal for the managed preview. Neither client needs Gateway for direct providers. |
+
+The [FlatCode release script](../flatcode/build/release.py) prepares eligible VSIX files, `SHA256SUMS` and the website manifest. It does not upload packages. Check that every asset on the tagged public release matches the manifest before publishing links. Do not advertise a platform just because a build script supports it.
+
+Keep [the native download manifest](data/flatcoworker.json) empty until trusted signing, native verification and checksum validation succeed. The [desktop release verifier](scripts/desktop-release.mjs) checks signed build evidence against public assets. Never substitute personal download URLs, local builds, old preview archives or a private repository link.
+
+When updating walkthroughs, use synthetic accounts, conversations, projects and files. Check images and metadata for real names, private hosts, device keys, pairing codes and credentials. Verify that links resolve to the intended tagged README, section and public asset. Keep direct-provider instructions distinct from member authorization in the Portal.
 
 ## Pages
 
-- `/` — hero, why-it-exists, cloud partners strip, what's-in-the-box grid,
-  featured use case spotlights, architecture diagram, cost, privacy proof,
-  technology choices, roadmap timeline, and CTAs.
+- `/`: desktop apps, Gateway, platform, deployment options and use cases.
 - `/use-cases` — use case spotlights: anonymized FlatClaw workflows, filterable
   by use case and by industry. Data lives in `lib/useCases.ts`; the selector
   is `components/UseCaseExplorer.tsx` (client component, pure local state).
 - `/partners` — cloud partners (Azure, AWS, Google Cloud, Northflank, your own
   hardware; data in `lib/clouds.ts`) and implementation partners.
-- `/tokenomics` — per-token API pricing vs a dedicated H100.
-- `/flatcode`: FlatCode, the coding agent for VS Code, with its downloads. `data/flatcode.json` names the files and their
-  release; `flatcode/build/release.py` writes it. The pictures and `oauth/client.json`, which tells the servers people
-  connect FlatCode to who it is, are in `public/flatcode/`.
+- `/tokenomics/` and `/builds/`: hardware and inference cost comparisons.
+- `/services/`: services and implementation information.
 - `/about`, `/contributors`.
 
 ## Design system
@@ -33,20 +44,21 @@ self-contained and deployable independently.
 
 ## Run
 
+Next.js 16, React 19 and Tailwind 4. From the repository root:
+
 ```bash
 cd web
-npm install
+npm ci
 npm run dev       # runs on :3001
 ```
 
 ## Build for cPanel / any static host
 
-`next build` writes plain HTML/CSS/JS to `out/`. No Node runtime required at
-runtime. `out/` is generated build output — gitignored, never committed.
+`next build` writes static HTML, CSS and JS to `out/`. No Node runtime is required on the host. Do not commit the generated output.
 
 ```bash
 cd web
-npm install
+npm ci
 npm run build      # produces ./out/
 ```
 
@@ -68,10 +80,4 @@ that serves static files.
   file. Keep it anonymized; describe the pattern, not the customer.
 - Cloud lane: add an entry to `CLOUD_PARTNERS` in `lib/clouds.ts`. `scripted`
   is only `true` for lanes whose bring-up scripts ship in the repo.
-
-## To-do
-
-- Wire up an analytics tag (privacy-respecting only) before the next launch.
-- Add OG/Twitter card images in `public/og/` and reference them from
-  `app/layout.tsx` metadata.
-- Add a `/security` page mirroring `SECURITY.md`.
+Run `npm ci` in `../portal` first for the shared ESLint configuration, then `npm run lint` here.

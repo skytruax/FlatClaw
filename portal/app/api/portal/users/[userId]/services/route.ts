@@ -1,5 +1,5 @@
-import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth/config";
+import { assignedServices, memberService, serviceActor } from "@/lib/credentials/service-access";
+import { json } from "@/lib/flatcode/admin";
 import "@/lib/openclaw/services"; // registers plugins
 import {
   listManagedMcpServices,
@@ -7,6 +7,7 @@ import {
   getHiddenServices,
 } from "@/lib/openclaw/managed-mcp";
 import { readOauthAppStatus } from "@/lib/credentials/oauth-app";
+import { browserAuth, browserCallback } from "@/lib/credentials/oauth-browser";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -16,58 +17,59 @@ export const runtime = "nodejs";
  * for it. The admin UI renders one tile per entry.
  */
 export async function GET(
-  _req: Request,
+  req: Request,
   { params }: { params: Promise<{ userId: string }> },
 ) {
   const { userId } = await params;
-  const session = await auth();
-  if (!session?.user) {
-    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  }
-  if (session.user.role !== "admin" && session.user.id !== userId) {
-    return NextResponse.json({ error: "forbidden" }, { status: 403 });
-  }
+  const actor = await serviceActor(req, userId);
+  if (actor instanceof Response) return actor;
+  const assigned = assignedServices(userId);
   // Services hidden from the connections UI (admin Settings page) are omitted
   // here so a demo stays simple — visibility only, no effect on provisioning.
   const hidden = await getHiddenServices();
-  const services = listManagedMcpServices().filter((s) => !hidden.has(s.service));
+  const services = listManagedMcpServices().filter((s) =>
+    !hidden.has(s.service) && (actor.isAdmin ||
+      (s.service !== "figma_canvas" && memberService(s) && assigned.has(s.service))));
   const out = await Promise.all(
     services.map(async (svc) => {
+      const oauth = browserAuth(svc);
       const [status, enabled, oauthApp] = await Promise.all([
-        svc.readStatus(userId).catch((err) => ({
+        svc.readStatus(userId).catch(() => ({
           connected: false,
           identity: null,
-          meta: { error: err instanceof Error ? err.message : String(err) },
+          meta: { unavailable: true },
         })),
         isServiceEnabled(svc.service).catch(() => false),
-        svc.auth.kind === "oauth"
+        oauth
           ? readOauthAppStatus(svc.service).catch(() => null)
           : Promise.resolve(null),
       ]);
-      const authShape =
-        svc.auth.kind === "form"
-          ? { kind: "form" as const, fields: svc.auth.fields }
-          : {
-              kind: "oauth" as const,
-              provider: svc.auth.provider,
-              providerLabel: svc.auth.providerLabel,
-              scopes: svc.auth.scopes,
-              appConfigured: oauthApp?.configured === true,
-            };
+      const browser = oauth && {
+        kind: "oauth" as const,
+        provider: oauth.provider,
+        providerLabel: oauth.providerLabel,
+        scopes: oauth.scopes,
+        appConfigured: !!oauthApp?.clientId && !!oauthApp.redirectUri &&
+          oauthApp.redirectUri === browserCallback(req, svc.service).redirectUri,
+      };
       return {
         service: svc.service,
         label: svc.label,
         emoji: svc.emoji ?? null,
         description: svc.description,
-        auth: authShape,
+        auth: svc.auth.kind === "form" ? { kind: "form", fields: svc.auth.fields, browserAuth: browser } : browser,
         status,
+        administratorManaged: Boolean(svc.remoteToken),
+        ownerOnly: Boolean(memberService(svc) && actor.actorId !== userId),
+        requiresAssignment: Boolean(svc.crateOnly && !assigned.has(svc.service)),
+        crateOnly: Boolean(svc.crateOnly),
         tenantEnabled: enabled,
       };
     }),
   );
-  return NextResponse.json({
+  return json({
     ok: true,
-    isAdmin: session.user.role === "admin",
+    isAdmin: actor.isAdmin,
     services: out,
   });
 }

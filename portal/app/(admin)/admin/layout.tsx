@@ -24,9 +24,12 @@ export default async function AdminLayout({
         logout={logout}
         links={[
           { href: "/admin/users", label: "Users" },
+          { href: "/admin/gateway", label: "Gateway" },
+          { href: "/admin/flatcrates", label: "FlatCrates" },
           { href: "/admin/settings/oauth-apps", label: "OAuth apps" },
           { href: "/admin/audit", label: "Audit log" },
           { href: "/admin/settings", label: "Settings" },
+          { href: "/me/flatcrates", label: "My apps" },
         ]}
       />
       <main className="flex flex-1 flex-col overflow-auto bg-[hsl(var(--fc-bg-primary))] text-[hsl(var(--fc-fg-primary))]">

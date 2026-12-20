@@ -26,7 +26,7 @@ function credentials(address, key, device = randomUUID()) {
     throw new Message('Enter just the HTTPS address of your FlatClaw server, without a page or sign-in details.');
   }
   if (typeof key !== 'string' || !/^flatcode_[\w-]{10}_[\w-]{43}$/.test(key.trim())) {
-    throw new Message('Enter the full device key, starting with flatcode_.');
+    throw new Message('Paste the full device token issued for this computer by your FlatClaw administrator.');
   }
   return { address: url.origin, key: key.trim(), device };
 }

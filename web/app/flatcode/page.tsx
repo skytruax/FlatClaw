@@ -1,52 +1,45 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import {
-  AppWindow,
   ArrowRight,
   Download,
   Files,
   GitCompare,
-  Laptop,
   Layers,
   Plug,
   Server,
   ShieldCheck,
   SlidersHorizontal,
-  Terminal,
 } from "lucide-react";
 import { AppHero, AppScreenshot, ProductArt } from "@/components/AppPreview";
 import { Section } from "@/components/Section";
+import { VsixDownloads } from "@/components/VsixDownloads";
 import { GITHUB_URL } from "@/lib/site";
 import { extension as flatcode, fileSize, pycharm } from "@/lib/downloads";
 
-const SOURCE = `${GITHUB_URL}/tree/main/flatcode`;
+const SOURCE = `${GITHUB_URL}/tree/${flatcode.release}/flatcode`;
+const docs = `${GITHUB_URL}/blob/${flatcode.release}/flatcode`;
+const title = `FlatCode ${flatcode.version} for VS Code`;
+const description = "Install FlatCode, review edits, opt in to local code search and use your own model or FlatClaw Gateway. The separate PyCharm plugin is for Apple silicon Macs.";
 
 export const metadata: Metadata = {
-  title: "FlatCode for VS Code and PyCharm",
-  description:
-    "Download FlatCode for VS Code or the PyCharm plugin for Apple silicon Macs. Connect your own model provider and review edits in your project.",
+  title,
+  description,
   alternates: { canonical: "https://flatclaw.org/flatcode/" },
-  openGraph: { title: "FlatCode for VS Code and PyCharm", url: "/flatcode/", siteName: "FlatClaw", type: "website",
-    description: "Review changes and run tests with a coding agent built on Kilo Code." },
-  twitter: { card: "summary_large_image", title: "FlatCode for VS Code and PyCharm" },
+  openGraph: { title, description, url: "/flatcode/", siteName: "FlatClaw", type: "website" },
+  twitter: { card: "summary_large_image", title, description },
 };
-
-const SYSTEMS = [
-  { id: "windows", name: "Windows", icon: AppWindow, hint: "Settings, System, About shows the type of your processor." },
-  { id: "macos", name: "macOS", icon: Laptop, hint: "There is no package for Macs with Intel chips yet." },
-  { id: "linux", name: "Linux", icon: Terminal, hint: "uname -m in a terminal shows the type: x86_64 or aarch64 (ARM)." },
-] as const;
 
 const DOES = [
   {
     icon: Files,
     title: "Works in your project",
-    body: "It searches and reads your files, edits them, and runs your commands and tests until the job is done. It follows the AGENTS.md and CLAUDE.md files your projects already have.",
+    body: "With a tool-capable model, search files, propose edits and run commands and tests. FlatCode reads the AGENTS.md and CLAUDE.md instructions in your project.",
   },
   {
     icon: GitCompare,
     title: "Shows every change",
-    body: "Each edit appears as a comparison, for one file or the whole branch, and can be taken back. You see the model's reasoning while it works.",
+    body: "Compare edits for one file or the whole branch and undo changes. Reasoning displays depend on your model and provider.",
   },
   {
     icon: ShieldCheck,
@@ -84,8 +77,8 @@ const STEPS = [
     title: "Choose a model",
     body: (
       <>
-        Open FlatCode from the bar at the left and press <b>Use my own provider</b>. Connect a provider with your key. For
-        a server of your own, choose <b>Custom provider</b> and enter its address.
+        Open FlatCode in the sidebar. Choose <b>Use my own provider</b> for direct access or{" "}
+        <a href="#flatclaw" className="font-semibold text-sky-800 underline">connect to FlatClaw</a> with a Portal device key.
       </>
     ),
   },
@@ -102,7 +95,7 @@ const STEPS = [
 
 const DATA = [
   "Your messages, file contents and command results can go to the model you choose. With your own provider, FlatCode connects to it directly. With managed access, requests go through your company’s Portal to the configured model.",
-  "FlatCode has no account or cloud of its own. It does not report usage to its makers.",
+  "FlatCode does not require a Kilo account. A managed Portal records model usage and audit events. External providers can retain data according to their own policies.",
   "Web pages the agent opens are fetched by your own computer. When your provider cannot be reached, FlatCode opens example.com or cloudflare.com to find out whether you are online.",
   "Your sessions stay on your computer. FlatCode stores your own provider keys in your home folder and your FlatClaw device key in VS Code’s secret storage. Company provider keys and connection credentials stay on the server.",
 ];
@@ -121,9 +114,9 @@ export default function FlatCodePage() {
   return (
     <>
       <AppHero
-        eyebrow={`FlatCode ${flatcode.version} · Preview · Open source`}
-        title={<>FlatCode for VS&nbsp;Code and PyCharm.</>}
-        lede="Ask about your project, review edits and run tests with your own model provider. FlatCode builds on Kilo Code. The VS Code extension also includes Agent Manager and a preview of managed access through FlatClaw."
+        eyebrow={`FlatCode ${flatcode.version} · Open source`}
+        title={<>FlatCode for VS&nbsp;Code.</>}
+        lede="Ask about your project, review edits and run tests. Use your own provider or FlatClaw Gateway. Switch assigned models in the same chat and choose whether to index code locally."
         screen="work"
       >
         <div className="mt-8 flex flex-wrap gap-3 text-sm sm:text-base">
@@ -134,16 +127,14 @@ export default function FlatCodePage() {
             <Download className="w-4 h-4" aria-hidden="true" />
             VS Code · VSIX {flatcode.version}
           </a>
-          <a href="#pycharm" className="inline-flex items-center gap-2 rounded-md ring-1 ring-white/30 px-4 sm:px-5 py-2.5 font-medium hover:bg-white/10 transition">
-            <Download className="w-4 h-4" aria-hidden="true" />
-            PyCharm · Mac
-          </a>
           <a
             href="#flatclaw"
             className="inline-flex items-center rounded-md ring-1 ring-white/30 px-4 sm:px-5 py-2.5 font-medium hover:bg-white/10 transition"
           >
-            Managed access
+            Gateway setup
           </a>
+          <a href="#indexing" className="inline-flex items-center rounded-md ring-1 ring-white/30 px-4 sm:px-5 py-2.5 font-medium hover:bg-white/10 transition">Local search</a>
+          <a href="#pycharm" className="inline-flex items-center py-2.5 hover:underline">PyCharm preview</a>
           <a href={SOURCE} target="_blank" rel="noreferrer" className="inline-flex items-center sm:px-3 py-2.5 hover:underline">
             View the source
           </a>
@@ -152,69 +143,20 @@ export default function FlatCodePage() {
 
       <Section
         id="download"
-        eyebrow="Download · Standalone preview"
-        title="FlatCode for VS Code"
+        eyebrow={`Download · ${flatcode.release}`}
+        title="Install the VS Code extension"
         lede={
           <>
-            Version {flatcode.version}, released {flatcode.released}, for VS Code {flatcode.vscode} or newer. Connect
-            with your own provider key or use an OpenAI-compatible server on your hardware. No FlatClaw server is required.
+            Version {flatcode.version}, released {flatcode.released}, for VS Code {flatcode.vscode} or newer.
+            No FlatClaw server is required when using your own provider.
           </>
         }
       >
-        <div className="grid gap-5 md:grid-cols-3">
-          {SYSTEMS.map((s) => (
-            <div
-              key={s.id}
-              className="flex flex-col bg-[hsl(var(--fc-bg-surface))] rounded-xl ring-1 ring-[hsl(var(--fc-bg-tertiary))] p-6 shadow-sm"
-            >
-              <div className="flex items-center gap-3">
-                <s.icon className="w-6 h-6 text-[hsl(var(--brand-accent-deep))]" aria-hidden="true" />
-                <h3 className="text-lg font-semibold">{s.name}</h3>
-              </div>
-              <ul className="mt-4 space-y-2.5">
-                {flatcode.files
-                  .filter((f) => f.system === s.id)
-                  .map((f) => (
-                    <li key={f.file}>
-                      <a
-                        href={`${flatcode.assets}/${f.file}`}
-                        aria-label={`Download FlatCode ${flatcode.version} VSIX for ${s.name}, ${f.label}, ${fileSize(f.bytes)}`}
-                        className={
-                          "flex items-center justify-between gap-3 rounded-md px-4 py-2.5 text-sm transition " +
-                          (f.main
-                            ? "bg-[hsl(var(--brand-accent-deep))] text-white font-semibold hover:brightness-110"
-                            : "ring-1 ring-[hsl(var(--fc-bg-tertiary))] font-medium hover:ring-[hsl(var(--brand-accent))]")
-                        }
-                      >
-                        <span className="inline-flex items-center gap-2">
-                          <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
-                          {f.label}
-                        </span>
-                        <span className={"font-normal tabular-nums whitespace-nowrap " + (f.main ? "text-white/85" : "text-[hsl(var(--fc-fg-secondary))]")}>
-                          {fileSize(f.bytes)}
-                        </span>
-                      </a>
-                    </li>
-                  ))}
-              </ul>
-              <p className="mt-4 text-sm leading-relaxed text-[hsl(var(--fc-fg-secondary))]">{s.hint}</p>
-            </div>
-          ))}
-        </div>
+        <VsixDownloads />
         <p className="mt-6 text-sm leading-relaxed text-[hsl(var(--fc-fg-secondary))] max-w-3xl">
-          The files are attached to{" "}
           <a className="text-[hsl(var(--brand-accent-deep))] underline" href={flatcode.notes} target="_blank" rel="noreferrer">
-            release {flatcode.release} on GitHub
+            Release notes for {flatcode.release} on GitHub
           </a>
-          , with their{" "}
-          <a className="text-[hsl(var(--brand-accent-deep))] underline" href={`${flatcode.assets}/SHA256SUMS`}>
-            SHA-256 checksums
-          </a>
-          . All of them are built from source with the scripts in the{" "}
-          <a className="text-[hsl(var(--brand-accent-deep))] underline" href={SOURCE} target="_blank" rel="noreferrer">
-            repository
-          </a>
-          .
         </p>
 
         <ol id="install" className="mt-12 scroll-mt-24 grid gap-6 md:grid-cols-3">
@@ -228,6 +170,10 @@ export default function FlatCodePage() {
             </li>
           ))}
         </ol>
+        <figure className="mt-10">
+          <AppScreenshot screen="providers" />
+          <figcaption className="mt-3 text-sm text-slate-600">In VS Code, choose FlatClaw for managed access. Use a custom provider to connect directly to an OpenAI-compatible endpoint.</figcaption>
+        </figure>
         <section id="pycharm" className="mt-12 scroll-mt-24 rounded-xl bg-[hsl(var(--fc-bg-surface))] p-6 shadow-sm ring-1 ring-[hsl(var(--fc-bg-tertiary))] sm:p-8">
           <div className="flex flex-wrap items-start justify-between gap-5">
             <div>
@@ -239,7 +185,7 @@ export default function FlatCodePage() {
               <Download className="h-4 w-4" aria-hidden="true" /> Download PyCharm ZIP · {fileSize(pycharm.bytes)}
             </a>
           </div>
-          <p className="mt-5 max-w-3xl leading-relaxed">Chat about a project, attach selected code and review actions in the FlatCode tool window. This preview uses your own provider and keeps PyCharm chats on your Mac.</p>
+          <p className="mt-5 max-w-3xl leading-relaxed">This separate preview uses your own provider, not Gateway. Attach selected code and review actions in the FlatCode tool window. PyCharm saves chats on your Mac.</p>
           <ol className="mt-4 list-decimal space-y-2 pl-5 text-sm leading-relaxed">
             <li>Keep the ZIP intact. In PyCharm, open <b>Settings → Plugins</b>.</li>
             <li>Click the gear, choose <b>Install Plugin from Disk…</b> and select the ZIP. Restart if prompted.</li>
@@ -255,44 +201,40 @@ export default function FlatCodePage() {
             <code className="break-all">{pycharm.sha256}</code>
           </details>
         </section>
-        <div className="mt-10">
-          <AppScreenshot screen="providers" />
-        </div>
       </Section>
 
       <Section
         id="flatclaw"
-        eyebrow="VS Code · Managed access · Development preview"
-        title="Choose FlatClaw once for models and tools"
+        eyebrow="VS Code · Managed access preview"
+        title="Connect to FlatClaw Gateway"
         lede={
           <>
-            Select <strong>FlatClaw</strong> as your provider. Enter your company’s Portal address and the device key
-            your administrator gives you. That one connection gives you both a model gateway and an MCP gateway.
+            In your company’s Portal, open <strong>Your apps and teams</strong>. Connect the accounts you need, then select <strong>Device keys → New key</strong>. Name this installation and choose <strong>Create key</strong>.
           </>
         }
         variant="dark"
       >
         <p className="border-l-2 border-[hsl(var(--brand-accent))] pl-4 text-sm leading-relaxed text-white/90">
-          <strong>A newer Portal is required.</strong> The public server does not yet include the managed API.{" "}
-          <Link href="/gateway/" className="font-semibold text-sky-200 underline underline-offset-4">Tour the Gateway and try its policy simulator.</Link>
+          In FlatCode choose <strong>Connect to FlatClaw</strong>. Use the Portal address shown in the dialog and paste the key in <strong>Device key</strong>, never in chat. Choose <strong>Connect</strong>. Already using another provider? Select FlatClaw in the provider list.{" "}
+          <Link href="/gateway/#setup" className="font-semibold text-sky-200 underline underline-offset-4">Device sign-in guide</Link>
         </p>
         <div className="mt-8 grid items-center gap-8 lg:grid-cols-[2fr_3fr] lg:gap-12">
           <div className="space-y-6">
             {[
               {
                 Icon: SlidersHorizontal,
-                title: "Your administrator sets access",
-                body: "In the Portal, your administrator configures credentials and chooses which models, connections and tools each person can use. Provider keys and service credentials stay on the server.",
+                title: "Switch models without starting over",
+                body: "Choose another assigned model in the current conversation. The next turn can send prior messages, file contents and tool results to the new provider. Reasoning levels depend on the model and can be locked by your administrator.",
               },
               {
                 Icon: Server,
-                title: "Model requests go straight to inference",
-                body: "The Portal checks your access and forwards requests directly to SGLang or another configured Chat Completions endpoint. They do not go through OpenClaw chat.",
+                title: "Choose Personal or a FlatCrate",
+                body: "Personal does not inherit a team’s tools. Choose an assigned FlatCrate to use team files and connections. To change teams, finish active work, choose Switch FlatClaw workspace and reload the window. This does not isolate your local project directory.",
               },
               {
                 Icon: Plug,
-                title: "Your agent’s connections work here, too",
-                body: "The Model Context Protocol (MCP) gateway reuses the connections your FlatClaw agent already has. For example, you can read an allowed Jira issue in VS Code without setting up Jira again. Actions that need approval wait in the Portal.",
+                title: "Authorize services once",
+                body: "Manage connections opens the Portal. Browser OAuth is available where configured. Your account can have different permissions in each FlatCrate. Supported changes to the six managed services need Portal approval, separate from local prompts.",
               },
             ].map(({ Icon, title, body }) => (
               <div key={title} className="flex gap-3">
@@ -307,24 +249,39 @@ export default function FlatCodePage() {
           <ProductArt screen="gateway" />
         </div>
         <p className="mt-8 text-sm leading-relaxed text-white/80">
-          Read the{" "}
-          <a className="text-white underline underline-offset-4" href={`${GITHUB_URL}/blob/main/flatcode/ARCHITECTURE.md`} target="_blank" rel="noreferrer">
+          <Link href="/gateway/#services" className="text-sky-200 underline underline-offset-4">See the services and limits</Link> or read the{" "}
+          <a className="text-white underline underline-offset-4" href={`${docs}/ARCHITECTURE.md`} target="_blank" rel="noreferrer">
             architecture
           </a>{" "}
           and the{" "}
-          <a className="text-white underline underline-offset-4" href={`${GITHUB_URL}/blob/main/flatcode/CONTRACT.md`} target="_blank" rel="noreferrer">
+          <a className="text-white underline underline-offset-4" href={`${docs}/CONTRACT.md`} target="_blank" rel="noreferrer">
             API contract
           </a>.
         </p>
         <Link href="/flatcoworker" className="mt-6 flex items-center justify-between gap-5 rounded-xl bg-white/5 ring-1 ring-white/15 p-5 hover:bg-white/10 transition">
           <span>
-            <span className="block font-semibold">Working with bid sheets instead of code? Preview FlatCoworker.</span>
+            <span className="block font-semibold">Working with bid sheets instead of code? Explore FlatCoworker.</span>
             <span className="mt-1 block text-sm leading-relaxed text-white/80">
-              Our separate desktop app in development uses the same gateway for shared workspaces, files and tools. No VS Code required.
+              Build the native desktop app from source. It uses the same Gateway without VS Code.
             </span>
           </span>
           <ArrowRight className="h-5 w-5 shrink-0" aria-hidden="true" />
         </Link>
+      </Section>
+
+      <Section id="indexing" eyebrow="VS Code · Optional" title="Search your project by meaning"
+        lede="Indexing is off until you enable it for the project. You can use local code search without a Kilo account. The service that turns code into a searchable index is separate from your chat model.">
+        <div className="grid items-center gap-8 lg:grid-cols-[1fr_1.4fr] lg:gap-12">
+          <div className="text-slate-700">
+            <ol className="list-decimal space-y-3 pl-5 leading-relaxed">
+              <li>Start <a className="font-semibold text-sky-800 underline" href="https://ollama.com/">Ollama</a> on the machine running the extension and run <code className="wrap-anywhere text-sm">ollama pull nomic-embed-text</code>.</li>
+              <li>Open <strong>FlatCode Settings → Indexing</strong>. Confirm the project, choose <strong>Ollama (local)</strong> and <strong>LanceDB</strong>, then turn on <strong>Enable indexing</strong>.</li>
+              <li>Wait for <strong>IDX Complete</strong>. Try asking, “Where do we validate a new order?” The first run may download the database library.</li>
+            </ol>
+            <p className="mt-6 border-l-2 border-sky-700 pl-4 text-sm leading-relaxed">A remote embedding provider receives code fragments and search queries. Even with a local index, search results can become context for the selected chat model.</p>
+          </div>
+          <AppScreenshot screen="indexing" />
+        </div>
       </Section>
 
       <Section
@@ -388,7 +345,7 @@ export default function FlatCodePage() {
           </table>
         </div>
         <p className="mt-3 text-sm text-[hsl(var(--fc-fg-secondary))]">
-          <a className="text-[hsl(var(--brand-accent-deep))] underline" href={`${GITHUB_URL}/blob/main/flatcode/layer/WHERE.md`} target="_blank" rel="noreferrer">
+          <a className="text-[hsl(var(--brand-accent-deep))] underline" href={`${docs}/layer/WHERE.md`} target="_blank" rel="noreferrer">
             The whole list, for all three systems
           </a>
         </p>
@@ -399,8 +356,9 @@ export default function FlatCodePage() {
           {[
             ["How do I get a new version?", "Download it here and install it the same way. Your sessions and settings stay as they are. A package installed from a file does not update itself."],
             ["Can I use it beside Kilo Code?", "Yes. Each has its own icon, sessions, settings and keys. They share only the files of a project, so a project set up for one works in the other."],
-            ["How do I turn on project memory?", "Memory starts off for each project. Use /memory on, then /memory remember followed by a project fact. Check /memory show in a new chat. Notes stay on this machine and can be included in requests to your model."],
-            ["How do I add an MCP server?", "With your own provider, open Agent Behaviour, then MCP Servers in FlatCode settings. With managed access, ask your administrator to enable the connection in the Portal."],
+            ["How do I turn on project memory?", "Memory starts off for each project. Use /memory on, then /memory remember followed by a project fact. Check /memory show in a new chat. Notes are saved locally and can be included in requests to your model. This is separate from indexing and chat history."],
+            ["How do I manage long conversations?", "Use /compact to summarize older turns. In Settings → Context, set Auto Compaction Limit to a percentage to summarize earlier. A blank setting uses the model’s safety limit, not the example value."],
+            ["How do I add an MCP server?", "With your own provider, open Agent Behaviour, then MCP Servers in FlatCode settings. For Gateway, use Manage connections to authorize your own accounts in the Portal. Your administrator chooses which services each team can use."],
             ["Which editors does it work in?", `Use the VSIX for Visual Studio Code or the ZIP for PyCharm ${pycharm.requires} or newer on an Apple silicon Mac. Agent Manager and managed access are not part of the PyCharm preview.`],
             ["How do I remove it?", "In PyCharm, open Settings → Plugins → Installed and uninstall FlatCode. In VS Code, use the Extensions view or run code --uninstall-extension flatclaw.flatcode."],
           ].map(([q, a]) => (

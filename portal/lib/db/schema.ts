@@ -3,6 +3,7 @@ import {
   sqliteTable,
   text,
   integer,
+  primaryKey,
   index,
   unique,
 } from "drizzle-orm/sqlite-core";
@@ -436,3 +437,84 @@ export const portalSettings = sqliteTable("portal_settings", {
     .notNull()
     .default(sql`(unixepoch() * 1000)`),
 });
+
+// The v1 clients share an access policy, never a device credential. Membership
+// only narrows what the user's existing OpenClaw connections already allow.
+export const flatcodeAccess = sqliteTable("flatcode_access", {
+  userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(false),
+  modelIds: text("model_ids", { mode: "json" }).$type<string[]>().notNull(),
+  defaultModelId: text("default_model_id").notNull(),
+  reasoning: text("reasoning", { mode: "json" }).$type<import("../flatcode/reasoning").ReasoningRules>().notNull().default({}),
+  services: text("services", { mode: "json" }).$type<string[]>().notNull(),
+  workspaceIds: text("workspace_ids", { mode: "json" }).$type<string[]>().notNull(),
+  weeklyTokenLimit: integer("weekly_token_limit"),
+  instructions: text("instructions").notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  updatedBy: text("updated_by").references(() => users.id, { onDelete: "set null" }),
+});
+
+export const flatcodeKeys = sqliteTable("flatcode_keys", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  label: text("label").notNull(),
+  secretHash: text("secret_hash").notNull(),
+  createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }),
+  revokedAt: integer("revoked_at", { mode: "timestamp_ms" }),
+  lastUsedAt: integer("last_used_at", { mode: "timestamp_ms" }),
+  lastPanel: text("last_panel"),
+  lastDevice: text("last_device"),
+}, (t) => [index("flatcode_keys_user").on(t.userId)]);
+
+export const flatcodeUsage = sqliteTable("flatcode_usage", {
+  day: text("day").notNull(),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  keyId: text("key_id").notNull().references(() => flatcodeKeys.id, { onDelete: "cascade" }),
+  modelId: text("model_id").notNull(),
+  requests: integer("requests").notNull().default(0),
+  refused: integer("refused").notNull().default(0),
+  inputTokens: integer("input_tokens").notNull().default(0),
+  cachedTokens: integer("cached_tokens").notNull().default(0),
+  outputTokens: integer("output_tokens").notNull().default(0),
+}, (t) => [primaryKey({ columns: [t.day, t.keyId, t.modelId] }), index("flatcode_usage_week").on(t.userId, t.day)]);
+
+export const flatCrateManagedServices = sqliteTable("flat_crate_managed_services", {
+  service: text("service").primaryKey(),
+});
+
+export const flatCrates = sqliteTable("flat_crates", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  seed: text("seed").unique(),
+  revision: integer("revision").notNull().default(1),
+});
+
+export const flatCrateMembers = sqliteTable("flat_crate_members", {
+  crateId: text("crate_id").notNull().references(() => flatCrates.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+}, t => [primaryKey({ columns: [t.crateId, t.userId] }), index("flat_crate_user").on(t.userId)]);
+
+export const flatCrateServices = sqliteTable("flat_crate_services", {
+  crateId: text("crate_id").notNull().references(() => flatCrates.id, { onDelete: "cascade" }),
+  service: text("service").notNull(),
+  mode: text("mode", { enum: ["read", "write"] }).notNull(),
+}, t => [primaryKey({ columns: [t.crateId, t.service] })]);
+
+export const flatcodeApprovals = sqliteTable("flatcode_approvals", {
+  crateId: text("crate_id").references(() => flatCrates.id),
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  keyId: text("key_id").notNull().references(() => flatcodeKeys.id, { onDelete: "cascade" }),
+  agentId: text("agent_id").notNull(),
+  service: text("service").notNull(),
+  tool: text("tool").notNull(),
+  sealed: text("sealed"),
+  status: text("status").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+  decidedAt: integer("decided_at", { mode: "timestamp_ms" }),
+  decidedBy: text("decided_by").references(() => users.id, { onDelete: "set null" }),
+  confirmationRef: text("confirmation_ref"),
+}, (t) => [index("flatcode_pending").on(t.status, t.expiresAt)]);

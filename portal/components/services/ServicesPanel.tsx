@@ -33,15 +33,15 @@ interface ServiceStatus {
   meta?: Record<string, unknown> | null;
 }
 
-type ServiceAuth =
-  | { kind: "form"; fields: FieldSpec[] }
-  | {
-      kind: "oauth";
-      provider: string;
-      providerLabel: string;
-      scopes: string[];
-      appConfigured: boolean;
-    };
+interface BrowserAuth {
+  kind: "oauth";
+  provider: string;
+  providerLabel: string;
+  scopes: string[];
+  appConfigured: boolean;
+}
+
+type ServiceAuth = BrowserAuth | { kind: "form"; fields: FieldSpec[]; browserAuth?: BrowserAuth };
 
 interface ServiceDescriptor {
   service: string;
@@ -50,65 +50,71 @@ interface ServiceDescriptor {
   description: string;
   auth: ServiceAuth;
   status: ServiceStatus;
+  administratorManaged: boolean;
+  ownerOnly: boolean;
+  requiresAssignment: boolean;
+  crateOnly: boolean;
   tenantEnabled: boolean;
 }
 
-export default function ServicesPanel({ userId }: { userId: string }) {
-  const [services, setServices] = useState<ServiceDescriptor[] | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+type ServiceList = { ok: true; isAdmin: boolean; services: ServiceDescriptor[] } | { error: string };
 
-  const refresh = async () => {
-    const res = await fetch(`/api/portal/users/${userId}/services`, {
-      cache: "no-store",
-    });
-    const data = (await res.json()) as
-      | { ok: true; isAdmin: boolean; services: ServiceDescriptor[] }
-      | { error: string };
-    if ("error" in data) setError(data.error);
-    else {
-      setServices(data.services);
-      setIsAdmin(data.isAdmin);
-    }
-  };
+async function loadServices(endpoint: string, signal?: AbortSignal): Promise<ServiceList> {
+  const res = await fetch(endpoint, { cache: "no-store", signal, redirect: "error" });
+  return res.json();
+}
+
+export default function ServicesPanel({ userId, memberTeams }: { userId: string; memberTeams?: Record<string, string[]> }) {
+  const member = memberTeams !== undefined;
+  const endpoint = `/api/portal/users/${encodeURIComponent(userId)}/services${member ? "?member=1" : ""}`;
+  const [data, setData] = useState<ServiceList | null>(null);
+  const failed = () => setData({ error: "Could not reach the Portal. Reload to try again." });
 
   useEffect(() => {
-    void refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId]);
+    const request = new AbortController();
+    void loadServices(endpoint, request.signal).then(
+      (result) => { if (!request.signal.aborted) setData(result); },
+      () => { if (!request.signal.aborted) failed(); },
+    );
+    return () => request.abort();
+  }, [endpoint]);
 
-  if (error) {
+  if (data && "error" in data) {
     return (
       <div className="rounded bg-red-50 text-red-700 text-xs px-3 py-2">
-        Failed to load services: {error}
+        Failed to load services: {data.error}
       </div>
     );
   }
-  if (!services) {
+  if (!data) {
     return (
       <div className="text-xs text-[hsl(var(--fc-fg-muted))]">
         Loading services…
       </div>
     );
   }
+  const services = data.services.filter((s) => !memberTeams || Object.hasOwn(memberTeams, s.service));
   if (services.length === 0) {
     return (
       <div className="text-xs text-[hsl(var(--fc-fg-muted))]">
-        No services registered. Add a plugin in{" "}
-        <code className="font-mono">portal/lib/openclaw/services/</code>.
+        {member ? "Your administrator manages these connections. No sign-in is available here." : "No services are available here."}
       </div>
     );
   }
 
   return (
     <div className="space-y-3">
+      {member && <p className="text-xs font-semibold text-[hsl(var(--fc-fg-secondary))]" role="status">
+        {services.filter(s => s.status.connected && s.tenantEnabled).length} of {services.length} services connected
+      </p>}
       {services.map((s) => (
         <ServiceCard
-          key={s.service}
+          key={`${endpoint}:${s.service}`}
           userId={userId}
           descriptor={s}
-          isAdmin={isAdmin}
-          onChanged={refresh}
+          teams={memberTeams?.[s.service]}
+          isAdmin={!member && data.isAdmin}
+          onChanged={() => loadServices(endpoint).then(setData, failed)}
         />
       ))}
     </div>
@@ -118,17 +124,26 @@ export default function ServicesPanel({ userId }: { userId: string }) {
 function ServiceCard({
   userId,
   descriptor,
+  teams,
   isAdmin,
   onChanged,
 }: {
   userId: string;
   descriptor: ServiceDescriptor;
+  teams?: string[];
   isAdmin: boolean;
   onChanged: () => Promise<void>;
 }) {
   const [showForm, setShowForm] = useState(false);
   const [pending, startTransition] = useTransition();
   const [opError, setOpError] = useState<string | null>(null);
+  const base = `/api/portal/users/${encodeURIComponent(userId)}/services/${descriptor.service}`;
+  const suffix = isAdmin ? "" : "?member=1";
+  const oauth = `${base}/oauth/start${suffix}`;
+  const browser = descriptor.auth.kind === "oauth" ? descriptor.auth : descriptor.auth.browserAuth;
+  const usingBrowser = descriptor.auth.kind === "oauth" || descriptor.status.meta?.auth === "oauth";
+  const connected = descriptor.status.connected;
+  const unavailable = !descriptor.tenantEnabled && (!isAdmin || descriptor.crateOnly);
 
   const submitConnect = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -144,16 +159,18 @@ function ServiceCard({
         payload[f.name] = raw;
       }
     }
+    for (const input of e.currentTarget.querySelectorAll<HTMLInputElement>('input[type="password"]')) input.value = "";
     startTransition(async () => {
       const res = await fetch(
-        `/api/portal/users/${userId}/services/${descriptor.service}`,
+        base + suffix,
         {
-          method: "POST",
+          method: "POST", redirect: "error", cache: "no-store",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         },
-      );
-      const data = (await res.json()) as {
+      ).catch(() => null);
+      if (!res) return setOpError("Could not reach the Portal. Check your connection.");
+      const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
         provisionError?: string | null;
@@ -177,17 +194,20 @@ function ServiceCard({
   };
 
   const disconnect = async () => {
+    if (teams && !window.confirm(`Disconnect ${descriptor.label} from your account? This affects both apps and every team that uses this connection.`)) return;
     setOpError(null);
     startTransition(async () => {
       const res = await fetch(
-        `/api/portal/users/${userId}/services/${descriptor.service}`,
-        { method: "DELETE" },
-      );
+        base + suffix,
+        { method: "DELETE", redirect: "error", cache: "no-store" },
+      ).catch(() => null);
+      if (!res) return setOpError("Could not reach the Portal.");
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
         setOpError(data.error ?? `HTTP ${res.status}`);
         return;
       }
+      setShowForm(false);
       await onChanged();
     });
   };
@@ -216,33 +236,21 @@ function ServiceCard({
     descriptor.status.connected && !descriptor.tenantEnabled;
 
   return (
-    <div className="fc-card p-4">
-      <div className="flex items-start gap-3">
+    <div className="fc-card scroll-mt-4 p-4" id={`connection-${descriptor.service}`}>
+      <div className="flex flex-wrap items-start gap-3">
         <div className="w-8 h-8 rounded-full bg-[hsl(var(--fc-bg-tertiary))] flex items-center justify-center text-base shrink-0">
           {descriptor.emoji ?? "🔌"}
         </div>
-        <div className="flex-1 min-w-0">
+        <div className="flex-1 min-w-[min(100%,12rem)] break-words">
           <div className="flex items-center gap-2 flex-wrap">
-            <h3 className="text-sm font-medium">{descriptor.label}</h3>
-            <span className="text-[10px] font-mono text-[hsl(var(--fc-fg-muted))]">
-              {descriptor.service}
-            </span>
-            {!isAdmin && (
-              <span
-                className={
-                  "text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded " +
-                  (descriptor.tenantEnabled
-                    ? "text-[hsl(var(--brand-accent))] bg-[hsl(var(--brand-accent))/0.12]"
-                    : "text-[hsl(var(--fc-fg-muted))] bg-[hsl(var(--fc-bg-tertiary))]")
-                }
-              >
-                {descriptor.tenantEnabled ? "tenant on" : "tenant off"}
-              </span>
-            )}
+            <h3 className="text-sm font-semibold">{descriptor.label}</h3>
+            {!isAdmin && !descriptor.tenantEnabled && <span className="text-xs">Disabled by administrator</span>}
           </div>
-          <p className="text-xs text-[hsl(var(--fc-fg-muted))] mt-0.5">
-            {descriptor.description}
-          </p>
+          {teams && <p className="mt-1 text-xs text-[hsl(var(--fc-fg-secondary))] wrap-anywhere">{teams.join(", ")}</p>}
+          {teams ? <details className="mt-1.5 text-xs text-[hsl(var(--fc-fg-secondary))]">
+            <summary className="cursor-pointer">What this connection can do</summary>
+            <p className="mt-1 leading-relaxed">{descriptor.description}</p>
+          </details> : <p className="text-xs text-[hsl(var(--fc-fg-muted))] mt-0.5">{descriptor.description}</p>}
           {descriptor.status.connected ? (
             <div className="text-xs mt-1.5">
               <span
@@ -255,7 +263,7 @@ function ServiceCard({
                 ●
               </span>{" "}
               <span className="font-medium">
-                {descriptor.tenantEnabled ? "Connected" : "Credentials saved"}
+                {usingBrowser ? "Authorization saved" : browser ? "Personal credential saved" : "Credentials saved"}
               </span>
               {descriptor.status.identity && (
                 <span className="text-[hsl(var(--fc-fg-muted))]">
@@ -265,18 +273,17 @@ function ServiceCard({
               )}
               {credentialsSavedNotProvisioned && (
                 <div className="text-[10px] text-amber-600 mt-0.5">
-                  Awaiting admin enable — once a tenant admin enables this
-                  service, the per-user MCP will be provisioned automatically.
+                  This service is disabled. Ask an administrator to enable it.
                 </div>
               )}
             </div>
           ) : (
             <div className="text-xs mt-1.5 text-[hsl(var(--fc-fg-muted))]">
-              ○ Not connected
+              {descriptor.status.meta?.unavailable ? "Status unavailable" : "Not connected"}
             </div>
           )}
         </div>
-        <div className="flex flex-col gap-2 shrink-0 items-end">
+        <div className="flex max-w-full flex-col gap-2 items-start sm:items-end">
           {isAdmin && (
             <div
               className="flex items-center gap-1.5"
@@ -296,77 +303,75 @@ function ServiceCard({
               />
             </div>
           )}
-          {descriptor.status.connected ? (
+          {descriptor.ownerOnly ? (
+            <span className="text-xs">Account owner connects</span>
+          ) : descriptor.requiresAssignment ? (
+            <span className="text-xs">Requires an assigned FlatCrate</span>
+          ) : descriptor.administratorManaged && !isAdmin ? (
+            <span className="text-xs text-[hsl(var(--fc-fg-muted))]">Managed by your administrator</span>
+          ) : descriptor.service === "figma_canvas" ? (
+            <span className="text-xs">Pair in FlatCrates</span>
+          ) : (
             <>
-              {descriptor.auth.kind === "form" ? (
+              {!unavailable && browser?.appConfigured && (
+                <a
+                  href={pending ? undefined : oauth}
+                  aria-disabled={pending}
+                  className="fc-btn fc-btn-sm fc-btn-primary whitespace-normal"
+                >
+                  {connected && usingBrowser ? "Re-authorize" : `Connect with ${browser.providerLabel}`}
+                </a>
+              )}
+              {!unavailable && descriptor.auth.kind === "form" && (
                 <button
                   type="button"
                   onClick={() => setShowForm((v) => !v)}
                   disabled={pending}
-                  className="text-xs text-[hsl(var(--fc-fg-secondary))] hover:underline disabled:opacity-50"
+                  aria-expanded={showForm}
+                  className={connected || browser?.appConfigured
+                    ? "text-xs text-[hsl(var(--fc-fg-secondary))] hover:underline disabled:opacity-50"
+                    : "fc-btn fc-btn-sm fc-btn-primary disabled:opacity-70"}
                 >
-                  {showForm
-                    ? "Cancel"
-                    : // Form services with a `secret` field use "Rotate" since
-                      // the action is replacing a credential. Form services
-                      // without a secret (where the "credential" is just config
-                      // like a role) use "Edit" so an admin can change it.
-                      descriptor.auth.fields.some((f) => f.type === "secret")
-                      ? "Rotate"
-                      : "Edit"}
+                  {showForm ? "Cancel"
+                    : browser ? connected && !usingBrowser ? "Replace personal credential" : "Use personal credential"
+                    : !connected ? "Connect"
+                    : descriptor.auth.fields.some((f) => f.type === "secret") ? "Rotate" : "Edit"}
                 </button>
-              ) : (
-                <a
-                  href={`/api/portal/users/${userId}/services/${descriptor.service}/oauth/start`}
-                  className="text-xs text-[hsl(var(--fc-fg-secondary))] hover:underline"
-                >
-                  Re-authorize
-                </a>
               )}
-              <button
-                type="button"
-                onClick={disconnect}
-                disabled={pending}
-                className="text-xs text-red-600 hover:underline disabled:opacity-50"
-              >
-                Disconnect
-              </button>
+              {!unavailable && descriptor.auth.kind === "oauth" && !browser?.appConfigured && (
+                <span className="max-w-48 text-xs text-amber-800 sm:text-right">
+                  {isAdmin ? `${descriptor.auth.providerLabel} OAuth app not configured` : `Your administrator needs to enable ${descriptor.auth.providerLabel} sign-in.`}
+                </span>
+              )}
+              {connected && (
+                <button
+                  type="button"
+                  onClick={disconnect}
+                  disabled={pending}
+                  className="text-xs text-red-600 hover:underline disabled:opacity-50"
+                >
+                  Disconnect
+                </button>
+              )}
             </>
-          ) : descriptor.auth.kind === "form" ? (
-            <button
-              type="button"
-              onClick={() => setShowForm((v) => !v)}
-              disabled={pending}
-              className="fc-btn fc-btn-sm fc-btn-primary disabled:opacity-70"
-            >
-              {showForm ? "Cancel" : "Connect"}
-            </button>
-          ) : descriptor.auth.appConfigured ? (
-            <a
-              href={`/api/portal/users/${userId}/services/${descriptor.service}/oauth/start`}
-              className="fc-btn fc-btn-sm fc-btn-primary inline-block"
-            >
-              Connect with {descriptor.auth.providerLabel}
-            </a>
-          ) : (
-            <span
-              className="text-[10px] text-amber-600 max-w-[10rem] text-right"
-              title={`Tenant admin must configure the ${descriptor.auth.providerLabel} OAuth app at /admin/services/${descriptor.service}/oauth-app first.`}
-            >
-              {descriptor.auth.providerLabel} OAuth app not configured
-            </span>
           )}
         </div>
       </div>
 
-      {showForm && descriptor.auth.kind === "form" && (
+      {opError && <div role="alert" className="rounded bg-red-50 text-red-700 text-xs px-3 py-2">{opError}</div>}
+      {connected && descriptor.auth.kind === "form" && browser && !unavailable && !descriptor.ownerOnly && (
+        <p className="text-xs text-[hsl(var(--fc-fg-secondary))] mt-2">A successful connection replaces the current one{teams ? " for all your teams" : ""}.</p>
+      )}
+      {showForm && !unavailable && descriptor.auth.kind === "form" && (
         <form
+          method="post"
+          autoComplete="off"
           onSubmit={submitConnect}
           className="mt-3 pt-3 border-t border-[hsl(var(--fc-bg-tertiary))] space-y-3"
         >
           {descriptor.auth.fields.map((f) => (
             <div key={f.name} className="space-y-1">
-              <label className="block text-[11px] text-[hsl(var(--fc-fg-muted))]">
+              <label htmlFor={`${descriptor.service}-${f.name}`} className="block text-[11px] text-[hsl(var(--fc-fg-muted))]">
                 {f.label}
                 {f.required !== false && (
                   <span className="text-red-500"> *</span>
@@ -375,7 +380,8 @@ function ServiceCard({
               {f.type === "boolean" ? (
                 <label className="inline-flex items-center gap-2 text-xs">
                   <input
-                    type="checkbox"
+                  type="checkbox"
+                  id={`${descriptor.service}-${f.name}`}
                     name={f.name}
                     defaultChecked={
                       // Prefer the currently-saved value (status.meta) over the
@@ -395,22 +401,18 @@ function ServiceCard({
                 </label>
               ) : (
                 <input
+                  id={`${descriptor.service}-${f.name}`}
                   name={f.name}
-                  type={
-                    f.type === "secret"
-                      ? "password"
-                      : f.type === "number"
-                        ? "number"
-                        : "text"
-                  }
+                  type={f.type === "secret" ? "password" : f.type}
                   placeholder={f.placeholder}
                   defaultValue={(() => {
+                    if (f.type === "secret") return undefined;
                     // Same precedence as above — pre-fill the saved value when
                     // it exists; fall back to the plugin's static default. Skip
                     // for `secret` fields (we never echo a stored secret back
                     // into a form input).
                     const meta = descriptor.status.meta?.[f.name];
-                    if (f.type !== "secret" && meta !== null && meta !== undefined) {
+                    if (meta !== null && meta !== undefined) {
                       return String(meta);
                     }
                     return f.defaultValue !== undefined
@@ -418,7 +420,8 @@ function ServiceCard({
                       : undefined;
                   })()}
                   required={f.required !== false}
-                  autoComplete={f.type === "secret" ? "new-password" : "off"}
+                  autoComplete="off"
+                  spellCheck={false}
                   className="w-full rounded bg-[hsl(var(--fc-bg-primary))] ring-1 ring-[hsl(var(--fc-bg-tertiary))] px-2 py-1 text-sm font-mono"
                 />
               )}
@@ -430,12 +433,6 @@ function ServiceCard({
             </div>
           ))}
 
-          {opError && (
-            <div className="rounded bg-red-50 text-red-700 text-xs px-3 py-2">
-              {opError}
-            </div>
-          )}
-
           <div className="flex justify-end">
             <button
               type="submit"
@@ -444,9 +441,9 @@ function ServiceCard({
             >
               {pending
                 ? "Saving…"
-                : descriptor.status.connected
-                  ? descriptor.auth.kind === "form" &&
-                    descriptor.auth.fields.some((f) => f.type === "secret")
+                : connected && browser ? "Replace connection"
+                : connected
+                  ? descriptor.auth.fields.some((f) => f.type === "secret")
                     ? "Rotate"
                     : "Save"
                   : "Save credentials"}

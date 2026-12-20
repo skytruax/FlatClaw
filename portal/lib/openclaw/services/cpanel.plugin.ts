@@ -25,6 +25,10 @@ registerManagedMcpService({
   prefix: "cpanel-",
   capabilityScope: "cpanel.token",
   entryEnvVar: "FLATCLAW_CPANEL_MCP_ENTRY",
+  flatcodeDeniedTools: [
+    "upload_file", "upload_files", "upload_file_from_workspace", "download_file", "download_directory",
+    "create_api_token",
+  ],
   description:
     "cPanel UAPI / API2 (admin tier — root cPanel account access). Files, email accounts, DNS, MySQL, FTP, PHP, SSL, backups.",
   buildExtraEnv: () => {

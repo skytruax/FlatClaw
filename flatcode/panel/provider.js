@@ -7,12 +7,12 @@
 const ID = "flatclaw";
 const METADATA = { icon: "synthetic", priority: -1, noteKey: "Your company's models, connections and rules" }; // -1 puts it above the providers Kilo lists first
 const HIDDEN = ["kilo", "anaconda-desktop"]; // Kilo's own service, and that of its owner
-const ENTRY = { id: ID, name: "FlatClaw", source: "custom", env: [], options: {}, models: {}, metadata: METADATA };
+const ENTRY = { id: ID, name: "FlatClaw Gateway", source: "custom", env: [], options: {}, models: {}, metadata: METADATA };
 const METHOD = { type: "api", label: "FlatClaw server", prompts: [{ type: "text", key: "address", message: "Server address", placeholder: "https://" }] };
 
 /** The parts of the configuration a server can manage, by the name it uses in `managed` (CONTRACT.md, section 3). */
 const PARTS = {
-  providers: ["provider", "enabled_providers", "disabled_providers"],
+  providers: ["provider", "enabled_providers", "disabled_providers", "model", "small_model"],
   mcp: ["mcp"],
   rules: ["permission", "instructions", "experimental", "compaction"],
 };
@@ -21,8 +21,9 @@ const PARTS = {
  * @param {typeof import("vscode").window} window
  * @param {{ session(): any, connect(address: string, key: string): Promise<void>, disconnect(): Promise<void>, own(config: any): void, say(text: string): void }} flatclaw
  * @param {(webview: import("vscode").Webview, owner: import("vscode").WebviewView | import("vscode").WebviewPanel) => void} [enhance]
+ * @param {ReturnType<import("./model-timer.js").create>} [timers]
  */
-exports.install = (window, flatclaw, enhance) => {
+exports.install = (window, flatclaw, enhance, timers) => {
   const managed = (part) => flatclaw.session()?.managed?.[part] === true;
   const sentence = () => `${flatclaw.session().server.name} manages this in FlatClaw. Ask your administrator.`;
 
@@ -30,6 +31,12 @@ exports.install = (window, flatclaw, enhance) => {
   function toPage(m) {
     if (m?.type === "providersLoaded") {
       const providers = Object.fromEntries(Object.entries(m.providers ?? {}).filter(([id]) => !HIDDEN.includes(id))), there = providers[ID];
+      if (managed("providers")) {
+        const config = flatclaw.session().config;
+        const models = Object.fromEntries(Object.entries(there?.models ?? {}).filter(([id]) => Object.hasOwn(config.provider.flatclaw.models, id)));
+        return { ...m, providers: { [ID]: { ...ENTRY, ...there, name: ENTRY.name, models, metadata: METADATA } },
+          connected: (m.connected ?? []).filter((id) => id === ID), defaults: { [ID]: config.model.slice(ID.length + 1) }, authMethods: { [ID]: [METHOD] } };
+      }
       providers[ID] = there ? { ...there, metadata: METADATA } : ENTRY;
       return { ...m, providers, authMethods: { ...m.authMethods, [ID]: [METHOD] } };
     }
@@ -42,6 +49,7 @@ exports.install = (window, flatclaw, enhance) => {
 
   /** From a page to the extension. True when it has been answered here. */
   function fromPage(m, answer) {
+    if (m?.type === "flatcodeTimer") return true;
     const about = { requestId: m?.requestId, providerID: m?.providerID };
     if (m?.type === "connectProvider" && m.providerID === ID) {
       flatclaw.connect(m.metadata?.address ?? "", m.apiKey ?? "").then(
@@ -57,7 +65,11 @@ exports.install = (window, flatclaw, enhance) => {
       );
       return true;
     }
-    if (["connectProvider", "disconnectProvider", "saveCustomProvider", "authorizeProviderOAuth"].includes(m?.type) && managed("providers")) {
+    if (m?.type === "fetchCustomProviderModels" && managed("providers")) {
+      answer({ type: "customProviderModelsFetched", requestId: m.requestId, error: sentence() });
+      return true;
+    }
+    if (["connectProvider", "disconnectProvider", "saveCustomProvider", "authorizeProviderOAuth", "completeProviderOAuth"].includes(m?.type) && managed("providers")) {
       answer({ type: "providerActionError", action: m.type === "disconnectProvider" ? "disconnect" : "connect", message: sentence(), ...about });
       return true;
     }
@@ -68,17 +80,30 @@ exports.install = (window, flatclaw, enhance) => {
       answer({ type: "configUpdateFailed", message: sentence(), ...(m.requestId === undefined ? {} : { requestId: m.requestId }) });
       return true;
     }
-    if ((m?.type === "removeMcp" && managed("mcp")) || (["toggleAutoApprove", "applyWorkStyle", "setWorkStyle"].includes(m?.type) && managed("rules"))) { flatclaw.say(sentence()); return true; }
+    if ((["removeMcp", "connectMcp", "disconnectMcp", "signInMcp", "cancelMcpSignIn", "resetMcpAuth"].includes(m?.type) && managed("mcp")) ||
+        (["toggleAutoApprove", "applyWorkStyle", "setWorkStyle"].includes(m?.type) && managed("rules"))) {
+      flatclaw.say(sentence());
+      return true;
+    }
     return false;
   }
 
-  const pages = new Set();
+  const pages = new Set(), views = new Set();
+  let locked = false;
   function between(webview, owner) {
+    views.add(webview);
+    owner.onDidDispose?.(() => views.delete(webview));
+    timers?.attach(webview, owner);
     enhance?.(webview, owner);
     const post = webview.postMessage.bind(webview), listen = webview.onDidReceiveMessage;
-    webview.postMessage = (m) => post(toPage(m));
+    const handled = new WeakSet(); // Kilo registers multiple listeners on a single Settings webview.
+    webview.postMessage = (m) => locked ? Promise.resolve(false) : post(toPage(m));
     webview.onDidReceiveMessage = (listener, self, disposables) => {
-      const hear = (m) => listener.call(self, m), end = listen((m) => { if (!fromPage(m, post)) return hear(m); });
+      const hear = (m) => listener.call(self, m), end = listen((m) => {
+        if (locked || handled.has(m)) return;
+        if (fromPage(m, post)) handled.add(m);
+        else return hear(m);
+      });
       const both = { dispose() { pages.delete(hear); end.dispose(); } };
       pages.add(hear);
       disposables?.push(both);
@@ -92,5 +117,11 @@ exports.install = (window, flatclaw, enhance) => {
   window.createWebviewPanel = (...args) => { const p = panel.apply(window, args); between(p.webview, p); return p; };
   window.registerWebviewPanelSerializer = (type, s) => serializer.call(window, type, { deserializeWebviewPanel: (p, state) => { between(p.webview, p); return s.deserializeWebviewPanel(p, state); } });
   /** Asks Kilo's extension something in the name of every open page, for example for the state of the connections. */
-  return { ask: (type) => { for (const hear of [...pages]) void hear({ type }); } };
+  return {
+    ask: (type) => { if (!locked) for (const hear of [...pages]) void hear({ type }); },
+    lock() {
+      locked = true;
+      for (const view of views) view.html = '<html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'nonce-closed\'"></head><body>Reload the window to resume FlatCode.</body></html>';
+    },
+  };
 };

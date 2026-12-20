@@ -9,7 +9,7 @@
 import { homedir } from "node:os";
 import { readFileSync } from "node:fs";
 import { gatewayMode } from "@/lib/gateways/paths";
-import { INFERENCE_PROVIDER_ID, inferenceModelRef, inferenceProviderEntry, readInferenceSettings } from "@/lib/settings/inference";
+import { INFERENCE_PROVIDER_ID, PRIVATE_PROVIDER_ID, inferenceModelRef, inferenceProviderEntry, openClawInferenceSettings } from "@/lib/settings/inference";
 
 export interface RegisteredModel {
   providerId: string;
@@ -25,11 +25,15 @@ interface OpenclawProvidersConfig {
 }
 
 export function readRegisteredModels(): RegisteredModel[] {
-  // Per-user gateways all get the same provider, from the portal's settings.
+  // Use the same provider inventory as the per-user config writer.
   if (gatewayMode() === "per-user") {
-    const s = readInferenceSettings();
-    const entry = inferenceProviderEntry(s) as { models?: { id: string; name?: string }[] } | null;
-    return (entry?.models ?? []).map((m) => ({ providerId: INFERENCE_PROVIDER_ID, id: m.id, name: m.name ?? m.id }));
+    const s = openClawInferenceSettings();
+    const primary = inferenceProviderEntry(s);
+    const secondary = s.privateProvider && inferenceProviderEntry(s.privateProvider);
+    return [
+      ...(primary?.models ?? []).map(({ id, name }) => ({ providerId: INFERENCE_PROVIDER_ID, id, name })),
+      ...(secondary?.models ?? []).map(({ id, name }) => ({ providerId: PRIVATE_PROVIDER_ID, id, name })),
+    ];
   }
   try {
     const path =

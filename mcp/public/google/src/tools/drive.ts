@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { GoogleApiClient } from "../google-client.js";
 import { handleToolCall, formatData, formatSuccess } from "../tool-helpers.js";
+import { id } from "./workspace.js";
 
 const DRIVE = "https://www.googleapis.com/drive/v3";
 const DRIVE_UPLOAD = "https://www.googleapis.com/upload/drive/v3";
@@ -16,22 +17,22 @@ export function registerDriveTools(server: McpServer, api: GoogleApiClient): voi
     "drive_ls",
     "List files in a Drive folder (default: root). Returns id/name/mimeType/modifiedTime per file. Pass `q` to filter (Drive query language).",
     {
-      folder_id: z
-        .string()
+      folder_id: id
         .optional()
         .describe("Folder id. Omit for the user's root."),
       q: z.string().optional().describe("Drive query (e.g. 'mimeType contains \"image\"')."),
       max: z.number().int().min(1).max(1000).optional(),
       include_trashed: z.boolean().optional(),
+      drive_id: id.optional(), page_token: z.string().optional(),
       order_by: z
         .string()
         .optional()
         .describe("e.g. 'modifiedTime desc' or 'name'."),
     },
-    async ({ folder_id, q, max, include_trashed, order_by }) =>
+    async ({ folder_id, q, max, include_trashed, order_by, drive_id, page_token }) =>
       handleToolCall(async () => {
         const parts: string[] = [];
-        const parent = folder_id ?? "root";
+        const parent = folder_id ?? drive_id ?? "root";
         parts.push(`'${parent}' in parents`);
         if (!include_trashed) parts.push("trashed = false");
         if (q) parts.push(`(${q})`);
@@ -39,11 +40,12 @@ export function registerDriveTools(server: McpServer, api: GoogleApiClient): voi
           query: {
             q: parts.join(" and "),
             pageSize: max ?? 100,
-            fields: `files(${FILE_FIELDS})`,
+            fields: `nextPageToken,files(${FILE_FIELDS})`, pageToken: page_token,
+            supportsAllDrives: true, includeItemsFromAllDrives: true, driveId: drive_id, corpora: drive_id ? "drive" : undefined,
             orderBy: order_by,
           },
         });
-        return formatData(result.files ?? []);
+        return formatData(result);
       }),
   );
 
@@ -51,35 +53,40 @@ export function registerDriveTools(server: McpServer, api: GoogleApiClient): voi
     "drive_search",
     "Full-text search across the user's Drive (Drive's `q` operator with `fullText contains`).",
     {
-      query: z.string().describe("Free-text query."),
+      query: z.string().optional().describe("Free text, or omit to list all files of a mime_type."),
+      q: z.string().optional().describe("Native Drive q query; e.g. name contains 'report'."),
+      drive_id: id.optional(), page_token: z.string().optional(), order_by: z.string().optional(),
       max: z.number().int().min(1).max(1000).optional(),
       mime_type: z.string().optional().describe("Filter by mimeType (e.g. 'application/pdf')."),
     },
-    async ({ query, max, mime_type }) =>
+    async ({ query, max, mime_type, q, drive_id, page_token, order_by }) =>
       handleToolCall(async () => {
-        const parts = [`fullText contains '${query.replace(/'/g, "\\'")}'`, "trashed = false"];
+        const parts = ["trashed = false"];
+        if (query) parts.push(`fullText contains '${query.replace(/['\\]/g, "\\$&")}'`);
+        if (q) parts.push(`(${q})`);
         if (mime_type) parts.push(`mimeType = '${mime_type.replace(/'/g, "\\'")}'`);
         const result = await api.request<{ files?: unknown[] }>(`${DRIVE}/files`, {
           query: {
             q: parts.join(" and "),
             pageSize: max ?? 50,
-            fields: `files(${FILE_FIELDS})`,
+            fields: `nextPageToken,incompleteSearch,files(${FILE_FIELDS})`, pageToken: page_token, orderBy: order_by,
+            supportsAllDrives: true, includeItemsFromAllDrives: true, driveId: drive_id, corpora: drive_id ? "drive" : undefined,
           },
         });
-        return formatData(result.files ?? []);
+        return formatData(result);
       }),
   );
 
   server.tool(
     "drive_get",
-    "Get metadata for a single Drive file.",
+    "Get Drive metadata, shareable webViewLink and download link if available.",
     {
       file_id: z.string(),
     },
     async ({ file_id }) =>
       handleToolCall(async () => {
         const r = await api.request(`${DRIVE}/files/${encodeURIComponent(file_id)}`, {
-          query: { fields: FILE_FIELDS },
+          query: { fields: `${FILE_FIELDS},webContentLink,shortcutDetails`, supportsAllDrives: true },
         });
         return formatData(r);
       }),
@@ -156,7 +163,7 @@ export function registerDriveTools(server: McpServer, api: GoogleApiClient): voi
     "Share a Drive file or folder with another user. role: reader|commenter|writer|fileOrganizer|organizer.",
     {
       file_id: z.string(),
-      email: z.string(),
+      email: z.string().optional(),
       role: z.enum(["reader", "commenter", "writer", "fileOrganizer", "organizer"]),
       type: z.enum(["user", "group", "domain", "anyone"]).optional(),
       send_notification: z.boolean().optional(),
@@ -164,16 +171,20 @@ export function registerDriveTools(server: McpServer, api: GoogleApiClient): voi
     },
     async ({ file_id, email, role, type, send_notification, message }) =>
       handleToolCall(async () => {
+        const recipient = type === "user" || type === "group" || type === undefined;
+        if (type !== "anyone" && !email) throw new Error("A recipient or domain is required");
+        const principal = recipient ? { emailAddress: z.email().parse(email) } : type === "domain" ? { domain: email } : {};
         const result = await api.request(
           `${DRIVE}/files/${encodeURIComponent(file_id)}/permissions`,
           {
             method: "POST",
             query: {
-              sendNotificationEmail: send_notification ?? true,
-              emailMessage: message,
+              supportsAllDrives: true,
+              sendNotificationEmail: recipient ? send_notification ?? true : undefined,
+              emailMessage: recipient ? message : undefined,
               fields: "id,role,type,emailAddress",
             },
-            json: { role, type: type ?? "user", emailAddress: email },
+            json: { role, type: type ?? "user", ...principal },
           },
         );
         return formatSuccess(`shared ${file_id} with ${email} as ${role}`, result);

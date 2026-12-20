@@ -1,6 +1,7 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
+import type { PendingApproval, ResolvedApproval } from "@/lib/openclaw/approvals";
 import {
   Check,
   X,
@@ -14,38 +15,66 @@ import {
   PhoneCall,
 } from "lucide-react";
 
-interface ApproverPolicy {
-  mode: "self" | "role";
-  role?: string;
-}
-interface PendingApproval {
-  toolCallId: string;
-  sessionKey: string;
-  service: string;
-  kind: string;
-  title: string;
-  requestedByAgentId: string;
-  requestedByRole?: string;
-  requestedByName?: string;
-  approverPolicy: ApproverPolicy;
-  amountUsd?: number;
-  composedRequest?: unknown;
-  /** Why the tool parked this instead of executing it (from the tool's envelope). */
-  reasons?: string[];
-  composedAt: number;
-  routedToYou?: "self" | "role";
-}
-interface ResolvedApproval extends PendingApproval {
-  decision: "approved" | "denied";
-  approverName?: string;
-  decidedAt: number;
-  confirmationRef?: string;
-  executionSummary?: string;
-}
-
 export interface ApprovalsData {
+  agentId: string;
   pending: PendingApproval[];
   resolved: ResolvedApproval[];
+  incomplete: boolean;
+}
+
+/** The chat badge and full inbox use the same polling and refresh triggers. */
+export function useApprovals(agentId: string) {
+  const [data, setData] = useState<ApprovalsData | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    let loading = false;
+    const load = async () => {
+      if (loading) return;
+      loading = true;
+      try {
+        const response = await fetch(`/api/portal/approvals?agent=${encodeURIComponent(agentId)}`, {
+          cache: "no-store", signal: controller.signal,
+        });
+        if (!response.ok) throw new Error("Could not load approvals.");
+        const result = await response.json() as ApprovalsData;
+        if (!controller.signal.aborted) {
+          setData(result);
+          setUnavailable(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setData(null);
+          setUnavailable(true);
+        }
+      } finally {
+        loading = false;
+      }
+    };
+    void load();
+    const timer = setInterval(load, 8_000);
+    const onVisible = () => { if (document.visibilityState === "visible") void load(); };
+    window.addEventListener("flatclaw:approvals-refresh", load);
+    window.addEventListener("focus", load);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      window.removeEventListener("flatclaw:approvals-refresh", load);
+      window.removeEventListener("focus", load);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [agentId, revision]);
+  return {
+    agentId, data: data?.agentId === agentId ? data : null, unavailable,
+    onChanged: () => setRevision((v) => v + 1),
+  };
+}
+
+export function ApprovalsInbox({ agentId }: { agentId: string }) {
+  const inbox = useApprovals(agentId);
+  return <ApprovalsPanel {...inbox} />;
 }
 
 function when(ts: number): string {
@@ -96,12 +125,21 @@ function RequestSummary({ composed }: { composed: unknown }) {
   const add = (label: string, v: string | null) => {
     if (v) rows.push([label, v]);
   };
+  if (c.args && typeof c.args === "object") {
+    const args = c.args as Record<string, unknown>;
+    add("To", text(args.to));
+    add("Cc", text(args.cc));
+    add("Bcc", text(args.bcc));
+    add("Subject", text(args.subject));
+    add("Body", text(args.body));
+    add("Attachments", Array.isArray(args.attachments) ? String(args.attachments.length) : null);
+  }
   add("Order", text(c.orderName) ?? text(c.order));
   if (typeof c.amountUsd === "number") add("Amount", usd(c.amountUsd));
   if (typeof c.valueUsd === "number") add("Goods value", usd(c.valueUsd));
   if (Array.isArray(c.items)) {
     const items = (c.items as Array<{ title?: string; quantity?: number }>)
-      .map((i) => `${i.quantity ?? 1}× ${i.title ?? "item"}`)
+      .map((i) => `${text(i?.quantity) ?? 1}× ${text(i?.title) ?? "item"}`)
       .join(", ");
     add("Items", items || null);
   }
@@ -124,7 +162,7 @@ function RequestSummary({ composed }: { composed: unknown }) {
       {rows.map(([k, v]) => (
         <Fragment key={k}>
           <dt className="text-[hsl(var(--fc-fg-muted))] whitespace-nowrap">{k}</dt>
-          <dd className="text-[hsl(var(--fc-fg-primary))] break-words min-w-0">{v}</dd>
+          <dd className="text-[hsl(var(--fc-fg-primary))] whitespace-pre-wrap break-words min-w-0 max-h-56 overflow-auto">{v}</dd>
         </Fragment>
       ))}
     </dl>
@@ -134,17 +172,17 @@ function RequestSummary({ composed }: { composed: unknown }) {
 export default function ApprovalsPanel({
   agentId,
   data,
-  loading,
+  unavailable,
   onChanged,
 }: {
   agentId: string;
   data: ApprovalsData | null;
-  loading: boolean;
+  unavailable: boolean;
   onChanged: () => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
 
   const toggle = (id: string) =>
     setOpen((prev) => {
@@ -156,11 +194,7 @@ export default function ApprovalsPanel({
 
   const resolve = async (toolCallId: string, decision: "approved" | "denied") => {
     setBusy(toolCallId);
-    setErrors((e) => {
-      const next = { ...e };
-      delete next[toolCallId];
-      return next;
-    });
+    setError(null);
     try {
       const r = await fetch("/api/portal/approvals/resolve", {
         method: "POST",
@@ -168,14 +202,14 @@ export default function ApprovalsPanel({
         body: JSON.stringify({ toolCallId, decision, agent: agentId }),
       });
       if (!r.ok) {
-        // Execution failed server-side: the item stays pending; show why so
-        // the approver can retry or fix the cause instead of guessing.
-        const body = (await r.json().catch(() => ({}))) as { error?: string };
-        setErrors((e) => ({ ...e, [toolCallId]: body.error ?? `HTTP ${r.status}` }));
+        const body = await r.json() as { error?: string };
+        setError(body.error ?? `HTTP ${r.status}`);
       }
-      onChanged();
+    } catch {
+      setError("Could not confirm your decision. Check the queue before trying again.");
     } finally {
       setBusy(null);
+      onChanged();
     }
   };
 
@@ -186,11 +220,14 @@ export default function ApprovalsPanel({
     <div className="h-full overflow-y-auto p-3 space-y-4 text-sm">
       <p className="flex items-start gap-1.5 text-xs text-[hsl(var(--fc-fg-muted))]">
         <ShieldCheck className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[hsl(var(--brand-accent))]" />
-        Controlled actions composed by an agent but held for human sign-off. The
-        agent can&apos;t execute them on its own.
+        Review the request before approving. Approval allows the service to carry it out.
       </p>
 
-      {loading && !data ? (
+      {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
+      {data?.incomplete && <p role="status" className="text-xs">Some approvals could not be loaded.</p>}
+      {unavailable ? (
+        <p role="alert" className="text-xs text-red-600">Could not load approvals. Retrying automatically.</p>
+      ) : !data ? (
         <p className="text-xs text-[hsl(var(--fc-fg-muted))]">Loading…</p>
       ) : pending.length === 0 ? (
         <div className="rounded-lg border border-dashed border-[hsl(var(--fc-bg-tertiary))] px-3 py-6 text-center text-xs text-[hsl(var(--fc-fg-muted))]">
@@ -214,6 +251,11 @@ export default function ApprovalsPanel({
                       {t.title}
                     </span>
                   </div>
+                  {t.origin === "flatcode" && (
+                    <div className="text-[11px] break-words text-[hsl(var(--fc-fg-secondary))]">
+                      FlatClaw Gateway · {t.service} · {t.toolName} · <span className="font-mono">{t.toolCallId}</span>
+                    </div>
+                  )}
                   {routedFromOther ? (
                     <div className="flex items-center gap-1 text-[11px] text-[hsl(var(--brand-primary))]">
                       <UserCheck className="w-3 h-3" />
@@ -241,13 +283,14 @@ export default function ApprovalsPanel({
                   )}
                   <div className="text-[10px] text-[hsl(var(--fc-fg-muted))]">
                     composed {when(t.composedAt)}
+                    {t.expiresAt && ` · expires ${when(t.expiresAt)}`}
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2 px-3 pb-2.5">
                   <button
                     type="button"
-                    disabled={busy === t.toolCallId}
+                    disabled={busy !== null}
                     onClick={() => resolve(t.toolCallId, "approved")}
                     className="inline-flex items-center gap-1 rounded-md bg-[hsl(var(--brand-accent))] px-2.5 py-1 text-xs font-semibold text-[hsl(var(--brand-accent-fg))] hover:bg-[hsl(var(--brand-primary))] disabled:opacity-50"
                   >
@@ -256,7 +299,7 @@ export default function ApprovalsPanel({
                   </button>
                   <button
                     type="button"
-                    disabled={busy === t.toolCallId}
+                    disabled={busy !== null}
                     onClick={() => resolve(t.toolCallId, "denied")}
                     className="inline-flex items-center gap-1 rounded-md ring-1 ring-[hsl(var(--fc-bg-tertiary))] px-2.5 py-1 text-xs font-medium text-[hsl(var(--fc-fg-secondary))] hover:bg-[hsl(var(--fc-bg-tertiary))/0.5] disabled:opacity-50"
                   >
@@ -276,12 +319,6 @@ export default function ApprovalsPanel({
                     </button>
                   )}
                 </div>
-                {errors[t.toolCallId] && (
-                  <div className="px-3 pb-2 text-[11px] text-red-600 break-words">
-                    Could not execute: {errors[t.toolCallId]} — still pending; fix the cause and try again.
-                  </div>
-                )}
-
                 {isOpen && t.composedRequest != null && (
                   <pre className="border-t border-[hsl(var(--fc-bg-tertiary))] px-3 py-2 text-[10.5px] font-mono whitespace-pre-wrap break-words bg-[hsl(var(--fc-bg-primary))] max-h-72 overflow-auto leading-relaxed">
                     {JSON.stringify(t.composedRequest, null, 2)}
@@ -303,22 +340,29 @@ export default function ApprovalsPanel({
               key={t.toolCallId}
               className="rounded-md px-2.5 py-1.5 text-xs ring-1 ring-[hsl(var(--fc-bg-tertiary))] bg-[hsl(var(--fc-bg-surface))]"
             >
-              <div className="flex items-center gap-2">
-                {t.decision === "approved" ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {t.origin === "flatcode" && t.decision === "approved" ? (
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                ) : t.decision === "approved" || t.decision === "done" ? (
                   <BadgeCheck className="w-3.5 h-3.5 text-[hsl(var(--brand-accent))] shrink-0" />
                 ) : (
                   <X className="w-3.5 h-3.5 text-red-600 shrink-0" />
                 )}
                 <span className="text-[hsl(var(--fc-fg-primary))] truncate">{t.title}</span>
                 <span className="ml-auto text-[10px] text-[hsl(var(--fc-fg-muted))] shrink-0">
-                  {t.decision === "approved" && t.confirmationRef
-                    ? t.confirmationRef
-                    : t.decision}
+                  {t.origin === "flatcode" && t.decision === "approved" ? "approved, awaiting confirmation" : t.decision}
+                  {t.confirmationRef && ` · ${t.confirmationRef}`}
                   {t.approverName ? ` · ${t.approverName}` : ""}
                   {" · "}
                   {when(t.decidedAt)}
                 </span>
               </div>
+              {t.origin === "flatcode" && (
+                <div className="mt-1 pl-5 text-[10.5px] text-[hsl(var(--fc-fg-secondary))]">
+                  FlatClaw Gateway · {t.service} · {t.toolCallId}
+                  {t.decision === "failed" && ". Check the service before sending another request."}
+                </div>
+              )}
               {t.decision === "approved" && t.executionSummary && (
                 <div className="mt-1 pl-5 text-[10.5px] text-[hsl(var(--brand-primary))]">
                   ✓ {t.executionSummary}

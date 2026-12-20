@@ -1,178 +1,86 @@
-import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
-import { auth } from "@/lib/auth/config";
+import { randomUUID } from "node:crypto";
+import { NextResponse, type NextRequest } from "next/server";
 import { db, schema } from "@/lib/db/client";
 import { verifyOAuthState } from "@/lib/oauth/state";
-import { ensureCapabilityToken } from "@/lib/oauth/capability-tokens";
 import { setServiceOauthToken } from "@/lib/credentials/oauth";
 import { readOauthApp } from "@/lib/credentials/oauth-app";
+import { browserAuth, browserBinding, browserCallback, oauthHeaders } from "@/lib/credentials/oauth-browser";
+import { canConnect, serviceActor } from "@/lib/credentials/service-access";
+import { json } from "@/lib/flatcode/admin";
 import { publicUrl } from "@/lib/http/public-origin";
-import "@/lib/openclaw/services"; // register plugins
-import {
-  getManagedMcpService,
-  isServiceEnabled,
-  provisionManagedMcpForUser,
-} from "@/lib/openclaw/managed-mcp";
+import "@/lib/openclaw/services";
+import { getManagedMcpService, isServiceEnabled, provisionManagedMcpForUser } from "@/lib/openclaw/managed-mcp";
 import { syncSkillsForUser } from "@/lib/openclaw/sync-skills";
-import { randomUUID } from "node:crypto";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-/**
- * Generic OAuth callback. Verifies state, exchanges the code for tokens via
- * the plugin's `auth.exchangeCode` hook, persists into `service_oauth_tokens`,
- * mints a `<service>.token` capability, and provisions the per-user MCP if
- * the tenant has the service enabled.
- *
- *   GET /api/portal/oauth/<service>/callback?code=...&state=...
- *     → 302 back to /admin/users/<id> with `oauth_connected=<service>`
- */
-export async function GET(
-  req: Request,
-  { params }: { params: Promise<{ service: string }> },
-) {
-  const session = await auth();
-  if (!session?.user) {
-    return NextResponse.redirect(publicUrl("/login", req));
-  }
-
+export async function GET(req: NextRequest, { params }: { params: Promise<{ service: string }> }) {
   const { service } = await params;
   const svc = getManagedMcpService(service);
-  if (!svc) {
-    return NextResponse.json(
-      { error: `unknown service '${service}'` },
-      { status: 404 },
-    );
-  }
-  if (svc.auth.kind !== "oauth") {
-    return NextResponse.json(
-      { error: `service '${service}' is not an OAuth plugin` },
-      { status: 400 },
-    );
-  }
-
-  const url = new URL(req.url);
-  const code = url.searchParams.get("code");
-  const stateParam = url.searchParams.get("state");
-  const errParam = url.searchParams.get("error");
-  if (errParam) {
-    const back = publicUrl("/admin/users", req);
-    back.searchParams.set("oauth_error", errParam);
-    return NextResponse.redirect(back);
-  }
-  if (!code || !stateParam) {
-    return NextResponse.json(
-      { error: "missing code or state" },
-      { status: 400 },
-    );
-  }
-
-  let payload: { userId: string; service: string };
+  const oauth = browserAuth(svc);
+  if (!svc || !oauth) return json({ error: "Unknown provider." }, 404);
+  const { redirectUri, cookie } = browserCallback(req, service);
+  const binding = req.cookies.get(cookie.name)?.value;
+  const query = req.nextUrl.searchParams;
+  const state = query.get("state") ?? "";
+  const verifier = svc.browserAuth ? binding?.split(".")[1] : undefined;
+  let member: boolean;
+  let userId: string;
   try {
-    payload = verifyOAuthState(stateParam);
-  } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : String(err) },
-      { status: 400 },
-    );
-  }
-  if (payload.service !== service) {
-    return NextResponse.json(
-      {
-        error: `state was minted for service '${payload.service}' but callback is for '${service}'`,
-      },
-      { status: 400 },
-    );
-  }
-  if (
-    session.user.role !== "admin" &&
-    session.user.id !== payload.userId
-  ) {
-    return NextResponse.json({ error: "forbidden" }, { status: 403 });
-  }
-
-  const app = await readOauthApp(service);
-  if (!app) {
-    return NextResponse.json(
-      { error: `tenant OAuth app for '${service}' not configured` },
-      { status: 412 },
-    );
-  }
-
-  let bundle;
-  try {
-    bundle = await svc.auth.exchangeCode(
-      code,
-      app.clientId,
-      app.clientSecret,
-      app.redirectUri,
-    );
-  } catch (err) {
-    return NextResponse.json(
-      {
-        error: `code exchange failed: ${err instanceof Error ? err.message : String(err)}`,
-      },
-      { status: 502 },
-    );
-  }
-
-  await setServiceOauthToken(payload.userId, service, {
-    accessToken: bundle.accessToken,
-    refreshToken: bundle.refreshToken ?? undefined,
-    expiresAt: bundle.expiresAt ?? null,
-    scope: bundle.scope ?? null,
-    identity: bundle.identity ?? null,
-  });
-
-  // Mint the capability token now so the per-user MCP env (registered next)
-  // can reference a stable cap token even before first use.
-  await ensureCapabilityToken(payload.userId, `${service}.token`);
-
-  // If the tenant has the service enabled, provision now so the user is
-  // immediately usable. Otherwise leave it sitting in the vault — the
-  // tenant-enable flow will pick it up later.
-  let provisioned = false;
-  let tenantEnabled = false;
-  try {
-    tenantEnabled = await isServiceEnabled(service);
-    if (tenantEnabled) {
-      const r = await provisionManagedMcpForUser(service, payload.userId);
-      provisioned = r !== null;
+    if (query.getAll("state").length !== 1 || state.length > 2048 ||
+        (svc.browserAuth && (!verifier || !/^[A-Za-z0-9_-]{43}$/.test(verifier)))) {
+      throw new Error("Invalid authorization request");
     }
-  } catch (err) {
-    console.error(
-      `[oauth/${service}/callback] provision failed (creds saved):`,
-      err,
-    );
+    const payload = verifyOAuthState(state);
+    member = binding === browserBinding(state, true, verifier);
+    if (payload.service !== service || (!member && binding !== browserBinding(state, false, verifier))) {
+      throw new Error("Invalid browser binding");
+    }
+    userId = payload.userId;
+  } catch {
+    return json({ error: "Invalid or expired authorization. Start again from the Portal." }, 400);
   }
 
-  // Refresh the per-agent prompt files so identity (e.g. gmail email) is
-  // baked in. Best-effort.
+  const actor = await serviceActor(req, userId, member);
+  if (actor instanceof Response) return actor;
+  if (!member && !actor.isAdmin) return json({ error: "Forbidden." }, 403);
+  const finish = (status: "oauth_connected" | "oauth_saved" | "oauth_error") => {
+    const back = publicUrl(member ? "/me/flatcrates" : `/admin/users/${encodeURIComponent(userId)}`, req);
+    back.searchParams.set(status, service);
+    const response = NextResponse.redirect(back, { status: 302, headers: oauthHeaders });
+    response.cookies.set({ ...cookie, value: "", maxAge: 0 });
+    return response;
+  };
+  const code = query.get("code");
+  if (!code || !/^[\x21-\x7e]{1,4096}$/.test(code) || query.getAll("code").length !== 1 || query.has("error") ||
+      !await canConnect(actor, userId, svc)) return finish("oauth_error");
   try {
-    const rows = await db
-      .select()
-      .from(schema.users)
-      .where(eq(schema.users.id, payload.userId))
-      .limit(1);
-    if (rows[0]?.agentId) await syncSkillsForUser(payload.userId);
-  } catch (err) {
-    console.error(`[oauth/${service}/callback] syncSkillsForUser failed:`, err);
+    const app = await readOauthApp(service);
+    if (!app || !redirectUri || app.redirectUri !== redirectUri) return finish("oauth_error");
+    const bundle = await oauth.exchangeCode(code, app.clientId, app.clientSecret, redirectUri, verifier);
+    // A provider round trip may straddle removal from a crate. Never reuse
+    // an earlier account's refresh token on a new consent flow.
+    if (!await canConnect(actor, userId, svc)) return finish("oauth_error");
+    await setServiceOauthToken(userId, service, { ...bundle, refreshToken: bundle.refreshToken ?? null },
+      undefined, !!svc.browserAuth);
+  } catch {
+    return finish("oauth_error");
   }
 
+  const tenantEnabled = await isServiceEnabled(service);
+  let provisioned = false;
+  if (tenantEnabled && !svc.crateOnly) {
+    try {
+      provisioned = !!await provisionManagedMcpForUser(service, userId);
+      if (provisioned) await syncSkillsForUser(userId);
+    } catch {
+      console.warn(`[oauth/${service}] provisioning or skill sync failed after authorization`);
+    }
+  }
   await db.insert(schema.auditLog).values({
-    id: randomUUID(),
-    actorUserId: session.user.id,
-    action: `service.${service}.oauth.connect`,
-    targetUserId: payload.userId,
-    metadata: {
-      identity: bundle.identity ?? null,
-      tenantEnabled,
-      provisioned,
-    },
+    id: randomUUID(), actorUserId: actor.actorId, targetUserId: userId,
+    action: `service.${service}.oauth.connect`, metadata: { tenantEnabled, provisioned },
   });
-
-  const back = publicUrl(`/admin/users/${payload.userId}`, req);
-  back.searchParams.set("oauth_connected", service);
-  return NextResponse.redirect(back);
+  return finish(provisioned || (svc.crateOnly && tenantEnabled) ? "oauth_connected" : "oauth_saved");
 }

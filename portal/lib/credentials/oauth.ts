@@ -51,13 +51,13 @@ export async function setServiceOauthToken(
   userId: string,
   service: string,
   payload: OauthTokenPayload,
+  refreshing?: { id: string; updatedAt: Date },
+  replaceForm = false,
 ): Promise<void> {
   const accessSealed = encrypt(payload.accessToken, aadAccess(userId, service));
   const refreshSealed = payload.refreshToken
     ? encrypt(payload.refreshToken, aadRefresh(userId, service))
     : null;
-  const now = new Date();
-
   const existing = await db
     .select()
     .from(schema.serviceOauthTokens)
@@ -69,6 +69,13 @@ export async function setServiceOauthToken(
     )
     .limit(1);
 
+  // A slow provider refresh cannot recreate a disconnected account or
+  // overwrite a new grant. Use a monotonic revision even within one ms.
+  const previous = existing[0];
+  if (refreshing && (previous?.id !== refreshing.id || previous.updatedAt.getTime() !== refreshing.updatedAt.getTime())) {
+    throw new Error("Authorization changed during refresh");
+  }
+  const now = new Date(Math.max(Date.now(), (previous?.updatedAt.getTime() ?? 0) + 1));
   const record = {
     identity: payload.identity ?? null,
     scope: payload.scope ?? null,
@@ -82,32 +89,22 @@ export async function setServiceOauthToken(
     updatedAt: now,
   };
 
-  if (existing.length > 0) {
-    // Preserve the prior refresh token if the caller didn't provide a new
-    // one — Google's refresh tokens persist across access-token rotations
-    // and getting a new one requires `prompt=consent` re-authorization.
-    const next =
-      payload.refreshToken === undefined
-        ? {
-            ...record,
-            refreshTokenCipher: existing[0].refreshTokenCipher,
-            refreshIv: existing[0].refreshIv,
-            refreshAuthTag: existing[0].refreshAuthTag,
-          }
-        : record;
-    await db
-      .update(schema.serviceOauthTokens)
-      .set(next)
-      .where(eq(schema.serviceOauthTokens.id, existing[0].id));
-    return;
-  }
-
-  await db.insert(schema.serviceOauthTokens).values({
-    id: randomUUID(),
-    userId,
-    service,
-    ...record,
-    createdAt: now,
+  db.transaction(tx => {
+    const { serviceOauthTokens: oauth, serviceCredentials: form } = schema;
+    if (previous) {
+      // A new browser grant must never inherit a different account's refresh token.
+      if (refreshing && payload.refreshToken === undefined) {
+        record.refreshTokenCipher = previous.refreshTokenCipher;
+        record.refreshIv = previous.refreshIv;
+        record.refreshAuthTag = previous.refreshAuthTag;
+      }
+      const result = tx.update(oauth).set(record).where(and(eq(oauth.id, previous.id),
+        eq(oauth.updatedAt, previous.updatedAt))).run();
+      if (!result.changes) throw new Error("Authorization changed during update");
+    } else {
+      tx.insert(oauth).values({ id: randomUUID(), userId, service, ...record, createdAt: now }).run();
+    }
+    if (replaceForm) tx.delete(form).where(and(eq(form.userId, userId), eq(form.service, service))).run();
   });
 }
 
@@ -116,6 +113,7 @@ export async function readServiceOauthToken(
   userId: string,
   service: string,
 ): Promise<{
+  revision: { id: string; updatedAt: Date };
   accessToken: string;
   refreshToken: string | null;
   scope: string | null;
@@ -154,6 +152,7 @@ export async function readServiceOauthToken(
         )
       : null;
   return {
+    revision: { id: r.id, updatedAt: r.updatedAt },
     accessToken,
     refreshToken,
     scope: r.scope,

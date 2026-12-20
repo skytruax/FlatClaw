@@ -77,7 +77,7 @@ def prompt_fast_path(text: str) -> str:
     # Chromium sizes a textarea intrinsically with field-sizing. Do not force layout on every key when that is available.
     # The max-height remains Kilo's 200 px. Empty values and unsupported engines keep the original auto-size path,
     # because native field-sizing may count the multiline placeholder as content.
-    size = re.compile(r"([\w$]+)&&\(\1\.style\.height=\"auto\",\1\.value&&\(\1\.style\.height=`\$\{Math\.min\(\1\.scrollHeight,200\)\}px`\)\)")
+    size = re.compile(r"(?<![\w$])([\w$]+)&&\(\1\.style\.height=\"auto\",\1\.value&&\(\1\.style\.height=`\$\{Math\.min\(\1\.scrollHeight,200\)\}px`\)\)")
     def sized(match: re.Match) -> str:
         e = match[1]
         return f'{e}&&(({e}.style.fieldSizing==="content"&&{e}.value)||(CSS.supports("field-sizing","content")&&{e}.value?({e}.style.height="",{e}.style.fieldSizing="content"):({e}.style.height="auto",{e}.style.fieldSizing="",{e}.value&&({e}.style.height=`${{Math.min({e}.scrollHeight,200)}}px`))))'
@@ -89,14 +89,135 @@ def prompt_fast_path(text: str) -> str:
     return text
 
 
+def account_free(bundle: str, text: str) -> str:
+    """Settings ships both inline and split into lazy modules with generated filenames."""
+    def replace(label, pattern, replacement, expected=1):
+        nonlocal text
+        text, n = re.subn(pattern, replacement, text)
+        if n != expected:
+            sys.exit(f"STOP: {bundle}: expected {expected} {label}, found {n}")
+
+    if bundle == "extension.js":
+        found["account host"] += 1
+        replace("agent manager state", r'this\.file=(path\d*\.join\((root\d*),KILO_DIR,STATE_FILE\))',
+                rf'this.file={ENGINE}.managerState(\2,\1)')
+        # Use the same local SDK client as the chat. Never pass the client to the webview.
+        replace("session timer client", re.escape('mcpAuth(connectionService,{onUrl:showAuthUrl})'),
+                rf'{ENGINE}.client=()=>connectionService.getClient();\g<0>')
+        # Existing keybindings must not reopen the old account editor.
+        replace("profile command", re.escape('settingsEditorProvider.openPanel("profile",void 0,void 0,void 0,opts?.login===!0?"login":void 0)'),
+                'settingsEditorProvider.openPanel("settings","providers")')
+        replace("obsolete account notification",
+                r'notifyLegacyLogin\(\)\{if\(legacyNotices\.has\(this\.connectionService\)\)return;'
+                r'legacyNotices\.add\(this\.connectionService\);let \w+=vscode\d+\.l10n\.t\("Open Kilo Profile"\),'
+                r'[^{}]+"kilo-code\.new\.profileButtonClicked"[^{}]+\}get authCtx\(\)',
+                'notifyLegacyLogin(){}get authCtx()')
+        replace("hosted embedding catalog handler",
+                r'case"requestKiloEmbeddingModels":this\.fetchAndSendKiloEmbeddingModels\(\)\.catch\([^;]+\);break;', '')
+        return text
+
+    if bundle == "webview.js":
+        found["profile button"] += 1
+        replace("profile button", r'\{key:"profile",icon:"user",button:"profile",run:\(\)=>\w+\("openProfilePanel"\)\},', '')
+        replace("profile shortcut", r'case"profileButtonClicked":(\w+)\("profile"\);', r'case"profileButtonClicked":\1("settings");')
+    if '"settings.experimental.share.title")' in text:
+        found["sharing settings"] += 1
+        replace("share mode", r',(?=\w+\(\w+,\{get title\(\)\{return \w+\.t\("settings\.experimental\.share\.title"\))', ',false&&')
+        replace("remote status", r'\b\w+\.postMessage\(\{type:"requestRemoteStatus"\}\),', '')
+    if '"settings.models.hidePromptTraining.title")' in text:
+        found["model settings"] += 1
+        replace("gateway model filter", r',(?=\w+\(\w+,\{get title\(\)\{return \w+\.t\("settings\.models\.hidePromptTraining\.title"\))', ',false&&')
+        replace("speech endpoint", r'\b\w+\.t\("settings\.models\.speechToTextBaseUrl\.description"\)',
+                '"Enter an OpenAI-compatible endpoint. Audio is sent to its /audio/transcriptions route."')
+        replace("speech model", r'\b\w+\.t\("settings\.models\.speechToTextModel\.description"\)', '"Choose a model for speech input."')
+        replace("speech setup", r'\b\w+\.t\("settings\.models\.speechToText\.disabledDescription"\)',
+                '"Set a transcription endpoint to enable speech input."', 2)
+
+    # Disabling the provider in engine.js is not enough: both provider pickers synthesize it.
+    if '"settings.providers.byokRestricted")' in text:
+        found["provider settings"] += 1
+        replace("gateway card", r'("settings\.providers\.byokRestricted"\)\}\}\)\}\}\),\w+\),[\w$]+\(\w+,\w+\(\w+,\{get when\(\)\{)return!\w+\(\)\.has\(\w+\)', r'\1return false')
+        replace("provider dialog fallback", r'\((\w+)\.some\(\w+=>\w+\.id===\w+\)\?\1:\[[\w$]+\(\),\.\.\.\1\]\)\.filter\((\w+)=>!', r'\1.filter(\2=>\2.id!=="kilo"&&!')
+        replace("disabled provider fallback", r'return (\w+)\[(\w+)\]\?\1:\{\[\2\]:\w+\(\),\.\.\.\1\}',
+                r'const { [\2]:hidden, ...rest }=\1;return rest')
+        # Keep removal indices aligned with the original disabled_providers array.
+        replace("disabled provider chip", r'(get each\(\)\{return \w+\(\)\},children:\((\w+),\w+\)=>)'
+                r'(?=\(\(\)=>\{var \w+=\w+\(\),\w+=\w+\.firstChild,\w+=\w+\.firstChild;return [^;]{1,200}"settings\.providers\.disabled")',
+                r'\1\2==="kilo"?null:')
+
+    # No catalog request or login state. An explicit old selection needs a new choice, not a silent redirect.
+    if '"requestKiloEmbeddingModels"' in text:
+        found["embedding catalog requests"] += 1
+        replace("embedding catalog request", r'return \w+\.postMessage\(\{type:"requestKiloEmbeddingModels"\}\),', 'return ')
+    if '"settings.indexing.provider.description")' in text:
+        found["indexing settings"] += 1
+        replace("hosted embedding option", re.escape('{value:"kilo",label:"Kilo"},'), '')
+        replace("embedding default", r'!!\w+\.profileData\(\)\|\|\w+\.authStates\(\)\[\w+\]!==void 0,(\w+)=\(\)=>(\w+)\(\)\.provider\?\?\(\w+\(\)\?"kilo":void 0\)',
+                r'false,\1=()=>\2().provider==="kilo"?undefined:\2().provider??"ollama"')
+        replace("embedding setup", r'\b\w+\.t\("settings\.indexing\.provider\.description"\)',
+                '"The selected provider receives code for semantic search. For local indexing, start Ollama and run ollama pull nomic-embed-text."')
+
+    # Keep the normal reconnect flow for independent providers. Only account errors use this route.
+    if bundle not in ("webview.js", "agent-manager.js"):
+        return text
+    for version in (1, 2):
+        key = f'"kilo.prompt-history.v{version}"'
+        replace("prompt history", re.escape(key), f'{key}+(globalThis.flatcodeProfile||"")')
+    # The session-only picker does not touch the global default, other sessions or recents.
+    lifecycle = re.findall(r'\.type==="selectKiloModel"&&[\w$]+\([\w$]+\.modelID,[\w$]+\.agent\)\}\);([\w$]+)\([\w$]+\),([\w$]+)\(\(\)=>', text)
+    if len(lifecycle) != 1 or text.count('setSessionModel:') != 1:
+        sys.exit(f"STOP: {bundle}: the session picker or its lifecycle moved")
+    cleanup, effect = lifecycle[0]
+    replace("session timer picker", r'(userClearedSession:[\w$]+\};)(return [\w$]+\([\w$]+\.Provider,\{value:([\w$]+),get children\(\))',
+            rf'\1globalThis.flatcodeSessionTimer?.(\3,{effect},{cleanup});\2')
+    found["chat account errors"] += 1
+    replace("account error", r'\b\w+\.providers\(\)\.kilo\?\.name\?\?"Kilo Gateway"', '"Your provider"')
+    # The three account cards share the same VS Code messenger in ErrorDisplay.
+    messenger = re.search(r'(?<![\w$])([\w$]+)\.postMessage\(\{type:"openProfilePanel",login:!0\}\),get children\(\)\{return \w+\("common\.signIn"\)\}', text)
+    if not messenger:
+        sys.exit(f"STOP: {bundle}: missing account error messenger")
+    settings = messenger[1] + '.postMessage({type:"openSettingsPanel",tab:"providers"}),get children(){return "Settings"}'
+    replace("account reconnect", re.escape(messenger[0]), settings)
+    if bundle == "agent-manager.js":
+        replace("worktree cloud action", r'onContinueInCloud:\(\)=>\w+\(\{type:"agentManager\.continueInCloud",projectId:\w+\.project\.id,worktreeId:\w+\.id\}\),', '')
+        replace("agent profile navigation", r'\.postMessage\(\{type:"openProfilePanel"(?:,login:!0)?\}\)',
+                '.postMessage({type:"openSettingsPanel",tab:"providers"})', 2)
+    for key in ("paidModel", "promotionLimit"):
+        replace(f"{key} prompt", rf'\b\w+\("error\.{key}\.title"\)', '"Model unavailable"')
+        replace(f"{key} explanation", rf'\b\w+\("error\.{key}\.description"\)', '"Select a model from a connected provider."')
+        replace(f"{key} action", rf'\b\w+\.onLogin\?\.\(\),get children\(\)\{{return \w+\("error\.{key}\.action"\)\}}', settings)
+    replace("speech input prompt", r'\b\w+\.t\("speechToText\.error\.loginRequired"\)', '"Configure a speech endpoint in Settings > Models."')
+    replace("speech sign-in", r'\{label:\w+\.t\("common\.signIn"\),onClick:\w+\.goToLogin\},', '')
+    return text
+
+
 def script(text: str) -> str:
     # panel/display.js uses the Display tab without changing Kilo's bundle. A moved tab must stop the build.
     found["display settings"] += text.count('titleKey:"settings.display.title"')
+    text = edit("model timer search", re.escape('id:"models",titleKey:"settings.models.title",keywords:["model","llm","default","speech"]'),
+                'id:"models",titleKey:"settings.models.title",keywords:["model","llm","default","speech","session","timer","schedule"]', text)
     text = prompt_fast_path(text)
+    # Show is serialized by KiloProviderMemory. Use its existing execute() inside that queue, not toggle()
+    # (which would wait on itself). Do not enable a different workspace after a switch during the prompt.
+    text = edit(
+        "project memory",
+        r'(?P<start>type:"memoryLoaded",sessionID,status:(?P<status>\w+)\};this.cache\((?P<dir>\w+),msg\),this.input.post\(msg\);'
+        r'let items=stored\(\w+.items\);)if\((?P<mode>\w+)==="show"&&items.length===0\)\{(?P<window>vscode\d*\.window)\.showInformationMessage\('
+        r'''"This project doesn't have any memory yet\. It will start showing after you use Kilo\."\);return\}''',
+        r'''\g<start>if(\g<mode>==="show"&&!\g<status>.state.enabled){
+          const choice=await \g<window>.showInformationMessage(`Project memory is off for ${\g<dir>}. Turn it on to save local project notes and include them in future model requests.`,"Enable project memory");
+          if(choice!=="Enable project memory")return;
+          if(this.input.dir(sessionID??this.input.session()?.id)!==\g<dir>){\g<window>.showWarningMessage("Project changed. Open project memory again.");return}
+          const ok=await this.execute({operation:"enable",sessionID});
+          if(ok)\g<window>.showInformationMessage("Project memory enabled. Use /memory remember followed by a project fact.");
+          else \g<window>.showErrorMessage("Could not enable project memory. Check /memory status.");return}
+          if(\g<mode>==="show"&&items.length===0){\g<window>.showInformationMessage("Project memory is on. Save your first note with /memory remember followed by a project fact.");return}''',
+        text,
+    )
     text = edit(
         "welcome message",
         re.escape("Kilo Code is an AI coding assistant. Ask it to build features, fix bugs, or explain your codebase."),
-        "FlatCode is your Ai co-worker, sign into FlatClaw for fully managed access, or use any provider of your choice.",
+        "Connect to FlatClaw for your company's models and tools, or choose your own provider.",
         text,
     )
     text = edit("own extension id", r"getExtension\((['\"])kilocode\.kilo-code(?:-v2)?\1\)", f'getExtension("{US["publisher"]}.{ID}")', text)
@@ -132,10 +253,13 @@ def manifest(raw: bytes) -> bytes:
     for place, entries in c["menus"].items():
         found["menu entries"] += sum(bool(gone.search(e.get("command", ""))) for e in entries)
         c["menus"][place] = [e for e in entries if not gone.search(e.get("command", ""))]
-    c["menus"]["commandPalette"] += [{"command": x["command"], "when": "false"} for x in c["commands"] if gone.search(x["command"])]
+    c["commands"] = [x for x in c["commands"] if not gone.search(x["command"])]
     own = [("connect", "Connect to FlatClaw"), ("disconnect", "Disconnect from FlatClaw"), ("refresh", "Read the rules from FlatClaw again"), ("menu", "FlatClaw")]
+    own += [("workspace", "Switch FlatClaw Workspace"), ("files", "Browse FlatClaw Files")]
+    own += [("reasoning", "Set FlatClaw Reasoning")]
     c["commands"] += [{"command": f"{ID}.server.{k}", "category": NAME, "title": t} for k, t in own]
     c["menus"]["commandPalette"].append({"command": f"{ID}.server.menu", "when": "false"})
+    c["menus"]["commandPalette"].append({"command": f"{ID}.server.reasoning", "when": f"{ID}.server.hasReasoning"})
     (bar,), (view,) = c["viewsContainers"]["activitybar"], c["views"][f"{ID}-ActivityBar"]
     bar.update(title=NAME, icon="assets/icons/kilo-light.svg", darkIcon="assets/icons/kilo-dark.svg")
     view["when"] = f"{ID}.server.state != 'connect'"
@@ -222,7 +346,7 @@ def main() -> None:
         elif name in ("extension/assets/icons/kilo-light.svg", "extension/assets/icons/kilo-dark.svg"):
             data = (HERE / "icons" / Path(name).name).read_bytes()
         elif re.match(r"extension/dist/(?!node_modules/|.*worker).*\.js$", name):
-            text = script(kilo.read(item).decode("utf8"))
+            text = script(account_free(Path(name).name, kilo.read(item).decode("utf8")))
             hooks -= {h for h in hooks if h in text}
             left |= set(re.findall(r"kilo-code\.new|(?:api|ai-gateway)\.kilo\.ai|kiloapps\.io|kilosessions\.ai", text))
             data = text.encode("utf8")
@@ -245,6 +369,12 @@ def main() -> None:
     if out:
         out.close()
     missing = [k for k in MUST if not found[k]]
+    for label, count in {"account host": 1, "profile button": 1, "model settings": 2, "provider settings": 3, "sharing settings": 3,
+                         "indexing settings": 3, "embedding catalog requests": 5, "chat account errors": 2, "model timer search": 3}.items():
+        if found[label] != count:
+            missing.append(f"{label} (expected {count}, found {found[label]})")
+    if found["project memory"] != 1:
+        missing.append("exactly one project memory prompt")
     missing += [f"{h} (hide.css)" for h in sorted(hooks)] + [f"still there: {x}" for x in sorted(left)]
     print(json.dumps({"package": json.loads(pkg)["version"], "from": UPSTREAM["version"], **found}))
     if missing:

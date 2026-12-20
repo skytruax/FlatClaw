@@ -7,14 +7,14 @@ import { Menu, X } from "lucide-react";
 import { GITHUB_URL, SCHEDULE_DEMO_URL } from "@/lib/site";
 
 const links = [
-  { href: "/#what", label: "What It Is" },
-  { href: "/use-cases", label: "Use Cases" },
+  { href: "/#what", label: "Platform" },
   { href: "/flatcode", label: "FlatCode" },
   { href: "/flatcoworker", label: "FlatCoworker" },
   { href: "/gateway", label: "Gateway" },
   { href: "/downloads", label: "Downloads" },
+  { href: "/use-cases", label: "Use Cases" },
   { href: "/services", label: "Services" },
-  { href: "/#architecture", label: "Architecture" },
+  { href: "/#roadmap", label: "Roadmap" },
   { href: "/tokenomics", label: "Tokenomics" },
   { href: "/builds", label: "Builds" },
 ];
@@ -44,8 +44,8 @@ export function SiteNav() {
           onClick={() => setOpen(false)}
         >
           <Image
-            src="/branding/wordmark-tagline-white.svg"
-            alt="FlatClaw, Private AI Platform"
+            src="/branding/wordmark-white.svg"
+            alt="FlatClaw"
             width={187}
             height={56}
             preload

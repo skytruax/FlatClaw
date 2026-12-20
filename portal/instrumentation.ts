@@ -46,6 +46,17 @@ export async function register(): Promise<void> {
   // provisioning over loopback works.
   await seedUsersFromEnv();
 
+  if (process.env.FLATCLAW_CRATES) {
+    try {
+      await import("./lib/openclaw/services");
+      const { listManagedMcpServices } = await import("./lib/openclaw/managed-mcp");
+      const { seedCrates } = await import("./lib/flatcode/crates");
+      seedCrates(process.env.FLATCLAW_CRATES, new Set(listManagedMcpServices().map(s => s.service)));
+    } catch {
+      console.error("[boot] FlatCrate setup failed. Verify the deployment JSON, service IDs, account list and volume.");
+    }
+  }
+
   // Gateway-side invariants. Neither may take the portal down with it: with
   // the gateway unreachable the portal still has to boot (and says so).
   try {
@@ -62,9 +73,9 @@ export async function register(): Promise<void> {
     // gateway's own store, which an OpenClaw upgrade can bring back from old
     // files and which would be sent before the portal's key.
     const { readInferenceSettings } = await import("./lib/settings/inference");
-    if (readInferenceSettings().source !== "none") {
+    if (readInferenceSettings().source !== "none" || process.env.FLATCLAW_PRIVATE_INFERENCE_URL) {
       const { pushInferenceSettings } = await import("./lib/settings/push-inference");
-      const pushed = await pushInferenceSettings();
+      const pushed = await pushInferenceSettings({ privateKeyReplaced: gatewayMode() === "shared" && !!process.env.FLATCLAW_PRIVATE_INFERENCE_URL });
       if (pushed.updated.length) console.log(`[boot] re-applied the inference settings to ${pushed.updated.length} gateway config(s)`);
       if (pushed.failed.length) console.error("[boot] inference settings not applied:", pushed.failed);
     }

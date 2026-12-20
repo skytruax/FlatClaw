@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 96" fill="none" stroke="#0099ff">
+  <path opacity=".45" d="M12 12h72l36 36h83l33-33h52M58 80h32l32-32m78 0 32 32h78M8 48h63l57 57M190 48l57-57M132-8l56 56m-58 56 56-56"/>
+  <g fill="#0099ff" opacity=".8">
+    <circle cx="12" cy="12" r="3"/><circle cx="58" cy="80" r="3"/>
+    <circle cx="8" cy="48" r="3"/><circle cx="121" cy="48" r="3"/>
+    <circle cx="201" cy="48" r="3"/><circle cx="288" cy="15" r="3"/>
+    <circle cx="310" cy="80" r="3"/>
+  </g>
+</svg>

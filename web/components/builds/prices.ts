@@ -81,13 +81,14 @@ export function useLivePrices(): LivePrices {
   }, []);
 
   useEffect(() => {
-    void load();
+    const initial = window.setTimeout(() => void load(), 0);
     timer.current = window.setInterval(() => void load(), REFRESH_MS);
     const onVisible = () => {
       if (document.visibilityState === "visible") void load();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
+      window.clearTimeout(initial);
       if (timer.current) window.clearInterval(timer.current);
       document.removeEventListener("visibilitychange", onVisible);
     };

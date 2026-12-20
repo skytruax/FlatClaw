@@ -1,86 +1,197 @@
-/**
- * Executor for approved Jira actions.
- *
- * The Jira MCP never executes an approval-gated tool: it captures the exact
- * mutating REST call (method + url + json, no credentials) and returns it as
- * a PENDING_HUMAN_APPROVAL envelope. On human approval the queue calls this
- * with the composed request and the requesting agent (derived from the
- * session that composed it, not from the envelope), and we replay the call
- * with that user's own vault credentials.
- *
- * Guards: only the requesting user's credentials are ever used, the target
- * URL must be on that user's own Jira workspace, and only mutating methods
- * are executable — a poisoned transcript can neither pick another user nor
- * point this executor at a foreign host.
- */
-
 import { eq } from "drizzle-orm";
+import { z } from "zod";
 import { db, schema } from "@/lib/db/client";
-import { readJiraCredential } from "@/lib/credentials/jira";
+import { jiraOrigin, readJiraCredential } from "@/lib/credentials/jira";
+import { isServiceEnabled } from "../../managed-mcp";
+import { providerJson } from "../provider-api";
 
-interface ComposedRest {
-  tool?: string;
-  method?: string;
-  url?: string;
-  json?: unknown;
+const api = "/rest/api/3";
+const wiki = "/wiki/api/v2";
+const id = z.string().regex(/^\d{1,24}$/);
+const issue = z.string().regex(/^(?:[A-Za-z][A-Za-z0-9_]{0,63}-)?\d{1,24}$/);
+const account = z.string().regex(/^[A-Za-z0-9_:-]{1,128}$/);
+const short = z.string().min(1).max(255);
+const text = z.string().min(1).max(32_767);
+const duration = z.string().max(64).regex(/^\d+[wdhm](?:\s+\d+[wdhm])*$/);
+const started = z.string().regex(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:?\d\d)$/).optional();
+const visibility = z.strictObject({ type: z.enum(["group", "role"]), value: short }).optional();
+const ref = z.union([z.strictObject({ id }), z.strictObject({ name: short })]);
+const user = z.strictObject({ accountId: account });
+const option = z.union([text, z.number(), z.boolean(), ref, user,
+  z.strictObject({ value: short, child: z.strictObject({ value: short }).optional() })]);
+const fields = z.object({
+  summary: short, description: text.nullable(), environment: text.nullable(), labels: z.array(short).max(100),
+  assignee: user.nullable(), reporter: user, duedate: z.iso.date().nullable(), parent: z.strictObject({ key: issue }).nullable(),
+  priority: ref, resolution: ref.nullable(), components: z.array(ref).max(100), fixVersions: z.array(ref).max(100),
+  versions: z.array(ref).max(100), timetracking: z.strictObject({ originalEstimate: duration.optional(), remainingEstimate: duration.optional() }),
+}).partial().catchall(z.union([option, z.array(option).max(100), z.null()])).refine(value =>
+  Object.keys(value).every(k => /^(?:summary|description|environment|assignee|reporter|duedate|parent|labels|priority|resolution|components|fixVersions|versions|timetracking|customfield_\d+)$/.test(k)));
+const storage = z.string().min(1).max(250_000).refine(s => !s.replace(
+  /<\/?(?:p|h[1-6]|strong|b|i|em|u|s|del|blockquote|ol|ul|li|code|pre|br|hr|table|thead|tbody|tr|td|th|a)\s*\/?>|<a href="https:\/\/[^"<>\s]+">/gi, "").includes("<"));
+const page = { page_id: id, body: storage };
+const edit = { ...page, version: z.int().min(1).max(2_147_483_646), minor: z.boolean().optional(), message: short.optional() };
+const section = z.strictObject({ ...edit, heading_text: short, begin: z.int().positive(), end: z.int().positive() });
+
+function adf(value: string) {
+  return { version: 1, type: "doc", content: value.split(/\r?\n/).map(line => ({
+    type: "paragraph", content: line ? [{ type: "text", text: line }] : [],
+  })) };
 }
 
-const EXECUTABLE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+function jiraFields(data: z.output<typeof fields>) {
+  return { ...data, description: data.description ? adf(data.description) : data.description,
+    environment: data.environment ? adf(data.environment) : data.environment };
+}
+
+function invalid(): never { throw new Error("Invalid Atlassian approval"); }
+
+function updatePage(a: z.output<z.ZodObject<typeof edit>>, title: string, parentId?: string) {
+  return { method: "PUT", path: `${wiki}/pages/${a.page_id}`, json: {
+    id: a.page_id, title, status: "current", parentId, body: { representation: "storage", value: a.body },
+    version: { number: a.version + 1, message: a.message, minorEdit: a.minor },
+  } };
+}
+
+// A section approval cannot supply a replacement for the whole page. Re-read
+// the reviewed version and fail closed on ambiguous boundaries or stale data.
+function replaceSection(a: z.output<typeof section>, current: unknown) {
+  const p = z.object({ id, title: short, version: z.object({ number: z.int() }),
+    body: z.object({ storage: z.object({ value: z.string() }) }) }).parse(current);
+  if (p.id !== a.page_id || p.title === a.heading_text || p.version.number !== a.version) invalid();
+  const source = p.body.storage.value;
+  const headings = [...source.matchAll(/<h([1-6])(?:\s[^>]*)?>([\s\S]*?)<\/h\1>/g)];
+  const hits = headings.filter(h => h[2].replace(/<[^>]*>/g, "").replaceAll("&amp;", "&").trim() === a.heading_text);
+  const h = hits[0];
+  if (hits.length !== 1 || h.index! + h[0].length !== a.begin || a.end < a.begin || a.end > source.length) invalid();
+  const next = headings.find(n => n.index! >= a.begin && n[1] <= h[1]);
+  const end = next?.index ?? source.length;
+  // Allow the parser to stop at an enclosing macro/layout *before* the next
+  // heading, but never cut through it or consume a subsequent heading.
+  if (a.end !== end && (!next || a.end > end || !/^<ac:(?:structured-macro|layout)\b/.test(source.slice(a.end)))) invalid();
+  return updatePage({ ...a, body: source.slice(0, a.begin) + a.body + source.slice(a.end) }, p.title);
+}
+
+type RequestPlan = { method: string; path: string; json?: unknown };
+
+// Never replay a transcript-supplied method, URL, headers, or raw API body.
+async function plan(tool: string, args: unknown, readPage: (id: string) => Promise<unknown>): Promise<RequestPlan> {
+  switch (tool) {
+    case "delete_attachment": {
+      const a = z.strictObject({ attachment_id: id }).parse(args);
+      return { method: "DELETE", path: `${api}/attachment/${a.attachment_id}` };
+    }
+    case "create_issue": case "jira_create_issue": {
+      const a = z.strictObject({ project_key: z.string().regex(/^[A-Za-z0-9_]{1,64}$/), issue_type: short, fields }).parse(args);
+      if (!a.fields.summary) invalid();
+      return { method: "POST", path: `${api}/issue`, json: { fields: { ...jiraFields(a.fields),
+        project: { key: a.project_key }, issuetype: { name: a.issue_type } } } };
+    }
+    case "update_issue": case "jira_update_issue": {
+      const a = z.strictObject({ issue_key: issue, fields, comment: text.optional(), visibility, worklog: duration.optional(), started }).parse(args);
+      if ((!a.comment && a.visibility) || (!a.worklog && a.started) || (!Object.keys(a.fields).length && !a.worklog && !a.comment)) invalid();
+      return { method: "PUT", path: `${api}/issue/${a.issue_key}`, json: { fields: jiraFields(a.fields),
+        update: a.comment || a.worklog ? {
+          comment: a.comment ? [{ add: { body: adf(a.comment), visibility: a.visibility } }] : undefined,
+          worklog: a.worklog ? [{ add: { timeSpent: a.worklog, started: a.started } }] : undefined,
+        } : undefined } };
+    }
+    case "assign_issue": case "jira_assign_issue": {
+      const a = z.strictObject({ issue_key: issue, account_id: account.nullable() }).parse(args);
+      return { method: "PUT", path: `${api}/issue/${a.issue_key}/assignee`, json: { accountId: a.account_id } };
+    }
+    case "jira_add_watcher": {
+      const a = z.strictObject({ issue_key: issue, account_id: account }).parse(args);
+      return { method: "POST", path: `${api}/issue/${a.issue_key}/watchers`, json: a.account_id };
+    }
+    case "add_comment": case "jira_add_comment": {
+      const a = z.strictObject({ issue_key: issue, body: text, visibility, public: z.boolean().optional() }).parse(args);
+      if (a.public !== undefined) {
+        if (a.visibility) invalid();
+        return { method: "POST", path: `/rest/servicedeskapi/request/${a.issue_key}/comment`, json: { body: a.body, public: a.public } };
+      }
+      return { method: "POST", path: `${api}/issue/${a.issue_key}/comment`, json: { body: adf(a.body), visibility: a.visibility } };
+    }
+    case "jira_edit_comment": {
+      const a = z.strictObject({ issue_key: issue, comment_id: id, body: text, visibility }).parse(args);
+      return { method: "PUT", path: `${api}/issue/${a.issue_key}/comment/${a.comment_id}`, json: { body: adf(a.body), visibility: a.visibility } };
+    }
+    case "add_worklog": case "jira_add_worklog": {
+      const a = z.strictObject({ issue_key: issue, time_spent: duration, comment: text.optional(), started, remaining_estimate: duration.optional() }).parse(args);
+      const query = a.remaining_estimate ? `?adjustEstimate=new&newEstimate=${encodeURIComponent(a.remaining_estimate)}` : "";
+      return { method: "POST", path: `${api}/issue/${a.issue_key}/worklog${query}`,
+        json: { timeSpent: a.time_spent, started: a.started, comment: a.comment && adf(a.comment) } };
+    }
+    case "create_issue_link": case "jira_create_issue_link": {
+      const a = z.strictObject({ link_type: short, inward_issue_key: issue, outward_issue_key: issue, comment: text.optional(), visibility }).parse(args);
+      if (a.visibility && !a.comment) invalid();
+      return { method: "POST", path: `${api}/issueLink`, json: { type: { name: a.link_type },
+        inwardIssue: { key: a.inward_issue_key }, outwardIssue: { key: a.outward_issue_key },
+        comment: a.comment && { body: adf(a.comment), visibility: a.visibility } } };
+    }
+    case "transition_issue": case "jira_transition_issue": {
+      const a = z.strictObject({ issue_key: issue, transition_id: id, fields, comment: text.optional() }).parse(args);
+      return { method: "POST", path: `${api}/issue/${a.issue_key}/transitions`, json: { transition: { id: a.transition_id },
+        fields: jiraFields(a.fields), update: a.comment && { comment: [{ add: { body: adf(a.comment) } }] } } };
+    }
+    case "confluence_create_page": {
+      const a = z.strictObject({ space_id: id, title: short, parent_id: id.optional(), body: storage }).parse(args);
+      return { method: "POST", path: `${wiki}/pages`, json: { spaceId: a.space_id, parentId: a.parent_id,
+        title: a.title, status: "current", body: { representation: "storage", value: a.body } } };
+    }
+    case "confluence_update_page": {
+      const a = z.strictObject({ ...edit, title: short, parent_id: id.optional() }).parse(args);
+      return updatePage(a, a.title, a.parent_id);
+    }
+    case "confluence_update_page_section": {
+      const a = section.parse(args);
+      return replaceSection(a, await readPage(a.page_id));
+    }
+    case "confluence_add_comment": {
+      const a = z.strictObject(page).parse(args);
+      return { method: "POST", path: `${wiki}/footer-comments`, json: { pageId: a.page_id, body: { representation: "storage", value: a.body } } };
+    }
+    case "confluence_reply_to_comment": {
+      const a = z.strictObject({ comment_id: id, inline: z.boolean(), body: storage }).parse(args);
+      return { method: "POST", path: `${wiki}/${a.inline ? "inline" : "footer"}-comments`,
+        json: { parentCommentId: a.comment_id, body: { representation: "storage", value: a.body } } };
+    }
+    case "confluence_add_label": {
+      const a = z.strictObject({ page_id: z.string().regex(/^(?:att)?\d{1,24}$/), name: z.string().regex(/^[a-z0-9_.-]{1,128}$/) }).parse(args);
+      return { method: "POST", path: `/wiki/rest/api/content/${a.page_id}/label`, json: [{ prefix: "global", name: a.name }] };
+    }
+    default: return invalid();
+  }
+}
+
+const envelope = z.strictObject({ workspace: short, tool: short, args: z.record(z.string(), z.unknown()) });
+// The old default queue held only attachment deletes. Accept just that exact
+// representation, including equality to the rebuilt canonical destination.
+const legacy = z.strictObject({ tool: z.literal("delete_attachment"), method: z.literal("DELETE"),
+  url: short, args: z.strictObject({ attachment_id: id }) });
 
 export async function executeJiraApproval(input: {
-  kind: string;
-  composedRequest: unknown;
-  requestedByAgentId?: string;
-}): Promise<{ summary: string } | null> {
-  const composed = (input.composedRequest ?? {}) as ComposedRest;
-  if (!input.requestedByAgentId) {
-    throw new Error("jira approval: missing requesting agent");
-  }
-  if (!composed.url || !composed.method) {
-    throw new Error("jira approval: composed request is missing method/url");
-  }
-  const method = String(composed.method).toUpperCase();
-  if (!EXECUTABLE_METHODS.has(method)) {
-    throw new Error(`jira approval: method ${method} is not executable`);
-  }
-
-  const rows = await db
-    .select({ id: schema.users.id })
-    .from(schema.users)
-    .where(eq(schema.users.agentId, input.requestedByAgentId))
-    .limit(1);
-  const userId = rows[0]?.id;
-  if (!userId) {
-    throw new Error(`jira approval: no user for agent ${input.requestedByAgentId}`);
-  }
-  const creds = await readJiraCredential(userId);
-  if (!creds) throw new Error("jira approval: user has no Jira credentials");
-
-  const target = new URL(composed.url);
-  const workspace = new URL(creds.workspaceUrl);
-  if (target.origin !== workspace.origin) {
-    throw new Error(
-      `jira approval: composed URL ${target.origin} is not the user's workspace ${workspace.origin}`,
-    );
-  }
-
-  const basic = Buffer.from(`${creds.email}:${creds.apiToken}`, "utf8").toString("base64");
-  const res = await fetch(target.toString(), {
-    method,
-    headers: {
-      Authorization: `Basic ${basic}`,
-      Accept: "application/json",
-      ...(composed.json !== undefined ? { "Content-Type": "application/json" } : {}),
-    },
-    body: composed.json !== undefined ? JSON.stringify(composed.json) : undefined,
+  kind: string; composedRequest: unknown; requestedByAgentId?: string; targetUserId?: string; approverUserId?: string;
+}): Promise<{ summary: string }> {
+  if (!input.requestedByAgentId || !input.approverUserId || !input.composedRequest ||
+      Buffer.byteLength(JSON.stringify(input.composedRequest)) > 512 * 1024) invalid();
+  const req = z.union([envelope, legacy]).parse(input.composedRequest);
+  if (req.tool !== input.kind) invalid();
+  const user = db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.agentId, input.requestedByAgentId)).get();
+  if (!user || user.id !== (input.targetUserId ?? input.approverUserId) || !await isServiceEnabled("jira")) invalid();
+  const creds = await readJiraCredential(user.id);
+  if (!creds) invalid();
+  const workspace = jiraOrigin(creds.workspaceUrl);
+  if ("workspace" in req && req.workspace !== workspace) invalid();
+  const basic = Buffer.from(`${creds.email}:${creds.apiToken}`).toString("base64");
+  const headers = { Authorization: `Basic ${basic}`, Accept: "application/json" };
+  const { method, path, json } = await plan(req.tool, req.args, pageId => providerJson(
+    new URL(`${wiki}/pages/${pageId}?body-format=storage`, workspace), { headers }, creds.apiToken));
+  const url = new URL(path, workspace);
+  if (url.origin !== workspace || ("url" in req && req.url !== url.href)) invalid();
+  const response = await fetch(url.href, {
+    method, redirect: "error", credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(15_000),
+    headers: { ...headers, ...(json !== undefined && { "Content-Type": "application/json" }) }, body: JSON.stringify(json),
   });
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(
-      `jira approval: ${method} ${target.pathname} → ${res.status} ${text.slice(0, 200)}`,
-    );
-  }
-  return {
-    summary: `${composed.tool ?? input.kind}: ${method} ${target.pathname} → ${res.status}`,
-  };
+  if (!response.ok) throw new Error(`Atlassian refused approved action (${response.status})`);
+  return { summary: `${req.tool}: ${method} ${url.pathname} (${response.status})` };
 }

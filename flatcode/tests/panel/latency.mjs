@@ -86,6 +86,7 @@ try {
 
   await page.locator('.activitybar [aria-label^="FlatCode"]').first().click({ timeout: 60_000 });
   const connect = await ui.frame("#address"); await connect.fill("#address", "http://127.0.0.1:4200"); await connect.fill("#key", "flatcode_ana_0000"); await connect.click("#go");
+  await ui.choosePersonal();
   await input("FlatClaw.flatcode"); await ui.until(/scripted/); await sleep(3000);
   await history("FlatClaw.flatcode"); await measure("FlatCode", "FlatClaw.flatcode");
   await page.locator('.activitybar [aria-label^="Kilo Code"]').first().click(); await sleep(6000);

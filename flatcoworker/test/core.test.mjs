@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import { run, version } from '../out/native/engine.js';
+import { checkCore } from '../verify-core.mjs';
+
+test('packaging rejects old pins, altered bundles and cached executables independently', async () => {
+  const pin = JSON.parse(await readFile(new URL('../../flatcode/upstream.json', import.meta.url)));
+  const manifest = JSON.parse(await readFile(new URL('../out/native/core.json', import.meta.url)));
+  const engine = await readFile(new URL('../out/native/engine.js', import.meta.url));
+  const binary = Buffer.from(`FlatCoworker/test/KiloCode/${pin.version}/${pin.commit}/${manifest.sha256}`);
+  assert.equal(checkCore(pin, manifest, engine, 'test', binary), binary.toString());
+  assert.throws(() => checkCore({...pin, commit: '0'.repeat(40)}, manifest, engine, 'test', binary), /upstream/);
+  assert.throws(() => checkCore(pin, manifest, engine.subarray(1), 'test', binary), /generated core/);
+  assert.throws(() => checkCore(pin, manifest, engine, 'test', binary.subarray(1)), /native executable/);
+});
+
+const turn = { id: 'turn', model: 'company', system: 'Use plain language.',
+  history: [{question:'Earlier',answer:'Reply'}], parts:[{type:'text',text:'Get the quote'}],
+  tools:[{name:'office',description:'Look up a quote',schema:{type:'object',properties:{quote:{type:'integer'}}}}] };
+
+test('shared pin, notices and engine contract survive FlatCode updates', async () => {
+  const pin = JSON.parse(await readFile(new URL('../../flatcode/upstream.json', import.meta.url)));
+  assert.equal(version, pin.version);
+  const notices = await readFile(new URL('../out/native/NOTICES.txt', import.meta.url), 'utf8');
+  assert.ok(notices.includes(pin.commit) && notices.includes('MIT License'));
+  const events = [];
+  const answer = await run(turn, async (action, id, request) => {
+    assert.equal(id, turn.id);
+    events.push(action);
+    if (action === 'perform') {
+      assert.equal(request, 'call1'); // No renderer-supplied file, URL or arguments.
+      return {output:'42'};
+    }
+    assert.equal(request.model, turn.model);
+    assert.equal(request.tools[0].function.name, 'office');
+    if (events.length === 1) {
+      assert.deepEqual(request.messages.map(m => m.content), [turn.system,'Earlier','Reply','Get the quote']);
+      return {message:{tool_calls:[{id:'call1',type:'function',function:{name:'office',arguments:'{"quote":1}'}}]}};
+    }
+    assert.deepEqual(request.messages.at(-1), {role:'tool',tool_call_id:'call1',content:'42'});
+    return {text:'Finished'};
+  }, new AbortController().signal);
+  assert.deepEqual(events, ['complete','perform','complete']);
+  assert.equal(answer.text, 'Finished');
+});
+
+test('unknown tools and canceled requests never execute', async () => {
+  const events = [];
+  const rpc = async action => {
+    events.push(action);
+    return {message:{tool_calls:[{id:'call2',function:{name:'unknown',arguments:'{}'}}]}};
+  };
+  await assert.rejects(run(turn, rpc, new AbortController().signal), /Unavailable tool/);
+  await assert.rejects(run(turn, rpc, AbortSignal.abort()), {name:'AbortError'});
+  assert.deepEqual(events, ['complete']);
+});
+
+test('only native selection can replace tools, never a prior page or tool output', async () => {
+  const page = [{ ...turn.tools[0], name: 'selected' }];
+  const invoked = [];
+  let step = 0;
+  const rpc = async (action, id, input) => {
+    if (action === 'perform') {
+      invoked.push(input);
+      return step === 1 ? { tools: page, output: 'Selected' }
+        : { output: JSON.stringify({ tools: turn.tools }) };
+    }
+    assert.deepEqual(input.tools.map(t => t.function.name), [step ? 'selected' : 'office']);
+    const name = step === 1 ? 'selected' : 'office';
+    return { message: { tool_calls: [{ id: `request-${++step}`, function: { name, arguments: '{}' } }] } };
+  };
+  await assert.rejects(run(turn, rpc, new AbortController().signal), /Unavailable tool/);
+  assert.deepEqual(invoked, ['request-1', 'request-2']);
+});

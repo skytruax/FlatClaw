@@ -1,0 +1,6 @@
+{
+  "name": "@flatcode/local-claude-code",
+  "private": true,
+  "type": "module",
+  "exports": { "./server": "./index.mjs" }
+}

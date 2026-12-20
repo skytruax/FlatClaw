@@ -1,9 +1,20 @@
 // Runs inside Kilo's webview. display.js injects this function before Kilo's scripts and passes the saved settings.
-(initial) => {
+(initial, timer, profile) => {
   "use strict";
   // VS Code permits one acquisition per webview. Share the same API object with Kilo, whose scripts run after this one.
-  const vscode = acquireVsCodeApi();
+  const api = acquireVsCodeApi();
+  globalThis.flatcodeProfile = profile;
+  // Recreated panels may carry the previous profile's drafts and session IDs across window reloads.
+  const vscode = { ...api,
+    getState() {
+      const saved = api.getState();
+      if ((saved?.flatcodeProfile ?? "") !== profile) return undefined;
+      return profile ? saved?.value : saved;
+    },
+    setState(value) { api.setState(profile ? { flatcodeProfile: profile, value } : value); return value; },
+  };
   globalThis.acquireVsCodeApi = () => vscode;
+  const mountTimer = timer(vscode);
   const colors = document.createElement("style"), reasoning = document.createElement("style");
   colors.dataset.flatcodeColors = "";
   reasoning.dataset.flatcodeReasoning = "";
@@ -86,6 +97,7 @@
 
   const mount = () => {
     attachStyles();
+    mountTimer();
     const tab = document.querySelector('[role="tab"][data-key="display"][aria-selected="true"],[role="tab"][data-key="display"][data-selected]');
     if (!tab) {
       // Display lives in a separate webview. Chat needs only the styles and message listener, not a document-wide observer.

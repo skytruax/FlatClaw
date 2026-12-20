@@ -2,8 +2,10 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { GoogleApiClient } from "../google-client.js";
 import { handleToolCall, formatData, formatSuccess } from "../tool-helpers.js";
+import { base64, id, name, page, paging, required, tools } from "./workspace.js";
 
 const PEOPLE = "https://people.googleapis.com/v1";
+const contact = z.string().regex(/^people\/[\w-]+$/).max(256);
 
 const PERSON_FIELDS =
   "names,emailAddresses,phoneNumbers,addresses,organizations,biographies,birthdays,urls,memberships,metadata";
@@ -19,6 +21,39 @@ const phoneSchema = z.object({
 });
 
 export function registerPeopleTools(server: McpServer, api: GoogleApiClient): void {
+  const tool = tools(server);
+  const groups = `${PEOPLE}/contactGroups`;
+  tool("list_contact_groups", "List contact groups with pagination.", page, a => api.request(groups, { query: paging(a) }));
+  tool("get_contact_group", "Read a contact group and member resource names.", { group_id: id, max_members: z.int().min(1).max(1000).optional() }, a =>
+    api.request(`${groups}/${a.group_id}`, { query: { maxMembers: a.max_members ?? 100 } }));
+  const members = z.array(contact).min(1).max(100);
+  tool("manage_contact_group", "Create, rename, delete a contact group or change its membership using people/... names.", {
+    action: z.enum(["create", "update", "delete", "modify_members"]), group_id: id.optional(), name: name.optional(), etag: name.optional(),
+    add_contact_ids: members.optional(), remove_contact_ids: members.optional(), delete_contacts: z.boolean().optional(),
+  }, a => {
+    if (a.action === "create") return api.request(groups, { method: "POST", json: { contactGroup: { name: required(a.name, "name") } } });
+    const resourceName = `contactGroups/${required(a.group_id, "group_id")}`, url = `${PEOPLE}/${resourceName}`;
+    if (a.action === "delete") return api.request(url, { method: "DELETE", query: { deleteContacts: a.delete_contacts ?? false } });
+    if (a.action === "update") return api.request(url, { method: "PUT", json: { contactGroup: { resourceName, name: required(a.name, "name"), etag: a.etag } } });
+    if (!a.add_contact_ids && !a.remove_contact_ids) throw new Error("No membership changes supplied");
+    return api.request(`${url}/members:modify`, { method: "POST", json: { resourceNamesToAdd: a.add_contact_ids, resourceNamesToRemove: a.remove_contact_ids } });
+  });
+  tool("contacts_photo", "Set an inline JPEG/PNG contact photo or delete it.", { resource_name: contact, action: z.enum(["set", "delete"]), photo_base64: base64.optional() }, a =>
+    a.action === "delete" ? api.request(`${PEOPLE}/${a.resource_name}:deleteContactPhoto`, { method: "DELETE" })
+      : api.request(`${PEOPLE}/${a.resource_name}:updateContactPhoto`, { method: "PATCH", json: { photoBytes: required(a.photo_base64, "photo_base64") } }));
+  const section = z.enum(["names", "phoneNumbers", "emailAddresses", "organizations", "nicknames", "urls", "userDefined", "relations", "biographies", "addresses", "birthdays"]);
+  const person = z.partialRecord(section, z.array(z.record(z.string(), z.unknown())).max(100));
+  tool("manage_contacts_batch", "Batch create, update a single section or delete contacts using native People fields and current etags.", {
+    action: z.enum(["create", "update", "delete"]), contact_ids: members.optional(), contacts: z.array(person).min(1).max(100).optional(),
+    updates: z.array(z.strictObject({ resource_name: contact, etag: name, values: z.array(z.record(z.string(), z.unknown())) })).min(1).max(100).optional(), field: section.optional(),
+  }, a => {
+    const method = `${PEOPLE}/people:batch`;
+    if (a.action === "delete") return api.request(method + "DeleteContacts", { method: "POST", json: { resourceNames: required(a.contact_ids, "contact_ids") } });
+    if (a.action === "create") return api.request(method + "CreateContacts", { method: "POST", json: { contacts: required(a.contacts, "contacts").map(contactPerson => ({ contactPerson })), readMask: PERSON_FIELDS } });
+    const field = required(a.field, "field");
+    const contacts = Object.fromEntries(required(a.updates, "updates").map(u => [u.resource_name, { etag: u.etag, [field]: u.values }]));
+    return api.request(method + "UpdateContacts", { method: "POST", json: { contacts, updateMask: field, readMask: PERSON_FIELDS } });
+  });
   server.tool(
     "contacts_list",
     "List the user's Google Contacts (My Contacts collection). Paginated; default 100.",
@@ -45,14 +80,15 @@ export function registerPeopleTools(server: McpServer, api: GoogleApiClient): vo
     "Search the user's Contacts by free-text query (matches across name/email/phone/org).",
     {
       query: z.string(),
-      max: z.number().int().min(1).max(500).optional(),
+      max: z.number().int().min(1).max(30).optional(), source: z.enum(["saved", "other"]).optional(),
     },
-    async ({ query, max }) =>
+    async ({ query, max, source }) =>
       handleToolCall(async () => {
+        if (source === "other") return formatData(await api.request(`${PEOPLE}/otherContacts:search`, { query: { query, pageSize: max ?? 30, readMask: "names,emailAddresses,phoneNumbers" } }));
         const r = await api.request(`${PEOPLE}/people:searchContacts`, {
           query: {
             query,
-            pageSize: max ?? 50,
+            pageSize: max ?? 30,
             readMask: PERSON_FIELDS,
           },
         });
@@ -64,12 +100,12 @@ export function registerPeopleTools(server: McpServer, api: GoogleApiClient): vo
     "contacts_get",
     "Fetch a single Google Contact by resource name (e.g. 'people/c12345').",
     {
-      resource_name: z.string(),
+      resource_name: contact,
     },
     async ({ resource_name }) =>
       handleToolCall(async () => {
         const r = await api.request(
-          `${PEOPLE}/${encodeURIComponent(resource_name)}`,
+          `${PEOPLE}/${resource_name}`,
           { query: { personFields: PERSON_FIELDS } },
         );
         return formatData(r);
@@ -125,7 +161,7 @@ export function registerPeopleTools(server: McpServer, api: GoogleApiClient): vo
     "contacts_update",
     "Update fields on an existing contact. Pass only the fields you want to change. The People API requires `update_person_fields` listing which sections you're touching — this tool fills it in automatically based on which args you supplied.",
     {
-      resource_name: z.string(),
+      resource_name: contact,
       etag: z
         .string()
         .describe(
@@ -172,7 +208,7 @@ export function registerPeopleTools(server: McpServer, api: GoogleApiClient): vo
           throw new Error("contacts_update: at least one field must be supplied");
         }
         const r = await api.request(
-          `${PEOPLE}/${encodeURIComponent(args.resource_name)}:updateContact`,
+          `${PEOPLE}/${args.resource_name}:updateContact`,
           {
             method: "PATCH",
             query: { updatePersonFields: fieldsTouched.join(",") },
@@ -187,12 +223,12 @@ export function registerPeopleTools(server: McpServer, api: GoogleApiClient): vo
     "contacts_delete",
     "Delete a Google Contact by resource name.",
     {
-      resource_name: z.string(),
+      resource_name: contact,
     },
     async ({ resource_name }) =>
       handleToolCall(async () => {
         await api.request(
-          `${PEOPLE}/${encodeURIComponent(resource_name)}:deleteContact`,
+          `${PEOPLE}/${resource_name}:deleteContact`,
           { method: "DELETE" },
         );
         return formatSuccess(`contact ${resource_name} deleted`);

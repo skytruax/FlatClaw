@@ -78,6 +78,27 @@
       "when": 1791300100000,
       "tag": "0010_portal_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1797512400000,
+      "tag": "0011_flatcode",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1797711000000,
+      "tag": "0012_flatcrates",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1797716300000,
+      "tag": "0013_gateway_policy",
+      "breakpoints": true
     }
   ]
 }

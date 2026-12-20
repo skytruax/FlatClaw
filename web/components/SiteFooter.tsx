@@ -1,6 +1,6 @@
 import Link from "next/link";
 import Image from "next/image";
-import { GITHUB_URL, SCHEDULE_DEMO_URL, GHCR_INFERENCE_URL } from "@/lib/site";
+import { GITHUB_URL, SCHEDULE_DEMO_URL, GHCR_INFERENCE_URL, SITE_VERSION } from "@/lib/site";
 
 export function SiteFooter() {
   return (
@@ -9,33 +9,20 @@ export function SiteFooter() {
         <div className="grid gap-10 md:grid-cols-[1.7fr_1fr_1fr_1fr]">
           {/* Brand + CTA */}
           <div>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-              <Image
-                src="/partners/kirk-tech-solutions-white.svg"
-                alt="Kirk Tech Solutions"
-                width={120}
-                height={24}
-                className="h-6 w-auto"
-              />
-              <span
-                aria-hidden="true"
-                className="hidden sm:block w-px h-10 bg-[hsl(var(--brand-accent-fg))/0.3]"
-              />
-              <Image
-                src="/branding/wordmark-tagline-white.svg"
-                alt="FlatClaw, Private AI Platform"
-                width={167}
-                height={50}
-                className="h-[50px] w-auto"
-              />
-            </div>
+            <Image
+              src="/branding/wordmark-white.svg"
+              alt="FlatClaw"
+              width={167}
+              height={50}
+              className="h-[50px] w-auto"
+            />
             <a
               href={GITHUB_URL}
               target="_blank"
               rel="noreferrer"
               className="mt-4 inline-block text-[11px] uppercase tracking-widest text-[hsl(var(--brand-accent-fg))/0.6] hover:text-[hsl(var(--brand-accent))] transition"
             >
-              A Kirk Open Source Community Project
+              FlatClaw on GitHub
             </a>
             <p className="mt-4 text-sm leading-relaxed text-[hsl(var(--brand-accent-fg))/0.8] max-w-xs">
               The open-source Private AI Platform. Single-tenant,
@@ -55,10 +42,12 @@ export function SiteFooter() {
           <FooterCol title="Product">
             <FooterLink href="/#what">What it is</FooterLink>
             <FooterLink href="/use-cases">Use case spotlights</FooterLink>
-            <FooterLink href="/downloads">All downloads</FooterLink>
+            <FooterLink href="/downloads">Downloads and source</FooterLink>
             <FooterLink href="/flatcode">FlatCode for VS Code</FooterLink>
-            <FooterLink href="/flatcoworker">FlatCoworker preview</FooterLink>
+            <FooterLink href="/flatcoworker">FlatCoworker desktop</FooterLink>
             <FooterLink href="/gateway">FlatClaw Gateway</FooterLink>
+            <FooterLink href="/gateway/#setup">Connect a device</FooterLink>
+            <FooterLink href="/gateway/#services">Connected services</FooterLink>
             <FooterLink href="/#architecture">Architecture</FooterLink>
             <FooterLink href="/#privacy">Data locality</FooterLink>
             <FooterLink href="/tokenomics">Tokenomics</FooterLink>
@@ -74,6 +63,7 @@ export function SiteFooter() {
 
           <FooterCol title="Open source">
             <FooterLink href={GITHUB_URL}>GitHub</FooterLink>
+            <FooterLink href={`${GITHUB_URL}/releases/tag/${SITE_VERSION}`}>{SITE_VERSION} release notes</FooterLink>
             <FooterLink href={GHCR_INFERENCE_URL}>Inference image</FooterLink>
             <FooterLink href="https://ai.google.dev/gemma/apache_2">
               Gemma 4 license
@@ -86,7 +76,7 @@ export function SiteFooter() {
       </div>
 
       <div className="border-t border-[hsl(var(--brand-accent-fg))/0.15]">
-        <div className="mx-auto max-w-6xl px-5 py-4 text-xs text-[hsl(var(--brand-accent-fg))/0.7] flex flex-col sm:flex-row items-center justify-between gap-2">
+        <div className="mx-auto max-w-6xl px-5 py-4 text-xs text-[hsl(var(--brand-accent-fg))/0.7] flex flex-col md:flex-row md:items-center justify-between gap-3">
           <span>© {new Date().getFullYear()} FlatClaw · Apache 2.0. Third-party components retain their licenses.</span>
           <span>
             Inference image:{" "}
@@ -94,6 +84,7 @@ export function SiteFooter() {
               ghcr.io/skytruax/flatclaw-inference
             </code>
           </span>
+          <Image src="/partners/kirk-tech-solutions-white.svg" alt="Kirk Tech Solutions" width={70} height={14} className="ml-auto shrink-0 opacity-75" />
         </div>
       </div>
     </footer>

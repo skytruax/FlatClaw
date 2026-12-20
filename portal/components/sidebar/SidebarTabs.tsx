@@ -1,11 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import FileExplorer from "@/components/files/FileExplorer";
 import { SessionList } from "@/components/sessions/SessionList";
-import ApprovalsPanel, {
-  type ApprovalsData,
-} from "@/components/approvals/ApprovalsPanel";
+import ApprovalsPanel, { useApprovals } from "@/components/approvals/ApprovalsPanel";
 
 interface SidebarTabsProps {
   agentId: string;
@@ -26,51 +24,8 @@ export function SidebarTabs({
 }: SidebarTabsProps) {
   const [tab, setTab] = useState<TabKey>(initialTab);
 
-  // Approvals data is fetched here (not in the panel) so the tab can show a
-  // pending-count badge even while another tab is active.
-  const [approvals, setApprovals] = useState<ApprovalsData | null>(null);
-  const [loadingApprovals, setLoadingApprovals] = useState(false);
-
-  const loadApprovals = useCallback(async () => {
-    setLoadingApprovals(true);
-    try {
-      const r = await fetch(
-        `/api/portal/approvals?agent=${encodeURIComponent(agentId)}`,
-        { cache: "no-store" },
-      );
-      if (r.ok) setApprovals((await r.json()) as ApprovalsData);
-    } catch {
-      /* best effort — poll will retry */
-    } finally {
-      setLoadingApprovals(false);
-    }
-  }, [agentId]);
-
-  useEffect(() => {
-    void loadApprovals();
-    // Backstop poll. The primary trigger is the `flatclaw:approvals-refresh`
-    // event the chat panel fires the instant a turn finishes composing a held
-    // action, so this can stay relatively gentle.
-    const t = setInterval(() => void loadApprovals(), 8_000);
-
-    // Instant refresh when an agent turn completes (it may have just composed
-    // a transfer/loan), and whenever the operator returns to the tab.
-    const onSignal = () => void loadApprovals();
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void loadApprovals();
-    };
-    window.addEventListener("flatclaw:approvals-refresh", onSignal);
-    window.addEventListener("focus", onSignal);
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      clearInterval(t);
-      window.removeEventListener("flatclaw:approvals-refresh", onSignal);
-      window.removeEventListener("focus", onSignal);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [loadApprovals]);
-
-  const pendingCount = approvals?.pending.length ?? 0;
+  const approvals = useApprovals(agentId);
+  const pendingCount = approvals.data?.pending.length ?? 0;
 
   return (
     <div
@@ -106,12 +61,7 @@ export function SidebarTabs({
             className="h-full border-0 rounded-none ring-0 bg-transparent"
           />
         ) : (
-          <ApprovalsPanel
-            agentId={agentId}
-            data={approvals}
-            loading={loadingApprovals}
-            onChanged={loadApprovals}
-          />
+          <ApprovalsPanel {...approvals} />
         )}
       </div>
     </div>

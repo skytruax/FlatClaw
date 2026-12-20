@@ -1,90 +1,43 @@
 import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth/config";
-import { db, schema } from "@/lib/db/client";
-import { eq } from "drizzle-orm";
-import "@/lib/openclaw/services"; // register plugins
+import "@/lib/openclaw/services";
 import { getManagedMcpService } from "@/lib/openclaw/managed-mcp";
-import { readOauthApp } from "@/lib/credentials/oauth-app";
+import { readOauthAppStatus } from "@/lib/credentials/oauth-app";
+import { browserAuth, browserBinding, browserCallback, oauthHeaders, startPkce } from "@/lib/credentials/oauth-browser";
+import { canConnect, serviceActor } from "@/lib/credentials/service-access";
+import { json } from "@/lib/flatcode/admin";
+import { publicOrigin } from "@/lib/http/public-origin";
 import { signOAuthState } from "@/lib/oauth/state";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-/**
- * Generic OAuth start endpoint. Redirects the browser to the provider's
- * authorization URL with a signed `state` that pins the userId + service.
- *
- *   GET /api/portal/users/<userId>/services/<service>/oauth/start
- *     → 302 to provider
- *
- * Plugins declare `auth.kind === "oauth"` plus the provider's authorization
- * URL, default scopes, and any extra query params (e.g. `prompt=consent`,
- * `access_type=offline`). The tenant admin must have configured the OAuth
- * app at `/api/portal/services/<svc>/oauth-app` first; the redirect URI we
- * pass to the provider matches what's stored there exactly.
- */
-export async function GET(
-  _req: Request,
-  {
-    params,
-  }: { params: Promise<{ userId: string; service: string }> },
-) {
+export async function GET(req: Request, { params }: { params: Promise<{ userId: string; service: string }> }) {
   const { userId, service } = await params;
-  const session = await auth();
-  if (!session?.user) {
-    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  }
-  if (session.user.role !== "admin" && session.user.id !== userId) {
-    return NextResponse.json({ error: "forbidden" }, { status: 403 });
-  }
-
+  const actor = await serviceActor(req, userId);
+  if (actor instanceof Response) return actor;
   const svc = getManagedMcpService(service);
-  if (!svc) {
-    return NextResponse.json(
-      { error: `unknown service '${service}'` },
-      { status: 404 },
-    );
-  }
-  if (svc.auth.kind !== "oauth") {
-    return NextResponse.json(
-      {
-        error: `service '${service}' does not use OAuth — POST credentials directly to /api/portal/users/${userId}/services/${service} instead.`,
-      },
-      { status: 400 },
-    );
+  const oauth = browserAuth(svc);
+  const origin = publicOrigin(req);
+  const site = req.headers.get("sec-fetch-site");
+  const sameSite = site ? site === "same-origin" : req.headers.get("referer")?.startsWith(`${origin}/`);
+  if (!sameSite || (req.headers.has("origin") && req.headers.get("origin") !== origin) ||
+      !svc || !oauth || !await canConnect(actor, userId, svc)) {
+    return json({ error: "Start authorization from your Portal account." }, 403);
   }
 
-  const userRows = await db
-    .select()
-    .from(schema.users)
-    .where(eq(schema.users.id, userId))
-    .limit(1);
-  if (userRows.length === 0) {
-    return NextResponse.json({ error: "no such user" }, { status: 404 });
+  const app = await readOauthAppStatus(service);
+  const { redirectUri, cookie } = browserCallback(req, service);
+  if (!app.clientId || !redirectUri || app.redirectUri !== redirectUri) {
+    return json({ error: "Ask your administrator to configure the OAuth app and its callback URL." }, 412);
   }
-
-  const app = await readOauthApp(service);
-  if (!app) {
-    return NextResponse.json(
-      {
-        error: `tenant OAuth app for '${service}' not configured — admin must POST client_id/client_secret/redirect_uri to /api/portal/services/${service}/oauth-app first.`,
-      },
-      { status: 412 },
-    );
-  }
-
   const state = signOAuthState(userId, service);
-  const url = new URL(svc.auth.authorizationUrl);
-  url.searchParams.set("response_type", "code");
-  url.searchParams.set("client_id", app.clientId);
-  url.searchParams.set("redirect_uri", app.redirectUri);
-  url.searchParams.set("scope", svc.auth.scopes.join(" "));
-  url.searchParams.set("state", state);
-  if (svc.auth.authorizationParams) {
-    for (const [k, v] of Object.entries(svc.auth.authorizationParams)) {
-      url.searchParams.set(k, v);
-    }
-  }
-
-  return NextResponse.redirect(url.toString(), { status: 302 });
+  const url = new URL(oauth.authorizationUrl);
+  url.search = new URLSearchParams({
+    ...oauth.authorizationParams, response_type: "code", client_id: app.clientId,
+    redirect_uri: redirectUri, scope: oauth.scopes.join(" "), state,
+  }).toString();
+  const verifier = svc.browserAuth ? startPkce(url) : undefined;
+  const response = NextResponse.redirect(url, { status: 302, headers: oauthHeaders });
+  response.cookies.set({ ...cookie, value: browserBinding(state, !actor.isAdmin, verifier), maxAge: 600 });
+  return response;
 }

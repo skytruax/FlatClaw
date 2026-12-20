@@ -9,14 +9,31 @@
  * No CLI. No `gog` binary. The deployed install does not need anything
  * Google-related on the host beyond Node + this MCP.
  *
- * Token freshness: 50s in-memory cache, then re-fetch from the bridge
- * (which itself refreshes against Google's token endpoint when within
- * 60s of expiry — see portal/lib/credentials/oauth-token-bridge.ts).
+ * Share one token promise within a tool invocation only. The next call
+ * must recheck the bridge even if a previous token is unexpired.
  */
 
-import { ComposedMutation, type ComposedRest } from "./approval.js";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { ComposedMutation, pendingApprovalResult, type ComposedRest } from "./approval.js";
 
-const TOKEN_TTL_MS = 50_000;
+const allowedApi = /^https:\/\/(?:(?:docs|forms|slides|people|chat)\.googleapis\.com\/v1\/|gmail\.googleapis\.com\/gmail\/v1\/users\/me\/|tasks\.googleapis\.com\/tasks\/v1\/|sheets\.googleapis\.com\/v4\/spreadsheets|www\.googleapis\.com\/(?:calendar|(?:upload\/)?drive)\/v3\/)/;
+
+export async function boundedBytes(response: Response, max = 8 * 1024 * 1024) {
+  const reader = response.body?.getReader();
+  if (!reader) return Buffer.alloc(0);
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) return Buffer.concat(chunks);
+    bytes += value.length;
+    if (bytes > max) {
+      await reader.cancel();
+      throw new GoogleApiError("Response too large; use a smaller page, range or file");
+    }
+    chunks.push(value);
+  }
+}
 
 interface BridgeResponse {
   ok?: boolean;
@@ -30,7 +47,6 @@ interface BridgeResponse {
 interface CachedToken {
   accessToken: string;
   identity: string | null;
-  refreshAt: number;
 }
 
 export class GoogleApiError extends Error {
@@ -57,6 +73,7 @@ export interface FetchOpts {
   >;
   /** JSON body — auto-stringified, content-type set to application/json. */
   json?: unknown;
+  upload?: ComposedRest["upload"];
   /** Raw body (Buffer or string) — caller sets content-type via `headers`. */
   body?: BodyInit;
   /** Additional / overriding headers. */
@@ -65,65 +82,62 @@ export interface FetchOpts {
   binary?: boolean;
 }
 
+interface Invocation {
+  tool: string;
+  token?: Promise<CachedToken>;
+  composed?: ComposedRest;
+}
+
 export class GoogleApiClient {
-  private cache: CachedToken | null = null;
-  /** Compose mode: when armed, the next mutating request is captured instead of sent. */
-  private composeArmed = false;
-  private composed: ComposedRest | null = null;
+  private invocation = new AsyncLocalStorage<Invocation>();
 
   constructor(
     private readonly portalBase: string,
     private readonly capabilityToken: string,
   ) {}
 
-  /** Arm compose mode for one approval-gated tool invocation. */
-  armCompose(): void {
-    this.composeArmed = true;
-    this.composed = null;
-  }
-  disarmCompose(): void {
-    this.composeArmed = false;
-  }
-  /** Return-and-clear the captured mutation, if the armed handler attempted one. */
-  takeComposed(): ComposedRest | null {
-    const c = this.composed;
-    this.composed = null;
-    return c;
+  invoke(tool: string, args: unknown, run: () => Promise<unknown>) {
+    const ctx: Invocation = { tool };
+    return this.invocation.run(ctx, async () => {
+      const result = await run();
+      return ctx.composed ? pendingApprovalResult({ tool, args, composed: ctx.composed }) : result;
+    });
   }
 
-  /** Email of the connected Google account, populated after the first token fetch. */
-  identityHint(): string | null {
-    return this.cache?.identity ?? null;
+  async identity() {
+    return (await this.getToken()).identity;
   }
 
-  private async getToken(): Promise<CachedToken> {
-    const now = Date.now();
-    if (this.cache && this.cache.refreshAt > now) return this.cache;
+  private getToken() {
+    const ctx = this.invocation.getStore();
+    return ctx ? ctx.token ??= this.fetchToken() : this.fetchToken();
+  }
+
+  private async fetchToken(): Promise<CachedToken> {
     const url =
       this.portalBase.replace(/\/+$/, "") + "/api/internal/oauth/google/token";
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${this.capabilityToken}` },
+      redirect: "error", cache: "no-store", signal: AbortSignal.timeout(15_000),
     });
     const body = (await res.json().catch(() => ({}))) as BridgeResponse;
     if (!res.ok || !body.ok || !body.access_token) {
       throw new GoogleApiError(
-        `google-token bridge ${res.status}: ${body.error ?? "unknown"}`,
-        res.status,
-        body,
+        "Google authorization unavailable; reconnect in Portal", res.status,
       );
     }
-    this.cache = {
+    return {
       accessToken: body.access_token,
       identity: body.identity ?? null,
-      refreshAt: now + TOKEN_TTL_MS,
     };
-    return this.cache;
   }
 
   /** Make an authenticated request to a Google API. URL must be absolute. */
   async request<T = unknown>(url: string, opts: FetchOpts = {}): Promise<T> {
-    const tok = await this.getToken();
     const u = new URL(url);
+    if (!allowedApi.test(u.href) || u.href !== url || u.search || u.hash || /%(?:2f|5c|25|00|0a|0d)/i.test(u.pathname)) {
+      throw new GoogleApiError("Invalid Google resource path");
+    }
     if (opts.query) {
       for (const [k, v] of Object.entries(opts.query)) {
         if (v === undefined) continue;
@@ -135,18 +149,14 @@ export class GoogleApiClient {
       }
     }
     const method = opts.method ?? "GET";
-    if (this.composeArmed && method !== "GET") {
-      this.composeArmed = false;
-      if (opts.json === undefined && opts.body !== undefined) {
-        throw new GoogleApiError(
-          `${method} ${u.pathname} carries a non-JSON body and cannot be composed for human approval`,
-        );
-      }
-      // Capture on the client (survives handleToolCall swallowing the throw),
-      // then abort the handler at the mutation point. No credentials leave
-      // this process — the portal replays with a fresh token on approval.
-      this.composed = { method, url: u.toString(), json: opts.json };
-      throw new ComposedMutation(this.composed);
+    const tok = await this.getToken();
+    const ctx = this.invocation.getStore();
+    const query = method === "POST" && url === "https://www.googleapis.com/calendar/v3/freeBusy";
+    const legacyUpload = ctx?.tool === "drive_upload" && process.env.GOOGLE_MCP_MANAGED === "false";
+    if (method !== "GET" && !query && !legacyUpload) {
+      if (!ctx || ctx.composed || opts.body) throw new GoogleApiError("Cannot compose this operation");
+      ctx.composed = { method, url: u.toString(), json: opts.json, upload: opts.upload, account: tok.identity ?? undefined };
+      throw new ComposedMutation(ctx.composed);
     }
     const headers = new Headers(opts.headers ?? {});
     headers.set("Authorization", `Bearer ${tok.accessToken}`);
@@ -161,27 +171,15 @@ export class GoogleApiClient {
       method,
       headers,
       body,
+      redirect: "error", cache: "no-store", signal: AbortSignal.timeout(25_000),
     });
-    const text = opts.binary ? null : await res.text();
     if (!res.ok) {
-      let parsed: unknown = text;
-      if (text) {
-        try {
-          parsed = JSON.parse(text);
-        } catch {
-          /* keep raw */
-        }
-      }
-      throw new GoogleApiError(
-        `${res.status} ${res.statusText} ${u.pathname}: ${typeof parsed === "string" ? parsed.slice(0, 400) : JSON.stringify(parsed).slice(0, 400)}`,
-        res.status,
-        parsed,
-      );
+      await res.body?.cancel();
+      throw new GoogleApiError("Google rejected the request; check resource, permissions and consent", res.status);
     }
-    if (opts.binary) {
-      const buf = Buffer.from(await res.arrayBuffer());
-      return buf as unknown as T;
-    }
+    const bytes = await boundedBytes(res);
+    if (opts.binary) return bytes as unknown as T;
+    const text = bytes.toString("utf8");
     if (!text) return undefined as unknown as T;
     try {
       return JSON.parse(text) as T;

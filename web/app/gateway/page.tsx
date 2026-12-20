@@ -3,12 +3,14 @@ import Link from "next/link";
 import { ArrowDown, ArrowRight, ArrowUpRight, Boxes, Cpu, FolderOpen, Gauge, KeyRound, ListChecks, Network, ShieldCheck } from "lucide-react";
 import { Screenshot } from "@/components/Screenshot";
 import { Section } from "@/components/Section";
-import { GITHUB_URL, SCHEDULE_DEMO_URL } from "@/lib/site";
+import { extension, nativeDesktop } from "@/lib/downloads";
+import { GITHUB_URL, SCHEDULE_DEMO_URL, SITE_VERSION } from "@/lib/site";
 import { PolicyDemo } from "./PolicyDemo";
 
 const title = "FlatClaw Gateway for models and company tools";
-const description = "Explore managed access for FlatCoworker and FlatCode. Try sample requests, inspect Portal controls and see which Gateway features are still on the roadmap.";
-const image = { url: "/gateway/access.webp", width: 2208, height: 1772, alt: "Portal access profile with two selected models, three shared folders, a weekly token limit and two device keys." };
+const description = "Connect FlatCoworker and FlatCode to the Portal. Create device keys, authorize accounts, switch models in one chat and manage shared files and tools in FlatCrates.";
+const docs = `${GITHUB_URL}/blob/${SITE_VERSION}`;
+const image = { url: "/gateway/access.webp", width: 2208, height: 1920, alt: "Gateway access settings for a sample user with Amazon Ergo locked to Max reasoning." };
 
 export const metadata: Metadata = {
   title,
@@ -20,15 +22,24 @@ export const metadata: Metadata = {
 
 const controls = [
   { icon: KeyRound, label: "Device keys", body: "Issue a key for each installation. Name it, give it an expiry date and revoke it independently. A revoked key stops working on the next request." },
-  { icon: Cpu, label: "Model selection", body: "Choose a default and other models from the ones the person’s OpenClaw agent can use. Set context and output limits, image support and concurrent requests for each model." },
-  { icon: Network, label: "Company connections", body: "Reuse assigned connections such as Google Workspace and Jira. Check the requested tool against the person’s access before calling the service." },
-  { icon: FolderOpen, label: "Shared files", body: "Assign named workspaces such as Estimating. Members can see uploaded files. In FlatCoworker, the user selects which files to attach to a question." },
+  { icon: Cpu, label: "Model selection", body: "Assign models to each person and choose a default. For supported models, set a starting reasoning level or lock it." },
+  { icon: Network, label: "Company connections", body: "Set each MCP connection separately for each FlatCrate. Members use their own service accounts, not a shared team login." },
+  { icon: FolderOpen, label: "Shared files", body: "Choose who belongs to each FlatCrate. Members can see files uploaded there, not another member’s personal files or chat sessions." },
   { icon: Gauge, label: "Weekly limits", body: "Set a token allowance per person across devices. The Portal counts uncached input and output tokens. A full budget stops new model requests until the Monday UTC reset." },
-  { icon: ListChecks, label: "Review and audit", body: "Route actions that a connector flags for review to the Portal inbox. The reviewer can approve or deny the action. The Portal records the decision and checks access again before dispatch." },
+  { icon: ListChecks, label: "Review and audit", body: "Review a proposed change in the Portal’s Approvals inbox. A pending action hasn’t run. The Portal records the decision and checks access again before dispatch." },
+];
+
+const services = [
+  ["Google Workspace", "Browser OAuth", "Read Gmail, inspect Drive files or propose a calendar event, email or spreadsheet edit. The administrator must enable the relevant Google APIs. Directory and form responses are read-only."],
+  ["Atlassian Cloud", "Site and API token", "Search Jira issues and Confluence pages or propose a comment or update. Use your account email and a token for one Cloud site. Server, Data Center and tokens requiring a cloud ID are not supported."],
+  ["Slack", "Hosted OAuth or user token", "A personal user token permits limited reads, including search. Hosted tools may also propose messages, reactions and list changes. Search can include private conversations visible to your account."],
+  ["Fireflies", "Hosted OAuth or API key", "An API key permits limited reads of meetings, transcripts and summaries. Hosted tools may also propose sharing or title changes, subject to meeting permissions and plan."],
+  ["Figma", "Browser OAuth or access token", "Inspect files, nodes and comments or propose comment and developer link changes. Variables need Enterprise and the right scopes. Live layer editing needs a separate Canvas pairing."],
+  ["Figma Canvas", "Plugin pairing", "In My FlatCrates, pair the plugin with one open Figma document for this account and team. Inspect a selection or propose a frame or text change. This does not grant access to all your Figma files."],
 ];
 
 const roadmap = [
-  ["Team policies", "Assign one set of models, workspaces and tools to a department. Preview who would gain or lose access before applying a change."],
+  ["Policy previews", "Show who would gain or lose access before applying a change across a department."],
   ["Budget reports and alerts", "Show usage by team and project, notify owners before a limit is reached and compare demand across models."],
   ["Enterprise sign-in", "Connect to an identity provider such as Entra ID, Okta or Google Workspace and use group membership to manage access."],
   ["More business systems", "Extend the same review process to commerce and CRM actions, such as a Shopify refund or a Dynamics 365 record change."],
@@ -37,9 +48,9 @@ const roadmap = [
 ];
 
 const questions = [
-  ["Can I install the Gateway today?", "The managed API is part of a newer Portal in development. It is not a separate download or a feature you can enable in the public server. FlatCode and FlatCoworker can both connect to your own provider without it."],
-  ["What would an administrator set up first?", "Provision an OpenClaw agent for the user. In Admin > Settings, configure inference and add or import models in the FlatClaw Gateway catalog. Under Models by user, choose a person and select Assign models. Star their default and save. In the Gateway overview, choose Manage to enable access, assign connections and folders, and issue a separate device key for each installation."],
-  ["Can two people use different models on Synthetic?", "Yes. With Synthetic configured as the primary provider, import the models once and assign each person a separate list. Synthetic receives prompts, attachments and tool results included in requests to its models. The provider key stays on the server. Importing a model does not verify your subscription or give everyone access."],
+  ["Do I need a team to start?", "No. With Gateway enabled and a starting model assigned, you can begin in Personal without connecting any services. For direct model access outside Gateway, use your own provider in either app."],
+  ["What would an administrator set up first?", "Configure inference, provision an agent, enable Gateway access and assign at least one eligible model to the member. Add them to a FlatCrate and set the access level for each service. Use a separate key for each device."],
+  ["Can two people use different models on Synthetic?", "Yes. Each person can have a different list and default. Importing a model does not grant access or verify a subscription. Synthetic receives the prompts, attachments and tool results included in requests to its models."],
   ["How does this work with OpenClaw?", "OpenClaw manages the agent’s models and tool permissions. FlatClaw Gateway is part of the Portal. It checks the device and can narrow those permissions, never expand them. A shared OpenClaw runtime does not isolate mutually untrusted users. Those workloads need per-user gateways."],
   ["What if someone loses a laptop?", "Revoke that installation’s key in the Portal. The next managed request is refused. This does not erase downloaded files or local session history, and it does not revoke another device’s key."],
   ["Does Gateway policy lock down the whole computer?", "No. The Portal enforces checks on requests that go through it. Local editor prompts and instructions guide the user. They do not replace operating system permissions or device management."],
@@ -51,24 +62,27 @@ export default function GatewayPage() {
       <div className="bg-[#102641] text-white" style={{ backgroundImage: "radial-gradient(ellipse at 75% 50%, #154875, transparent 60%)" }}>
         <div className="mx-auto grid max-w-6xl items-center gap-9 px-5 py-12 md:py-16 lg:grid-cols-[0.9fr_1.1fr] lg:gap-12">
           <div>
-            <p className="flex items-center gap-2 text-sm font-semibold text-sky-200"><Network size={19} aria-hidden="true" />Managed access / Development preview</p>
+            <p className="flex items-center gap-2 text-sm font-semibold text-sky-200"><Network size={19} aria-hidden="true" />Portal {SITE_VERSION} · Managed access preview</p>
             <h1 className="mt-5 text-5xl font-bold leading-[1.02] tracking-tight sm:text-6xl lg:text-7xl">FlatClaw <span className="text-sky-300">Gateway</span></h1>
-            <p className="mt-5 max-w-xl text-lg leading-relaxed text-slate-100">Give each person the models, files and company tools they need in FlatCoworker and FlatCode. Keep provider keys and service credentials on the server.</p>
+            <p className="mt-5 max-w-xl text-lg leading-relaxed text-slate-100">Connect your accounts once in the Portal. Use them in FlatCoworker or FlatCode wherever your team allows. Administrators choose the models each person can use and the tools available in each FlatCrate.</p>
             <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-4 text-sm font-semibold">
-              <a href="#simulator" className="inline-flex items-center gap-2 rounded-lg bg-white px-5 py-3 text-sky-950 hover:bg-sky-100">Try the policy simulator <ArrowDown size={16} aria-hidden="true" /></a>
-              <a href="#roadmap" className="inline-flex items-center gap-2 hover:underline">See what’s planned <ArrowRight size={16} aria-hidden="true" /></a>
+              <a href="#setup" className="inline-flex items-center gap-2 rounded-lg bg-white px-5 py-3 text-sky-950 hover:bg-sky-100">Connect a device <ArrowDown size={16} aria-hidden="true" /></a>
+              <a href="#simulator" className="inline-flex items-center gap-2 hover:underline">Try the policy simulator <ArrowRight size={16} aria-hidden="true" /></a>
             </div>
-            <p className="mt-5 border-l-2 border-sky-400 pl-3 text-sm leading-relaxed text-sky-100">The public server does not include this managed API. <Link href="/flatcoworker/#workspace" className="underline">Connect directly to a provider instead.</Link></p>
+            <p className="mt-5 border-l-2 border-sky-400 pl-3 text-sm leading-relaxed text-sky-100">Use the {SITE_VERSION} Portal with <Link href="/flatcode/#download" className="underline">FlatCode {extension.version} for VS Code</Link> or <Link href="/flatcoworker/#download" className="underline">native FlatCoworker {nativeDesktop.version} from source</Link>. No separate Gateway installer is needed.</p>
           </div>
           <figure className="mx-auto w-full max-w-2xl">
             <Screenshot src={image.url} width={image.width} height={image.height} alt={image.alt} preload caption="Gateway access for one user" />
-            <figcaption className="mt-4 text-sm text-sky-100">Portal screenshot with a sample account. Select any screen to enlarge it.</figcaption>
+            <figcaption className="mt-4 text-sm text-sky-100">Sample Portal settings. Shared folders are file shares, not FlatCrates. Select any screenshot to enlarge it.</figcaption>
           </figure>
         </div>
       </div>
       <nav aria-label="Gateway sections" className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl flex-wrap gap-x-7 gap-y-3 px-5 py-5 text-sm font-semibold text-sky-800">
+          <a href="#setup" className="hover:underline">Sign in</a>
           <a href="#portal" className="hover:underline">Admin controls</a>
+          <a href="#flatcrates" className="hover:underline">FlatCrates</a>
+          <a href="#services" className="hover:underline">Services</a>
           <a href="#simulator" className="hover:underline">Simulator</a>
           <a href="#data" className="hover:underline">Data flow</a>
           <a href="#roadmap" className="hover:underline">Roadmap</a>
@@ -76,46 +90,106 @@ export default function GatewayPage() {
         </div>
       </nav>
 
-      <Section id="portal" eyebrow="Inside the Portal / Development preview" title="Set up an estimating team"
-        lede="These screens come from a running Portal with sample accounts. The administrator defines the catalog, selects the models and folders for each person, then issues a key for each device.">
-        <div className="grid items-start gap-10 md:grid-cols-[1.4fr_1fr] lg:gap-16">
-          <figure>
-            <Screenshot src="/gateway/catalog.webp" width={1696} height={1914} caption="FlatClaw Gateway catalog" alt="The estimator is selected under Models by user. The catalog lists FlatClaw Gateway, Document review, Engineering and four shared folders." />
-            <figcaption className="mt-6 leading-relaxed text-slate-600"><strong className="mb-1 block text-xl text-slate-900">Choose models for each person</strong>Under <strong>Models by user</strong>, select the estimator and choose <strong>Assign models</strong>. The estimator can use their primary model through FlatClaw Gateway and has Document review starred as the default. Engineering stays out of their app.</figcaption>
-          </figure>
-          <div className="grid gap-9 sm:grid-cols-2 md:grid-cols-1">
-            <figure>
-              <Screenshot src="/gateway/model.webp" width={1024} height={1056} caption="Edit a model" alt="Document review has a 65,536-token context, a 4,096-token output limit and image input turned off." />
-              <figcaption className="mt-5 text-sm leading-relaxed text-slate-600"><strong className="block text-lg text-slate-900">Set model limits</strong>This private model takes text only and runs up to two requests at once.</figcaption>
-            </figure>
-            <figure>
-              <Screenshot src="/gateway/device.webp" width={1024} height={664} caption="Issue a device key" alt="New device key form with a name for the workshop laptop and an optional expiration date." />
-              <figcaption className="mt-5 text-sm leading-relaxed text-slate-600"><strong className="block text-lg text-slate-900">Name each installation</strong>If a laptop goes missing, revoke its key. The office desktop can keep working.</figcaption>
-            </figure>
-          </div>
+      <Section id="setup" variant="soft" eyebrow="Member setup" title="Sign in on your own device"
+        lede={<>Once your administrator enables Gateway and assigns a starting model, sign in to your organization’s HTTPS Portal. Open <strong>Your apps and teams</strong> at <code>/me/flatcrates</code>. Administrators can use <strong>My apps</strong>.</>}>
+        <ol className="grid gap-7 md:grid-cols-3">
+          {[
+            ["Connect an account", "Under Personal connections, choose the service you need. Use browser sign-in when offered and check the requested permissions. Skip this step if you only need a model."],
+            ["Create a device key", "In Device keys, check the starting model. Choose New key, name the installation, set an optional expiry and choose Create key. The full key is shown only once. Keep the dialog open until connected."],
+            ["Connect your app", "Copy the Portal address without a page or API path. Use the dedicated device key field, never a chat. This key is not a Portal password or provider key. Create a different key for each app installation."],
+          ].map(([step, body], i) => (
+            <li key={step} className="border-t border-slate-300 pt-4">
+              <h3 className="text-lg font-semibold"><span className="mr-2 font-mono text-sm text-sky-800">0{i + 1}</span>{step}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-slate-600">{body}</p>
+            </li>
+          ))}
+        </ol>
+        <div className="mt-7 grid gap-6 rounded-xl bg-white p-6 text-sm leading-relaxed text-slate-700 shadow-sm ring-1 ring-slate-200 md:grid-cols-2">
+          <p><Link href="/flatcoworker/#workspace" className="block font-semibold text-sky-800 underline underline-offset-4">FlatCoworker</Link> Choose <strong>FlatClaw Gateway</strong>. Enter the Gateway address and Device token, then select <strong>Connect to Gateway</strong>.</p>
+          <p><Link href="/flatcode/#flatclaw" className="block font-semibold text-sky-800 underline underline-offset-4">FlatCode for VS Code</Link> Choose <strong>Connect to FlatClaw</strong>. Enter the Server address and Device key, then select <strong>Connect</strong>.</p>
         </div>
-        <div className="mt-12 grid gap-10 border-t border-slate-200 pt-10 md:grid-cols-2 lg:gap-16">
+        <p className="mt-6 max-w-3xl leading-relaxed text-slate-600">Start in Personal. Check your provider, then choose the FlatCrate you need. You can revoke a device key without affecting other devices. Disconnecting a service account affects both apps and every team that uses it.</p>
+      </Section>
+
+      <Section id="portal" eyebrow="Administrator setup" title="Assign models by provider"
+        lede={<>Configure inference, provision the person’s OpenClaw agent and check Tool access. Under FlatClaw Gateway, select allowed models, star an available default, enable access and save. A catalog entry alone does not grant access. <a className="text-sky-800 underline underline-offset-4" href={`${docs}/portal/README.md#administrator-setup`}>Administrator guide</a></>}>
+        <div className="grid items-start gap-10 md:grid-cols-2 lg:gap-16">
           <figure>
-            <figcaption className="mb-6 leading-relaxed text-slate-600">
-              <h3 className="mb-2 text-xl font-bold text-slate-900">Check a private model</h3>
-              Choose <strong>Check access</strong> to see why a device can use Document review. The Portal checks saved permissions and the remaining budget without sending a prompt or testing the endpoint.
-            </figcaption>
-            <Screenshot src="/gateway/check.webp" width={1024} height={1228} caption="Check access" alt="The office desktop is eligible for private Document review with 317,600 tokens remaining this week." />
+            <Screenshot src="/gateway/catalog.webp" width={1696} height={2098} caption="Gateway model catalog" alt="Portal model catalog and controls for assigning models to a user." />
+            <figcaption className="mt-6 leading-relaxed text-slate-600"><strong className="mb-1 block text-xl text-slate-900">Choose a model for each role</strong>For example, assign a reviewer Amazon Ergo on Synthetic. Another member can have a different model from the same provider. The apps group assigned models by provider, without giving out the provider key.</figcaption>
           </figure>
           <figure>
-            <figcaption className="mb-6 leading-relaxed text-slate-600">
-              <h3 className="mb-2 text-xl font-bold text-slate-900">Assign a hosted model instead</h3>
-              With Synthetic as the primary provider, import models once. For fixed access, uncheck <strong>FlatClaw Gateway</strong> and select only Amazon Ergo for one user and Kimi K3.1 Pro for another. Synthetic receives the content each user sends to its models.
-            </figcaption>
-            <Screenshot src="/gateway/assignment.webp" width={1024} height={1052} caption="Assign models" alt="Only Amazon Ergo on Synthetic is selected and starred as the default for this sample account." />
+            <Screenshot src="/gateway/assignment.webp" width={1024} height={1184} caption="Assign models" alt="Model assignment controls for a sample account, including the default model and reasoning settings." />
+            <figcaption className="mt-6 leading-relaxed text-slate-600"><strong className="mb-1 block text-xl text-slate-900">Default or locked reasoning?</strong>On a supported model, a <strong>default</strong> sets the starting effort. For example, start at Medium and allow High for a detailed comparison. A <strong>locked</strong> level is fixed by the administrator. The app shows it but the member cannot change it.</figcaption>
           </figure>
+        </div>
+        <figure className="mt-12 grid items-center gap-8 border-t border-slate-200 pt-10 md:grid-cols-[1fr_0.75fr] lg:gap-16">
+          <figcaption className="leading-relaxed text-slate-600">
+            <h3 className="mb-2 text-xl font-bold text-slate-900">Check access before switching models</h3>
+            <p>Use <strong>Check access</strong> to review saved permissions and remaining budget. This check does not send a prompt or confirm that the provider is online.</p>
+            <p className="mt-4">Members can switch assigned models without starting another conversation or project. The next turn may send earlier messages, attachments and tool results to the new provider. Start a fresh chat if that context should not cross providers.</p>
+          </figcaption>
+          <Screenshot src="/gateway/check.webp" width={1024} height={1228} caption="Check access" alt="Portal access check for a sample device and model." />
+        </figure>
+      </Section>
+
+      <Section id="flatcrates" variant="soft" eyebrow="FlatCrates" title="One team workspace, separate permissions for each service"
+        lede="A FlatCrate brings together team files and tools connected through the Model Context Protocol (MCP). An administrator chooses the members and sets each MCP connection independently inside that FlatCrate.">
+        <div className="grid items-center gap-9 lg:grid-cols-[1fr_1.3fr] lg:gap-14">
+          <div className="space-y-5 leading-relaxed text-slate-600">
+            <h3 className="text-xl font-bold text-slate-900">Example: Estimating</h3>
+            <p><strong>Off:</strong> Keep Slack unavailable in this FlatCrate.</p>
+            <p><strong>Read only:</strong> Let members look up a Jira issue but not post a comment.</p>
+            <p><strong>Read and write:</strong> Allow supported changes in Google Workspace. Each member’s account permissions, tool restrictions and required approvals still apply. This setting cannot add write tools to a read-only connector.</p>
+          </div>
+          <figure className="overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-slate-200">
+            <figcaption className="flex flex-wrap items-center justify-between gap-2 bg-slate-800 px-5 py-4 font-semibold text-white">Estimating <span className="text-sm font-normal text-sky-200">Sample team policy</span></figcaption>
+            <dl className="divide-y divide-slate-200 px-5 text-sm">
+              {[
+                ["Google Workspace", "Read and write"], ["Atlassian Cloud", "Read only"],
+                ["Slack", "Off"], ["Fireflies", "Read only"], ["Figma", "Read only"], ["Figma Canvas", "Off"],
+              ].map(([service, mode]) => (
+                <div key={service} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                  <dt className="font-medium">{service}</dt>
+                  <dd className={`rounded px-2 py-1 text-xs font-semibold ${mode === "Off" ? "bg-slate-100 text-slate-600" : mode === "Read only" ? "bg-sky-100 text-sky-900" : "bg-amber-100 text-amber-900"}`}>{mode}</dd>
+                </div>
+              ))}
+            </dl>
+          </figure>
+        </div>
+        <div className="mt-10 grid gap-6 border-t border-slate-200 pt-8 md:grid-cols-2 lg:gap-16">
+          <div>
+            <h3 className="text-xl font-bold">What the team shares</h3>
+            <p className="mt-2 leading-relaxed text-slate-600">Upload a file to a FlatCrate to share it with current and future members. The service settings above don’t change who can upload files. Opening a local folder does not upload it. Attaching a document to a model request is a separate step.</p>
+          </div>
+          <div>
+            <h3 className="text-xl font-bold">What stays private</h3>
+            <p className="mt-2 leading-relaxed text-slate-600">Teammates do not get your sessions or sign-in. Switching teams changes the available files and tools, not your assigned models. <strong>Personal</strong> does not inherit team tools. This separation does not isolate local project folders.</p>
+          </div>
         </div>
       </Section>
 
-      <Section id="simulator" variant="soft" eyebrow="Interactive example" title="What happens when someone asks to send an email?"
-        lede="Try a request and change the access settings. Choose Compare two bids to test a private model outage or a weekly limit. This example runs in your browser. It never sends a message, contacts a service or changes real permissions.">
+      <Section id="services" eyebrow="Account connections" title="Six services, each with its own permissions"
+        lede="Administrators enable services and register OAuth apps where needed. Members authorize their own accounts, not a team login. Availability depends on the connection type, provider plan, permissions and tools offered. No local MCP setup is required for these connections.">
+        <dl className="divide-y divide-slate-200 border-y border-slate-200">
+          {services.map(([name, auth, detail]) => (
+            <div key={name} className="grid gap-2 py-5 sm:grid-cols-[1fr_2fr] sm:gap-8">
+              <dt className="text-lg font-semibold">{name}<span className="mt-1 block text-sm font-medium text-sky-800">{auth}</span></dt>
+              <dd className="leading-relaxed text-slate-600">{detail}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="mt-7 grid gap-6 text-sm leading-relaxed text-slate-700 md:grid-cols-2">
+          <p><strong>Review the account scope.</strong> A FlatCrate controls which operations are allowed, not which records the account can see. Restrict access at the provider too. Tool results can become model context.</p>
+          <p><strong>Review each change.</strong> Supported writes for these six services need separate approval in the Portal. A local app prompt is not that approval. Permitted reads can run immediately. Other connectors, including mailbox and company MCP servers, can act directly.</p>
+        </div>
+        <a href={`${docs}/mcp/public/README.md#managed-service-capabilities`} className="mt-6 inline-flex items-center gap-1 text-sm font-semibold text-sky-800 underline underline-offset-4">Service capabilities and exceptions <ArrowUpRight size={16} aria-hidden="true" /></a>
+      </Section>
+
+      <Section id="simulator" variant="soft" eyebrow="Interactive example" title="Can I read an issue without changing it?"
+        lede="Try reading a Jira issue and posting a comment with the same FlatCrate settings. Then disconnect the member’s account. This example runs in your browser without contacting a service or changing real permissions.">
         <PolicyDemo />
-        <h3 className="mt-12 text-2xl font-bold tracking-tight">What administrators can control in the preview</h3>
+        <h3 className="mt-12 text-2xl font-bold tracking-tight">Controls in the Portal</h3>
         <div className="mt-6 grid gap-x-9 gap-y-8 md:grid-cols-2 lg:grid-cols-3">
           {controls.map(({ icon: Icon, label, body }) => (
             <article key={label} className="border-t border-slate-300 pt-5">
@@ -126,13 +200,13 @@ export default function GatewayPage() {
         </div>
       </Section>
 
-      <Section id="data" variant="dark" eyebrow="Architecture / Development preview" title="Where does the request go?"
+      <Section id="data" variant="dark" eyebrow="Architecture" title="Where does the request go?"
         lede="The Portal checks the device key and the user’s current permissions. What happens next depends on whether the app needs an answer, a company tool or a file.">
         <div className="divide-y divide-white/20 border-y border-white/20">
           {[
             ["Model request", "Selected inference endpoint", "The Portal checks the app assignment, OpenClaw model policy, token allowance and capacity. It streams the answer from the approved provider without starting another agent session. If a private SGLang endpoint is unavailable, the request stops. It does not switch to a hosted provider."],
-            ["Tool request", "Assigned company service", "The Model Context Protocol (MCP) connects the app to tools. A permitted read can return a Jira issue. A connector that requires approval can hold a proposed action for a person to review."],
-            ["File request", "Personal or shared workspace", "The Portal checks workspace membership before listing or retrieving files. Uploads are visible to workspace members. Attaching a file in FlatCoworker adds its content to the model request."],
+            ["Tool request", "Assigned company service", "The Portal checks the selected FlatCrate, service mode and member’s access. For supported changes to the six services above, it holds the proposal until approval and rechecks access before dispatch."],
+            ["File request", "Personal or shared workspace", "The Portal checks workspace membership before listing or retrieving files. Uploads to a FlatCrate are visible to its members. Attaching a file in FlatCoworker adds its content to the model request."],
           ].map(([route, target, body]) => (
             <div key={route} className="grid gap-3 py-6 lg:grid-cols-[1fr_1.2fr] lg:gap-10">
               <h3 className="flex flex-wrap items-center gap-2 self-start font-semibold"><span className="text-sky-200">{route}</span><ArrowRight size={16} aria-hidden="true" />{target}</h3>
@@ -152,13 +226,13 @@ export default function GatewayPage() {
         </div>
         <div className="mt-7 flex flex-wrap gap-5 text-sm font-semibold text-sky-200">
           {[["ARCHITECTURE", "Architecture notes"], ["CONTRACT", "API contract"]].map(([file, label]) => (
-            <a key={file} className="inline-flex items-center gap-1 hover:underline" href={`${GITHUB_URL}/blob/main/flatcode/${file}.md`}>{label}<ArrowUpRight size={16} aria-hidden="true" /></a>
+            <a key={file} className="inline-flex items-center gap-1 hover:underline" href={`${docs}/flatcode/${file}.md`}>{label}<ArrowUpRight size={16} aria-hidden="true" /></a>
           ))}
         </div>
       </Section>
 
       <Section id="roadmap" eyebrow="Roadmap / Not yet available" title="What we want to build next"
-        lede="These are proposed features, separate from the development preview. Scope and release dates are not set.">
+        lede="These proposals are not part of this release. Scope and dates are not set.">
         <ol className="grid gap-x-12 md:grid-cols-2">
           {roadmap.map(([label, body], i) => (
             <li key={label} className="flex gap-5 border-t border-slate-200 py-6">

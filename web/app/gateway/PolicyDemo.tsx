@@ -1,33 +1,33 @@
 "use client";
 
 import { useState } from "react";
-import { Ban, CheckCircle2, CircleDashed, Clock3, FileSpreadsheet, FolderLock, ListChecks, Mail, RotateCcw } from "lucide-react";
+import { Ban, CheckCircle2, CircleDashed, Clock3, FileSpreadsheet, FolderLock, ListChecks, MessageSquare, RotateCcw } from "lucide-react";
 
 const requests = [
   {
     icon: FileSpreadsheet, label: "Compare two bids", client: "FlatCoworker", route: "Model",
-    question: "Which Oak Hall costs are missing from Bid A?",
+    question: "Which costs are missing from Bid A?",
     permission: "Document review assigned", enabled: true,
     blocked: "This model is not assigned. The Portal stops the request before it reaches inference.",
     result: "The private Document review model receives the question and the two attached bid sheets. Other workspace files stay out of the request.",
   },
   {
     icon: ListChecks, label: "Read a Jira issue", client: "FlatCode", route: "MCP tool",
-    question: "What are the acceptance criteria for issue APP-42?",
-    permission: "Jira issue lookup allowed", enabled: true,
-    blocked: "The read tool is unavailable. No request goes to Jira.",
-    result: "The Portal uses the assigned Jira connection to look up the issue. The extension gets the tool result, not the Jira token.",
+    question: "What are the acceptance criteria for the sample issue?",
+    permission: "Jira reads allowed", enabled: true,
+    blocked: "Jira is off in Estimating. No request goes to Jira.",
+    result: "The member’s Jira connection can look up the issue. The extension gets the result, not the Jira token.",
   },
   {
-    icon: Mail, label: "Email a supplier", client: "FlatCoworker", route: "MCP tool",
-    question: "Send the supplier a request for a revised rental price.",
-    permission: "Mail tool assigned", enabled: true, review: true,
-    blocked: "This user cannot use the mail tool. There is no message to approve.",
-    result: "This connector requires review. The Portal holds the proposed message for an authorized reviewer. Nothing has been sent.",
+    icon: MessageSquare, label: "Post a Jira comment", client: "FlatCode", route: "MCP tool",
+    question: "Add a comment asking for the missing rental price.",
+    permission: "Jira writes allowed", enabled: true, review: true,
+    blocked: "Posting a comment needs Read and write in Estimating. Read only permits a lookup, not a change.",
+    result: "Posting requires a separate Portal approval. Review the destination and comment in Approvals. Nothing has been sent to Jira.",
   },
   {
     icon: FolderLock, label: "Open Contracts", client: "FlatCoworker", route: "Workspace",
-    question: "Show the files in the Contracts workspace.",
+    question: "Show the files in the Contracts FlatCrate.",
     permission: "Contracts membership", enabled: false,
     blocked: "Membership in Estimating does not include Contracts. The Portal returns no file names or contents.",
     result: "The user can browse Contracts. Listing a folder does not attach its documents to a model request.",
@@ -43,13 +43,16 @@ const modelChecks = [
 export function PolicyDemo() {
   const [index, setIndex] = useState(2);
   const [active, setActive] = useState(true);
+  const [jira, setJira] = useState("Read only");
+  const [connected, setConnected] = useState(true);
   const [permissions, setPermissions] = useState(() => requests.map(request => request.enabled));
   const [checks, setChecks] = useState(() => modelChecks.map(() => true));
   const request = requests[index];
   const isModel = request.route === "Model";
-  const permitted = active && permissions[index];
+  const isJira = request.route === "MCP tool";
+  const permitted = active && (isJira ? jira === "Read and write" || (jira === "Read only" && !request.review) : permissions[index]);
   const failedCheck = isModel ? checks.indexOf(false) : -1;
-  const allowed = permitted && failedCheck === -1;
+  const allowed = permitted && (!isJira || connected) && failedCheck === -1;
   const review = allowed && request.review;
   const status = !allowed ? "Blocked" : review ? "Awaiting approval" : "Allowed";
   const Icon = !allowed ? Ban : review ? Clock3 : CheckCircle2;
@@ -61,6 +64,8 @@ export function PolicyDemo() {
         <button type="button" className="inline-flex cursor-pointer items-center gap-2 rounded text-sky-200 hover:text-white" onClick={() => {
           setIndex(2);
           setActive(true);
+          setJira("Read only");
+          setConnected(true);
           setPermissions(requests.map(item => item.enabled));
           setChecks(modelChecks.map(() => true));
         }}><RotateCcw size={15} aria-hidden="true" /> Reset example</button>
@@ -83,10 +88,20 @@ export function PolicyDemo() {
             <label className="flex cursor-pointer items-center gap-2.5">
               <input type="checkbox" className="size-4 accent-sky-700" checked={active} onChange={event => setActive(event.target.checked)} />Device key active
             </label>
-            <label className="flex cursor-pointer items-center gap-2.5">
+            {isJira ? <label className="grid gap-2">
+              Atlassian Cloud in Estimating
+              <select className="rounded-lg border border-slate-300 bg-white p-2" value={jira} onChange={event => setJira(event.target.value)}>
+                <option>Off</option>
+                <option>Read only</option>
+                <option>Read and write</option>
+              </select>
+            </label> : <label className="flex cursor-pointer items-center gap-2.5">
               <input type="checkbox" className="size-4 accent-sky-700" checked={permissions[index]}
                 onChange={() => setPermissions(values => values.map((value, i) => i === index ? !value : value))} />{request.permission}
-            </label>
+            </label>}
+            {isJira && <label className="flex cursor-pointer items-center gap-2.5">
+              <input type="checkbox" className="size-4 shrink-0 accent-sky-700" checked={connected} onChange={event => setConnected(event.target.checked)} />Member’s Atlassian account connected
+            </label>}
             {isModel && modelChecks.map(({ label }, i) => (
               <label key={label} className="flex cursor-pointer items-center gap-2.5">
                 <input type="checkbox" className="size-4 shrink-0 accent-sky-700" checked={checks[i]}
@@ -107,6 +122,10 @@ export function PolicyDemo() {
               {!active ? <CircleDashed size={18} aria-hidden="true" /> : permitted ? <CheckCircle2 size={18} aria-hidden="true" className="text-emerald-700" /> : <Ban size={18} aria-hidden="true" className="text-rose-700" />}
               {!active ? "Permission check skipped" : permitted ? request.permission : "Required permission missing"}
             </li>
+            {isJira && permitted && <li className="flex items-center gap-3">
+              {connected ? <CheckCircle2 size={18} aria-hidden="true" className="text-emerald-700" /> : <Ban size={18} aria-hidden="true" className="text-rose-700" />}
+              {connected ? "Member’s account available" : "Member’s account disconnected"}
+            </li>}
             {isModel && permitted && <li className="flex items-center gap-3">
               {allowed ? <CheckCircle2 size={18} aria-hidden="true" className="shrink-0 text-emerald-700" /> : <Ban size={18} aria-hidden="true" className="shrink-0 text-rose-700" />}
               {allowed ? "Agent policy, private model and budget checked" : `Failed check: ${modelChecks[failedCheck].label}`}
@@ -114,7 +133,7 @@ export function PolicyDemo() {
           </ol>
           <div className={`rounded-xl border-l-4 p-4 ${!allowed ? "border-rose-600 bg-rose-50 text-rose-950" : review ? "border-amber-500 bg-amber-50 text-amber-950" : "border-emerald-600 bg-emerald-50 text-emerald-950"}`}>
             <strong className="flex items-center gap-2"><Icon size={19} aria-hidden="true" />{status}</strong>
-            <p className="mt-1.5 text-sm leading-relaxed">{!active ? "The Portal rejects this device before it can reach a model, a tool or a workspace. Other devices keep their own keys." : !permitted ? request.blocked : failedCheck >= 0 ? modelChecks[failedCheck].blocked : request.result}</p>
+            <p className="mt-1.5 text-sm leading-relaxed">{!active ? "The Portal rejects this device before it can reach a model, a tool or a workspace. Other devices keep their own keys." : !permitted ? request.blocked : isJira && !connected ? "Team permission alone is not enough. Connect your own Atlassian account under Personal connections in the Portal." : failedCheck >= 0 ? modelChecks[failedCheck].blocked : request.result}</p>
           </div>
         </div>
       </div>

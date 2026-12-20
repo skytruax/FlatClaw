@@ -1,14 +1,24 @@
-import { answer, busy, chips, el, modelLabel, node, question, showFiles, showSession, showSpaces } from './view.js';
+import { answer, busy, chips, connectionInfo, el, node, question, showFiles, showSession, showSpaces } from './view.js';
+import { workbench } from './workbench.js';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 
-const bridge = window.coworker;
 const selected = new Map();
 let session, space, spaces = [], folder = '', files = [];
 let generation = 0, listing = 0, sending = false, uploading = false, stopping = false;
+let streaming, active;
 
-async function call(name, ...args) {
-  const result = await bridge[name](...args);
-  if (result.error) throw Object.assign(new Error(result.error), { updateKey: result.updateKey });
-  return result.value;
+async function call(action, ...args) {
+  try {
+    if (action === 'upload') {
+      const [space, path, bytes] = args;
+      return await invoke('upload', bytes, { headers: { 'x-space': space, 'x-connection': session.connection, 'x-file': encodeURIComponent(path) } });
+    }
+    return await invoke('workspace', { action, args, connection: session?.connection ?? null });
+  } catch (error) {
+    if (error === 'provider_key') throw Object.assign(new Error('Check your provider API key and model access.'), { updateKey: true });
+    throw new Error(String(error));
+  }
 }
 
 function notice(text, updateKey = false) {
@@ -16,6 +26,25 @@ function notice(text, updateKey = false) {
   el('edit-key').hidden = !updateKey;
   el('banner').hidden = !text;
 }
+
+const theme = el('theme');
+async function appearance(value) {
+  theme.disabled = el('setup-theme').disabled = true;
+  try {
+    theme.value = await call('appearance', value);
+    document.getElementById('dark-theme').media = {system:'(prefers-color-scheme: dark)',light:'not all',dark:'all'}[theme.value];
+    el('theme-label').textContent = theme.selectedOptions[0].textContent;
+  } catch (error) {
+    theme.value = el('theme-label').textContent.toLowerCase();
+    notice(`Could not update appearance. ${error.message}`);
+  } finally {
+    el('setup-theme').value = theme.value;
+    theme.disabled = el('setup-theme').disabled = false;
+  }
+}
+theme.onchange = () => appearance(theme.value);
+el('setup-theme').onchange = () => appearance(el('setup-theme').value);
+void appearance();
 
 const popup = el('popup');
 function ask(title, details, action) {
@@ -39,14 +68,41 @@ el('banner').querySelector('[data-icon="close"]').onclick = () => notice('');
 function resetChat() {
   selected.clear();
   el('thread').replaceChildren();
+  el('undo-edit').hidden = true;
   el('attached').replaceChildren();
   el('prompt').value = '';
+  el('prompt').replaceWith(el('prompt'));
   el('empty').hidden = false;
   el('title').textContent = 'New chat';
   notice('');
 }
 
+const desk = workbench({
+  call, ask, notice, reset: resetChat,
+  connection: () => session,
+  update: value => { session = value; },
+  key: () => configure(session.provider, true),
+  locked: () => sending || uploading,
+  snapshot: () => ({ text: el('prompt').value, files: [...selected.values()] }),
+  restore(draft) {
+    el('prompt').value = draft?.text || '';
+    for (const file of draft?.files || []) selected.set(file.path, file);
+    draw();
+  },
+  activateSpace(next) {
+    space = next;
+    showSpaces(spaces, space);
+    void list('');
+  },
+  attach({ name, text }) {
+    if (selected.has(name)) return notice('Remove the earlier attachment before replacing it.');
+    const file = new File([text], name, { type: 'text/plain' });
+    choose({ file, name, path: name, size: file.size });
+  },
+});
+
 function signOut(reason) {
+  streaming = null;
   generation++;
   listing++;
   session = space = null;
@@ -56,238 +112,333 @@ function signOut(reason) {
   busy(false);
   popup.close('cancel');
   resetChat();
-  for (const id of ['space', 'space-name', 'space-kind', 'folder', 'files', 'user', 'company', 'avatar', 'count', 'model', 'model-name', 'details']) {
+  desk.stop();
+  for (const id of ['space', 'space-name', 'space-kind', 'folder', 'files', 'user', 'company', 'avatar', 'count', 'details']) {
     el(id).replaceChildren();
   }
   el('picker').value = el('key').value = el('address').value = '';
+  el('prompt').readOnly = false;
   el('folder').title = '';
   el('up').hidden = true;
   el('desk').className = 'blank';
   el('current-provider').textContent = 'Choose provider';
   el('empty-help').textContent = 'Start with a question, a draft or a few notes.';
   el('privacy').textContent = 'Your draft stays here until you connect and press Send.';
-  el('other-providers').hidden = true;
-  el('more-providers').setAttribute('aria-expanded', 'false');
   pick('flatclaw');
   el('login-message').textContent = reason;
 }
 
-bridge.onChange(data => {
+const listening = listen('coworker:change', ({payload: data}) => {
+  if (data.closeRequested) {
+    if (!desk.dirty) void call('quit');
+    else if (!popup.open) void ask('Close without saving?', 'Your unsaved document edits will be lost.', 'Discard edits').then(ok => { if (ok) return call('quit'); });
+    return;
+  }
   if (data.signedOut) {
     signOut(data.reason);
     if (data.reason && !el('welcome').open) el('welcome').showModal();
     return;
   }
+  if (data.credentialWarning) {
+    if (!el('welcome').open) configure();
+    const message = el('login-message');
+    message.textContent = [message.textContent, data.credentialWarning].filter(Boolean).join(' ');
+    return;
+  }
   if (!session) return;
+  if (data.removedSpaces && !session.direct) {
+    if (data.connection !== session.connection) return;
+    const removed = data.removedSpaces;
+    spaces = spaces.filter(item => !removed.includes(item.id));
+    desk.removeSpaces(removed);
+    if (removed.includes(space?.id)) {
+      listing++;
+      popup.close('cancel');
+      el('details').replaceChildren();
+      space = null;
+      files = [];
+      folder = '';
+      el('files').replaceChildren();
+      el('folder').title = '';
+      el('folder').textContent = 'Workspace files';
+      el('up').hidden = true;
+      notice('This workspace is no longer assigned. Choose another project.');
+    }
+    showSpaces(spaces, space);
+    return;
+  }
+  if (session.direct || data.review || data.reviewed) desk.event(data);
+  if (data.chunk && streaming) {
+    const messages = el('messages');
+    const follow = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 80;
+    if (streaming.classList.contains('pending')) {
+      streaming.className = 'stream';
+      streaming.textContent = '';
+    }
+    streaming.append(document.createTextNode(data.chunk));
+    if (follow) scroll();
+  }
   if (data.session) {
-    session = data.session;
-    showSession(session);
-    notice(session.notice || 'Your company updated your models or connections.');
+    if (session.direct || data.session.connection !== session.connection || data.session.space !== space?.id) return;
+    if (el('panel').classList.contains('model-panel')) el('panel').close();
+    desk.applyPolicy(data.session);
   } else if (data.notice) notice(data.notice);
 });
 
+let connection = 'flatclaw';
 function pick(provider, updating = false) {
+  connection = provider;
   const managed = provider === 'flatclaw', custom = provider === 'custom';
-  el('provider').value = provider;
-  const name = custom ? 'your provider' : el('provider').selectedOptions[0].text;
-  el('provider-field').hidden = updating || provider === 'synthetic';
+  el('gateway-route').setAttribute('aria-pressed', String(managed));
+  el('personal-route').setAttribute('aria-pressed', String(!managed));
+  el('routes').hidden = el('offline').hidden = updating;
+  if (!managed) el('provider').value = provider;
+  const name = managed ? 'FlatClaw' : custom ? 'your provider' : el('provider').selectedOptions[0].text;
+  el('provider-field').hidden = managed || updating;
   el('recover').hidden = true;
   el('connect-title').textContent = updating ? 'Update API key' : `Connect to ${name}`;
   el('key').value = el('address').value = el('login-message').textContent = '';
+  el('key').replaceWith(el('key'));
   el('key').required = !custom;
   el('remember').checked = updating && session.remembered;
   el('address-field').hidden = el('address').disabled = updating || (!managed && !custom);
-  el('address-label').textContent = managed ? 'FlatClaw Portal address' : 'API base URL';
+  el('address-label').textContent = managed ? 'Gateway address' : 'API base URL';
   el('address').placeholder = managed ? 'https://flatclaw.example' : 'https://provider.example/v1';
   el('model-field').hidden = el('model-id').disabled = managed || updating;
   el('model-field').open = custom;
   el('model-id').value = provider === 'synthetic' ? 'syn:large:text' : provider === 'openai' ? 'gpt-4o-mini' : '';
-  el('key-label').textContent = managed ? 'Device key' : custom ? 'API key (if required)' : `${name} API key`;
-  el('key').placeholder = managed ? 'Paste your device key' : 'Paste your key here';
-  el('sign-in').textContent = updating ? 'Update key' : managed ? 'Connect to FlatClaw' : 'Start chatting';
-  el('provider-help').textContent = updating ? `Change the key for ${session.company}. Your draft and files stay here. Nothing will be resent automatically.`
-    : managed ? 'Use the Portal address and device key from your administrator for shared workspaces and tools.'
+  el('key-label').textContent = managed ? 'Device token' : custom ? 'API key (if required)' : `${name} API key`;
+  el('key').placeholder = managed ? 'Paste your device token' : 'Paste your key here';
+  el('sign-in').textContent = updating ? 'Update key' : managed ? 'Connect to Gateway' : 'Start chatting';
+  el('provider-help').textContent = updating ? `Change the key for ${session.company}. Updating clears drafts and attachments. A different key opens a separate history. Nothing is resent automatically.`
+    : managed ? 'First time? In Portal, open FlatCrates to connect your accounts and choose New key for this device. Enter your Portal address and device token here. Already connected? Your teams and tools follow you.'
     : `Your messages and attachments go directly to ${name} when you send. Your API plan applies.`;
 }
-function configure(provider = 'synthetic', updating = false) {
+function configure(provider = 'flatclaw', updating = false) {
   pick(provider, updating);
-  el('welcome').showModal();
+  if (!el('welcome').open) el('welcome').showModal();
   el(!updating && (provider === 'custom' || provider === 'flatclaw') ? 'address' : 'key').focus();
 }
 for (const button of document.querySelectorAll('[data-provider]')) button.onclick = () => configure(button.dataset.provider);
-el('more-providers').onclick = () => {
-  el('other-providers').hidden = !el('other-providers').hidden;
-  el('more-providers').setAttribute('aria-expanded', String(!el('other-providers').hidden));
-};
+el('gateway-route').onclick = () => { if (connection !== 'flatclaw') configure('flatclaw'); };
+el('personal-route').onclick = () => { if (connection === 'flatclaw') configure(el('provider').value); };
 el('edit-key').onclick = () => configure(session.provider, true);
-el('provider').onchange = () => {
-  pick(el('provider').value);
-  el('provider-field').hidden = false;
-};
+el('provider').onchange = () => pick(el('provider').value);
 el('address').oninput = () => { el('key').value = ''; };
-el('cancel').onclick = () => el('welcome').close();
+el('cancel').onclick = el('offline').onclick = () => el('welcome').close();
 el('welcome').oncancel = event => { if (el('sign-in').disabled) event.preventDefault(); };
-el('welcome').onclose = () => { el('key').value = ''; };
+el('welcome').onclose = () => { el('key').value = el('address').value = ''; };
 
 async function login(restore) {
-  const controls = ['sign-in', 'switch', 'cancel', 'provider', 'retry', 'forget'].map(el).concat([...el('providers').querySelectorAll('button')]);
+  const started = generation;
+  const controls = ['sign-in', 'switch', 'cancel', 'provider', 'retry', 'forget', 'offline', 'personal-route', 'gateway-route'].map(el).concat([...el('providers').querySelectorAll('button')]);
   for (const control of controls) control.disabled = true;
   el('recover').hidden = true;
   el('login-message').textContent = 'Connecting...';
   const remember = restore || el('remember').checked;
   try {
     const updating = !restore && session?.direct;
+    const managed = !restore && !updating && connection === 'flatclaw';
+    if (managed && (desk.dirty || desk.hasDrafts || selected.size || el('prompt').value) &&
+        !await ask('Leave the local workspace?', 'Connecting to a managed account will close local files and clear unsent attachments, drafts and unsaved changes. No files will be transferred.', 'Connect and clear')) {
+      el('login-message').textContent = '';
+      return;
+    }
     const pending = restore ? call('resume') : updating ? call('updateKey', el('key').value, remember) : call('connect', {
-      provider: el('provider').value, address: el('address').value, model: el('model-id').value,
+      provider: connection, address: el('address').value, model: el('model-id').value,
       key: el('key').value, remember,
     });
     el('key').value = '';
     session = await pending;
     el('login-message').textContent = '';
-    if (!session) return el('prompt').focus();
+    if (!session) return configure();
     generation++;
     el('welcome').close();
     el('desk').className = session.direct ? 'direct' : '';
-    el('sidebar').hidden = false;
+    showSidebar(true);
     el('current-provider').textContent = session.direct ? session.company : 'Switch provider';
     el('empty-help').textContent = session.direct ? 'Write here, paste your notes or drop in a text file.' : 'Ask a question or choose files from your workspace.';
-    el('privacy').textContent = session.direct ? `Messages and attachments go directly to ${session.company}.` : 'Only files you attach are sent to the model.';
     el('browse').textContent = session.direct ? 'browse to attach' : 'browse to upload';
-    el('attach').title = session.direct ? 'Attach up to five text, CSV, TSV, JSON or Markdown files (256 KB each)' : 'Attach workspace files';
-    el('picker').accept = session.direct ? '.txt,.csv,.tsv,.md,.json' : '';
-    showSession(session);
+    el('attach').title = session.direct ? 'Attach text files (256 KB each) or images (4 MB total) for supported models' : 'Attach workspace files';
+    el('picker').accept = '';
     notice([session.notice, remember && !session.remembered && 'Could not save this key securely. It is only kept until you quit.'].filter(Boolean).join(' '));
-    if (session.direct) draw();
-    else await refresh();
+    if (session.direct) {
+      if (updating) resetChat();
+      await desk.start(session, updating);
+      draw();
+    } else {
+      resetChat();
+      desk.stop();
+      showSpaces([], null);
+      session.models = [];
+      session.services = [];
+      session.model = null;
+      showSession(session);
+      notice([session.notice, remember && !session.remembered && 'Your token will only be kept until you quit.'].filter(Boolean).join(' '));
+      el('privacy').textContent = 'Uploads go to the workspace. Attach files to share them with the model.';
+      await refresh();
+    }
     el('prompt').focus();
   } catch (e) {
+    // A revoked login already reset the view and may have reported a keychain warning.
+    if (started !== generation && !session) return;
     if (!el('welcome').open) configure('flatclaw');
     el('recover').hidden = !restore;
-    el('login-message').textContent = `${e.message} You can choose another provider above.`;
+    el('login-message').textContent = e.message;
   } finally { for (const control of controls) control.disabled = false; }
 }
 el('connect').onsubmit = event => { event.preventDefault(); void login(false); };
 el('retry').onclick = () => login(true);
 el('forget').onclick = () => call('disconnect');
 el('switch').onclick = async () => {
-  const previous = session?.provider;
   if (session) {
-    if (!await ask('Switch provider?', 'This clears the chat, draft and attachments and forgets the current key. Nothing will be transferred.', 'Switch provider')) return;
+    if (!await ask('Switch provider?', `${desk.dirty ? 'Unsaved editor changes will be lost. ' : ''}This forgets the current key and clears all in-memory sessions, drafts and attachments. Encrypted personal sessions remain on this device. Nothing is transferred.`, 'Switch provider')) return;
     await call('disconnect');
   }
-  configure(previous || 'flatclaw');
-  el('provider-field').hidden = false;
+  if (!el('welcome').open) configure();
 };
 el('account').onclick = async () => {
   const storage = session.remembered ? 'Your key is protected by your system keychain.' : 'This key is in memory only.';
-  if (await ask('Connection', `${session.user}\n${session.address}\n\n${storage}\n\nDisconnecting clears this chat and forgets the key on this device.`, 'Disconnect')) {
+  if (await ask('Connection', `${session.user}\n${session.address}\n\n${storage}\n\nDisconnecting clears all workspace sessions and drafts and forgets the key on this device.`, 'Disconnect')) {
     await call('disconnect');
   }
 };
-el('connections').onclick = () => {
-  const names = session.services.map(name => name.replace(/[-_]/g, ' ')).join('\n');
-  ask('Company connections', names ? `${names}\n\nYou will be asked before each tool request. Review pending actions in FlatClaw at ${session.address}/me/approvals.`
-    : 'No company connections are assigned. Your administrator can add connections in FlatClaw.');
+el('connections').onclick = async () => {
+  if (!session || session.direct || sending || desk.navigating) return;
+  // Only use the origin validated by the native Gateway client. Keep Portal in
+  // the user's browser; the desktop never opens a provider login or passes a key.
+  const setup = new URL('/me/flatcrates', session.address).href;
+  const closed = ask(space ? `Connections for ${space.name}` : 'Company connections',
+    `${connectionInfo(session)}\n\nIf a service is missing or needs authorization, connect it in Portal, then refresh your projects here. You do not need a new device key.\n\n${setup}\n\nReview pending actions at ${session.address}/me/approvals.`);
+  const copy = node('button', 'primary', 'Copy setup link');
+  copy.id = 'copy-setup';
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(setup);
+      copy.textContent = 'Copied';
+    } catch {
+      copy.textContent = 'Select the link above to copy';
+    }
+  };
+  el('buttons').append(copy);
+  await closed;
+  copy.remove();
+  if (!popup.open) el('details').replaceChildren();
 };
 
 function draw() {
-  if (!session?.direct) showFiles(folder, files, selected, choose, save);
+  if (session && !session.direct) showFiles(folder, files, selected, choose, save);
   el('attached').replaceChildren(...chips([...selected.values()], choose));
 }
 
 function choose(file) {
+  if (session && !session.direct && (!space || file.space !== space.id || file.connection !== session.connection)) return;
   if (file.directory) return list(file.path);
   if (sending) return;
   if (selected.has(file.path)) selected.delete(file.path);
   else {
-    if (session.direct && !/\.(csv|txt|tsv|md|json)$/i.test(file.name)) return notice('Attach a TXT, CSV, TSV, JSON or Markdown file, or paste the text into chat.');
     const image = /\.(png|webp|jpe?g|gif)$/i.test(file.name);
-    if (!image && !/\.(csv|txt|tsv|md|json)$/i.test(file.name)) return notice('This file can be stored here. To use it in chat, export it as CSV or plain text.');
-    if (image && !session.models.find(m => m.id === el('model').value)?.images) return notice('Choose an image-capable model to attach pictures.');
+    if (session && !session.direct && !image && !/\.(csv|txt|tsv|md|json)$/i.test(file.name)) return notice('This file can be stored here. To use it in chat, export it as CSV or plain text.');
+    if (session && image && !session.models.find(m => m.id === session.model)?.images) return notice('Choose an image-capable model to attach pictures.');
     if (file.size > (image ? 4 * 1024 * 1024 : 256 * 1024)) return notice('Attach text up to 256 KB per file or images up to 4 MB in total.');
     if (selected.size === 5) return notice('Attach up to five files at once.');
     selected.set(file.path, file);
   }
   draw();
+  desk.renderSessions();
   el('prompt').focus();
 }
 
 async function save(file) {
+  if (!space || file.space !== space.id || file.connection !== session.connection || sending || desk.navigating) return;
   if (file.size > 50 * 1024 * 1024) return notice('This preview can save copies up to 50 MB. Download larger files in FlatClaw.');
   try { if (await call('save', space.id, file.path)) notice('Saved a copy on this device.'); }
   catch (e) { notice(e.message); }
 }
 
 async function list(path) {
+  if (!space) return;
+  const target = space.id;
   const ticket = ++listing;
   files = [];
   folder = path;
   draw();
   el('files').replaceChildren(node('p', 'hint', 'Loading files...'));
   try {
-    const result = await call('files', space.id, path);
-    if (ticket !== listing) return;
-    files = result.sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+    const result = await call('files', target, path);
+    if (ticket !== listing || target !== space?.id) return;
+    files = result.map(file => ({ ...file, space: target, connection: session.connection }))
+      .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name, undefined, { numeric: true }));
     draw();
   } catch (e) {
-    if (ticket === listing) el('files').replaceChildren(node('p', 'hint', `${e.message} Refresh to retry.`));
+    if (ticket === listing && target === space?.id) el('files').replaceChildren(node('p', 'hint', `${e.message} Refresh to retry.`));
   }
 }
 
-async function refresh() {
-  const ticket = ++listing;
+function refresh() {
+  if (!session || session.direct) return;
+  return desk.navigate(refreshSpaces);
+}
+
+async function refreshSpaces() {
+  const current = generation, previous = space;
+  listing++;
   try {
     const result = await call('spaces');
-    if (ticket !== listing) return;
-    spaces = result;
-    const current = spaces.find(item => item.id === space?.id);
-    if (space && !current) {
-      await call('clear');
-      resetChat();
+    if (current !== generation) return;
+    const names = new Map();
+    spaces = result.map(item => {
+      const count = (names.get(item.name) || 0) + 1;
+      names.set(item.name, count);
+      return count > 1 ? { ...item, name: `${item.name} (${count})` } : item;
+    });
+    if (space && !spaces.some(item => item.id === space.id)) {
+      desk.removeSpaces([space.id]);
+      space = null;
+      files = [];
       folder = '';
-      notice('This workspace is no longer assigned.');
+      notice('This workspace is no longer assigned. Choose another project.');
     }
-    space = current || spaces.find(s => s.id !== 'personal') || spaces[0];
+    // Never load a team's files or policy simply because it was listed first.
+    const active = spaces.find(item => item.id === space?.id)
+      || (previous?.kind === 'flatcrate' ? null : spaces.find(s => s.id === 'personal'));
+    await desk.spaces(spaces, active);
+    if (current !== generation) return;
+    if (active && active.id === previous?.id && space?.id === active.id) {
+      space = active;
+      void list(folder);
+    }
     showSpaces(spaces, space);
-    if (space) await list(folder);
-    else el('files').textContent = 'No workspaces assigned.';
+    if (!space) el('files').textContent = spaces.length ? 'Choose an assigned project.' : 'No workspaces assigned.';
   } catch (e) {
-    if (ticket === listing) notice(`${e.message} Refresh to retry.`);
+    if (current === generation) notice(`${e.message} Refresh to retry.`);
   }
 }
 
-async function startOver() {
-  if ((el('thread').childElementCount || el('prompt').value || selected.size) &&
-      !await ask('Clear this chat?', 'Messages and drafts are not saved. Original files stay where they are.', 'Clear chat')) return false;
-  await call('clear');
-  resetChat();
-  draw();
-  el('prompt').focus();
-  return true;
+function showSidebar(visible) {
+  el('sidebar').hidden = !visible;
+  el('toggle').setAttribute('aria-expanded', String(visible));
 }
-el('new').onclick = startOver;
-el('toggle').onclick = () => { el('sidebar').hidden = !el('sidebar').hidden; };
-el('refresh').onclick = refresh;
+el('new').onclick = () => desk.newSession().catch(e => notice(e.message));
+el('toggle').onclick = () => showSidebar(el('sidebar').hidden);
+el('refresh').onclick = () => refresh();
 el('up').onclick = () => list(folder.split('/').slice(0, -1).join('/'));
 el('space').onchange = async () => {
-  const next = spaces.find(s => s.id === el('space').value);
-  if (await startOver()) {
-    space = next;
-    showSpaces(spaces, space);
-    await list('');
-  } else if (space) el('space').value = space.id;
+  const target = el('space').value;
+  el('space').value = space?.id ?? '';
+  try { await desk.switchProject(target); }
+  catch (error) { notice(error.message); }
 };
-el('model').onchange = modelLabel;
 el('attach').onclick = () => {
-  if (session?.direct) return el('picker').click();
-  el('sidebar').hidden = false;
-  notice('Select files on the left: TXT, CSV, TSV, JSON, MD or pictures on supported models. Use New chat to clear attached context.');
+  if (!session || session.direct) return el('picker').click();
+  showSidebar(true);
+  notice('Select files on the left: TXT, CSV, TSV, JSON, MD or pictures on supported models. Start a new session for a separate conversation.');
   el('files').querySelector('button')?.focus();
 };
 
 async function upload(batch) {
-  if (!session || !batch.length || popup.open || uploading || sending) return;
-  if (session.direct) {
+  if (!batch.length || popup.open || uploading || sending || desk.navigating) return;
+  if (!session || session.direct) {
     for (const file of batch) {
       if (selected.has(file.name)) return notice('That file name is already attached. Remove it or rename the other file.');
       choose({ path: file.name, name: file.name, size: file.size, file });
@@ -297,8 +448,9 @@ async function upload(batch) {
   if (!space) return;
   const current = generation, target = space, path = folder;
   const shared = target.id !== 'personal' ? 'Everyone in this shared workspace can see these files.' : 'These files will go to your personal workspace.';
-  const destination = [target.name, path].filter(Boolean).join(' / ');
+  const destination = [target.kind === 'flatcrate' ? `FlatCrate: ${target.name}` : target.name, path].filter(Boolean).join(' / ');
   if (!await ask(`Upload to ${destination}?`, `${batch.map(f => f.name).join('\n')}\n\n${shared} Nothing is attached to chat automatically.`, 'Upload')) return;
+  if (current !== generation || target.id !== space?.id || desk.navigating) return;
   uploading = true;
   let added = 0;
   try {
@@ -306,12 +458,14 @@ async function upload(batch) {
       if (file.size > 50 * 1024 * 1024) throw new Error('Choose files up to 50 MB each.');
       notice(`Uploading ${file.name}...`);
       const bytes = new Uint8Array(await file.arrayBuffer());
-      if (current !== generation) return;
+      if (current !== generation || target.id !== space?.id) return;
       await call('upload', target.id, path ? `${path}/${file.name}` : file.name, bytes);
       added++;
     }
-    notice(`Uploaded ${added} to ${destination}. Select files on the left to attach them.`);
-  } catch (e) { notice(`Uploaded ${added} of ${batch.length}. ${e.message}`); }
+    if (current === generation && target.id === space?.id) notice(`Uploaded ${added} to ${destination}. Select files on the left to attach them.`);
+  } catch (e) {
+    if (current === generation && target.id === space?.id) notice(`Uploaded ${added} of ${batch.length}. ${e.message}`);
+  }
   finally {
     if (current === generation) {
       uploading = false;
@@ -323,8 +477,8 @@ el('drop').onclick = () => { if ((session?.direct || space) && !uploading && !se
 el('picker').onchange = event => { void upload([...event.target.files]); event.target.value = ''; };
 window.ondragover = event => {
   event.preventDefault();
-  if (!(session?.direct || space) || !event.dataTransfer.types.includes('Files')) return;
-  el('sidebar').hidden = false;
+  if ((session && !(session.direct || space)) || !event.dataTransfer.types.includes('Files')) return;
+  showSidebar(true);
   el('desk').classList.add('dragging');
 };
 window.ondragleave = event => { if (!event.relatedTarget) el('desk').classList.remove('dragging'); };
@@ -342,18 +496,31 @@ el('prompt').onkeydown = event => {
 };
 el('composer').onsubmit = async event => {
   event.preventDefault();
+  if (desk.navigating || uploading) return;
+  if (desk.unavailable) return notice('Reopen the original folder before sending.');
   if (!session) {
     if (!el('switch').disabled) configure();
     return;
   }
-  if (sending) { stopping = true; return call('stop'); }
+  if (sending) { stopping = true; active?.abort(); return call('stop'); }
+  if (!session.direct && (!space || space.id !== session.space)) return notice('Choose an assigned project first.');
+  if (!session.model) return el('choose-model').click();
   const text = el('prompt').value.trim();
   if (!text) return el('prompt').focus();
   const current = generation;
   const attachments = [...selected.values()];
-  const input = { space: space?.id, model: el('model').value, text, paths: attachments.map(f => f.path) };
+  if (!session.direct && attachments.some(file => file.space !== space.id || file.connection !== session.connection)) {
+    return notice('Choose files from this project only.');
+  }
+  const input = { space: space?.id, sessionId: desk.sessionId, model: session.model, text, paths: attachments.map(f => f.path) };
+  if (!session.direct) {
+    input.source = session.models.find(m => m.id === session.model)?.source;
+    input.reasoningEffort = desk.reasoningEffort;
+  }
   if (!el('thread').childElementCount) el('title').textContent = text.split('\n')[0].slice(0, 80);
   sending = true;
+  const controller = active = new AbortController();
+  let turn;
   stopping = false;
   busy(true);
   selected.clear();
@@ -362,34 +529,57 @@ el('composer').onsubmit = async event => {
   notice('');
   const submitted = question(text, attachments);
   const pending = node('p', 'pending', 'Working on your request...');
+  streaming = pending;
   pending.setAttribute('role', 'status');
   el('thread').append(pending);
   scroll();
   try {
     if (session.direct) {
+      input.mode = el('mode').value;
+      input.stream = desk.stream;
       input.paths = [];
-      input.local = await Promise.all(attachments.map(async ({ path, file }) => ({ path, bytes: new Uint8Array(await file.arrayBuffer()) })));
+      if (attachments.reduce((sum, entry) => sum + entry.file.size, 0) > 4 * 1024 * 1024) throw new Error('Attach up to 4 MB in total.');
+      input.local = await Promise.all(attachments.map(async ({ path, file }) => {
+        const reader = new FileReader();
+        const encoded = new Promise((resolve, reject) => {
+          reader.onload = () => resolve(reader.result.split(',')[1]);
+          reader.onerror = () => reject(new Error('Could not read the selected attachment.'));
+        });
+        reader.readAsDataURL(file);
+        return { path, bytes: await encoded };
+      }));
       if (current !== generation) return;
       if (stopping) throw new Error('Stopped.');
     }
-    const result = await call('send', input);
-    if (current !== generation) return;
+    const core = await import('./engine.js');
+    controller.signal.throwIfAborted();
+    if (current !== generation || input.space !== space?.id) return;
+    turn = await call('begin', input);
+    const result = await core.run(turn, call, controller.signal);
+    turn = null;
+    if (current !== generation || input.space !== space?.id) return;
     pending.remove();
-    answer(result, new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
-    el('thread').lastElementChild.scrollIntoView({ block: 'nearest' });
+    const time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const actions = answer(result.text, `${time} / ${input.model}`);
+    await desk.replied(actions, result).catch(e => notice(e.message));
+    el('thread').lastElementChild?.scrollIntoView({ block: 'nearest' });
   } catch (e) {
-    if (current !== generation) return;
+    if (current !== generation || input.space !== space?.id) return;
     pending.remove();
     submitted.remove();
     el('empty').hidden = !!el('thread').childElementCount;
     if (!el('empty').hidden) el('title').textContent = 'New chat';
-    notice(e.message, e.updateKey);
+    notice(stopping ? 'Stopped. Check any actions you approved before trying again.' : e.message, e.updateKey);
     el('prompt').value = text;
     for (const file of attachments) selected.set(file.path, file);
     draw();
+    desk.renderSessions();
     scroll();
   } finally {
+    if (turn) await call('abort', turn.id).catch(error => notice(error.message));
     if (current === generation) {
+      active = null;
+      streaming = null;
       sending = false;
       busy(false);
       el('prompt').focus();
@@ -397,5 +587,5 @@ el('composer').onsubmit = async event => {
   }
 };
 
-pick('synthetic');
-void login(true);
+pick('flatclaw');
+listening.then(() => login(true)).catch(error => notice(`Could not initialize desktop events: ${error}`));

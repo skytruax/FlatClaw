@@ -2,26 +2,32 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FlatCoworker</title>
   <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./workbench.css">
+  <link rel="stylesheet" href="./editor.css">
+  <link rel="stylesheet" id="dark-theme" href="./appearance.css" media="(prefers-color-scheme: dark)">
   <script defer src="./ui.js"></script>
 </head>
 <body>
   <dialog id="welcome" aria-labelledby="connect-title">
     <form id="connect">
-      <div class="row"><h2 id="connect-title">Connect to Synthetic</h2><button type="button" id="cancel" data-icon="close" title="Close"></button></div>
-      <label id="provider-field">Provider<select id="provider">
+      <div class="row connect-brand"><img src="brand.svg" width="128" height="39" alt="FlatClaw"><span>FlatCoworker</span><button type="button" id="cancel" data-icon="close" title="Close"></button></div>
+      <div id="routes" role="group" aria-label="Connection type">
+        <button type="button" id="gateway-route" aria-pressed="true">FlatClaw Gateway</button>
+        <button type="button" id="personal-route" aria-pressed="false">Use another provider</button>
+      </div>
+      <h2 id="connect-title">Connect to FlatClaw</h2>
+      <label id="provider-field" hidden>Provider<select id="provider">
         <option value="synthetic">Synthetic</option>
         <option value="openai">OpenAI</option>
         <option value="custom">OpenAI-compatible endpoint</option>
-        <option value="flatclaw">FlatClaw</option>
       </select></label>
       <p id="provider-help" class="hint"></p>
       <label id="address-field"><span id="address-label"></span><input id="address" required autocomplete="off" spellcheck="false"></label>
       <label><span id="key-label"></span><input id="key" type="password" required autocomplete="off" spellcheck="false" aria-describedby="provider-help"></label>
-      <label class="remember"><input type="checkbox" id="remember"> Remember my key on this computer</label>
+      <label class="remember"><input type="checkbox" id="remember"> Remember this connection on this computer</label>
       <details id="model-field" hidden>
         <summary>Advanced settings</summary>
         <label>Chat model ID<input id="model-id" required autocomplete="off" spellcheck="false"></label>
@@ -29,11 +35,34 @@
       <p id="login-message" role="status"></p>
       <button id="sign-in" class="primary" disabled>Connect to my workspace</button>
       <div id="recover" class="row" hidden><button type="button" id="retry">Retry saved key</button><button type="button" id="forget">Forget key</button></div>
+      <div class="row setup-foot"><button type="button" id="offline">Work offline</button>
+        <label class="setup-appearance">Theme <select id="setup-theme" aria-label="Setup appearance" disabled><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+      </div>
     </form>
   </dialog>
   <section id="desk" class="blank">
-    <aside id="sidebar">
-      <div class="brand"><img src="mark.svg" width="32" height="32" alt="">FlatCoworker</div>
+    <nav id="rail" aria-label="Projects and sessions">
+      <div class="row rail-name"><img src="mark.svg" width="27" height="27" alt=""><b>FlatCoworker</b></div>
+      <div class="row rail-heading">
+        <h2 id="projects-title">Projects</h2>
+        <small id="team-count" hidden></small>
+        <button id="pick-folder" class="personal" title="Open a local project folder" aria-label="Open a local project folder"><span data-icon="open"></span>Open</button>
+      </div>
+      <div id="projects" role="group" aria-labelledby="projects-title"></div>
+      <div class="row rail-heading">
+        <h2 id="sessions-title">Sessions</h2>
+        <button id="board" class="personal" title="Session board" aria-label="Session board" data-icon="board"></button>
+        <button id="saved" class="personal" title="Saved replies" aria-label="Saved replies" data-icon="bookmark"></button>
+      </div>
+      <button id="new-session" class="primary"><span data-icon="new"></span>New session<kbd id="new-shortcut">Ctrl N</kbd></button>
+      <label class="row search-box"><span data-icon="search"></span><input type="search" id="search-chat" maxlength="240" aria-label="Search sessions" placeholder="Search sessions"></label>
+      <div id="history" role="group" aria-labelledby="sessions-title"></div>
+      <div id="offline-help">Open a folder to edit files. Connect a provider to send a message.</div>
+      <button id="commands"><span data-icon="command"></span>Commands<kbd id="key-shortcut">Ctrl P</kbd></button>
+      <button id="options" class="personal"><span data-icon="settings"></span>Settings</button>
+      <small id="storage-status">No provider connected</small>
+    </nav>
+    <aside id="sidebar" aria-label="Workspace files">
       <label class="picker workspace">
         <span class="space-icon" data-icon="users"></span>
         <span class="stack"><b id="space-name"></b><small id="space-kind"></small></span>
@@ -54,26 +83,29 @@
     </aside>
     <main>
       <header>
-        <div class="wordmark"><img src="brand.svg" width="215" height="20" alt="Kirk Tech Solutions and FlatClaw"><span>FlatCoworker</span></div>
-        <button id="toggle" data-icon="panel" title="Toggle workspace files"></button>
+        <div class="wordmark"><img src="brand.svg" width="132" height="40" alt="FlatClaw"><span>FlatCoworker</span></div>
+        <button id="toggle" data-icon="panel" title="Toggle workspace files" aria-label="Toggle workspace files" aria-controls="sidebar" aria-expanded="true"></button>
         <h2 class="clip" id="title">New chat</h2>
-        <button id="switch" title="Switch provider" disabled><span id="current-provider">Choose provider</span><span data-icon="down"></span></button>
+        <button id="switch" title="Switch provider" disabled><span class="clip" id="current-provider">Choose provider</span><span data-icon="down"></span></button>
         <button id="connections" title="Company connections"><span data-icon="plug"></span><span class="wide">Connections</span><span id="count"></span></button>
         <button id="new" class="outlined" title="Start a new chat"><span data-icon="new"></span><span class="wide">New chat</span></button>
       </header>
+      <div id="project-bar" class="personal row">
+        <strong id="session-name" class="clip">Local workspace</strong>
+        <button id="session-menu" data-icon="more" title="Session actions" hidden></button>
+        <button id="undo-edit" hidden>Undo edit</button>
+        <button id="git" title="Review changes against Git HEAD" hidden><span data-icon="branch"></span>Changes</button>
+        <button id="show-files" title="View or open a project folder"><span data-icon="folder"></span>Files</button>
+      </div>
       <div id="messages">
         <section id="empty">
           <img src="mark.svg" width="54" height="54" alt="">
           <h1>What can I help with?</h1>
           <p id="empty-help">Start with a question, a draft or a few notes.</p>
+          <div id="managed-home" hidden></div>
           <div id="providers" role="group" aria-label="Choose your provider">
-            <button class="primary" data-provider="synthetic">Use Synthetic</button>
-            <button class="outlined" id="more-providers" aria-expanded="false" aria-controls="other-providers">Other providers <span data-icon="down"></span></button>
-            <div id="other-providers" hidden>
-              <button data-provider="openai">OpenAI</button>
-              <button data-provider="custom">Compatible endpoint</button>
-              <button data-provider="flatclaw">FlatClaw</button>
-            </div>
+            <button class="primary" data-provider="flatclaw">FlatClaw Gateway</button>
+            <button class="outlined" data-provider="synthetic">Use another provider</button>
           </div>
         </section>
         <div id="thread" class="column" role="log" aria-label="Chat"></div>
@@ -84,8 +116,10 @@
           <div id="attached" class="chips"></div>
           <textarea id="prompt" aria-label="Message" placeholder="Type or paste a message..." maxlength="24000" rows="1" spellcheck="false"></textarea>
           <div class="row controls">
-            <button id="attach" type="button" title="Attach workspace files"><span data-icon="attach"></span><span class="attach-label">Attach files</span></button>
-            <label class="picker model"><span data-icon="model"></span><span class="clip" id="model-name"></span><span data-icon="down"></span><select id="model" aria-label="Assigned model"></select></label>
+            <button id="attach" type="button" title="Attach local files"><span data-icon="attach"></span><span class="attach-label">Attach files</span></button>
+            <label class="personal picker" id="mode-picker"><span id="mode-name">Chat</span><span data-icon="down"></span><select id="mode" aria-label="Session mode"><option value="chat">Chat</option><option value="plan">Plan</option><option value="agent">Agent</option></select></label>
+            <button type="button" id="choose-model" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" title="Choose model"><span data-icon="model"></span><span class="clip" id="model-title"></span><span data-icon="down"></span></button>
+            <span id="reasoning" hidden></span>
             <small id="keyboard-hint">Shift + Enter for a new line</small>
             <button id="send" class="primary" data-icon="send" title="Send message"></button>
           </div>
@@ -93,7 +127,30 @@
         <p class="privacy"><span data-icon="lock"></span><span id="privacy">Your draft stays here until you connect and press Send.</span></p>
       </div>
     </main>
+    <section id="editor" hidden aria-label="Project editor"></section>
   </section>
+  <footer class="credit">
+    <label class="picker" title="Appearance">
+      <span data-icon="system"></span><span data-icon="light"></span><span data-icon="dark"></span>
+      <span id="theme-label">System</span><span data-icon="down"></span>
+      <select id="theme" aria-label="Appearance" disabled>
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
+    <img src="partner.svg" width="56" height="11" alt="Kirk Tech Solutions">
+  </footer>
+  <dialog id="panel" aria-labelledby="panel-title">
+    <div class="row panel-top"><h2 id="panel-title"></h2><button title="Close panel" data-icon="close"></button></div>
+    <div id="panel-body"></div>
+  </dialog>
+  <dialog id="review" aria-labelledby="review-title">
+    <div class="row"><span data-icon="shield"></span><h2 id="review-title"></h2></div>
+    <p id="review-details"></p>
+    <div id="preview"></div>
+    <div class="row review-actions"><button id="decline" class="outlined" autofocus>Decline</button><button id="approve" class="primary">Allow once</button></div>
+  </dialog>
   <dialog id="popup">
     <div class="row"><h2></h2><button data-icon="close" title="Close"></button></div>
     <div id="details"></div>

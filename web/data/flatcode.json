@@ -1,48 +1,48 @@
 {
-  "version": "7.9.3",
-  "released": "December 17, 2026",
-  "release": "v0.4.7",
+  "version": "7.9.5",
+  "released": "December 20, 2026",
+  "release": "v0.4.11",
   "vscode": "1.105.1",
   "files": [
     {
       "system": "windows",
       "label": "Intel or AMD (x64)",
       "main": true,
-      "file": "flatcode-7.9.3-win32-x64.vsix",
-      "bytes": 127010020,
-      "sha256": "065520ab0d6eac4fab2d2a199db59ca60eb2f1d72b3f33b8b4449797e7842048"
+      "file": "flatcode-7.9.5-win32-x64.vsix",
+      "bytes": 127093248,
+      "sha256": "319b80a6bbe7efe8d3b1dc5393f08ef4586a60a9dc84a3a85cc83f4f986862fb"
     },
     {
       "system": "windows",
       "label": "ARM (arm64)",
       "main": false,
-      "file": "flatcode-7.9.3-win32-arm64.vsix",
-      "bytes": 121295151,
-      "sha256": "3b9220a7c29ace29497f1a5fed3237211b48def2fcad4c53df6a9a288151cacb"
+      "file": "flatcode-7.9.5-win32-arm64.vsix",
+      "bytes": 121381265,
+      "sha256": "940e880550daecc72a19d84f991048b87b10f096147b77c275e57085f6f2ad63"
     },
     {
       "system": "macos",
       "label": "Apple chip (M1 or newer)",
       "main": true,
-      "file": "flatcode-7.9.3-darwin-arm64.vsix",
-      "bytes": 113365510,
-      "sha256": "f7eaf6fde8b46510d66a4ed0429bb3c0b8dc598748c7bf7b051bb55dd57df6aa"
+      "file": "flatcode-7.9.5-darwin-arm64.vsix",
+      "bytes": 113461066,
+      "sha256": "3c2ac150e48a4be519a5895e83df51cd567e229642d308cfdd0fcfcd6a8e727c"
     },
     {
       "system": "linux",
       "label": "Intel or AMD (x64)",
       "main": true,
-      "file": "flatcode-7.9.3-linux-x64.vsix",
-      "bytes": 124371653,
-      "sha256": "77936c525b5d8c279d06e599608f33a747d93b1f1dc7f04e811059266e02dc6e"
+      "file": "flatcode-7.9.5-linux-x64.vsix",
+      "bytes": 124452508,
+      "sha256": "320fe848f90bb3463e517250f85f6a13e63354ad4d4d90fc845c55a499bee87d"
     },
     {
       "system": "linux",
       "label": "ARM (arm64)",
       "main": false,
-      "file": "flatcode-7.9.3-linux-arm64.vsix",
-      "bytes": 123841732,
-      "sha256": "aaca0bd41b2c43adb264bed793c2ffaf0541f0172082f180de7fb6844a130c06"
+      "file": "flatcode-7.9.5-linux-arm64.vsix",
+      "bytes": 123923631,
+      "sha256": "6af168783acb1c3e169f0bc1cd3ba67430b48016942aff3de94021a16ab12904"
     }
   ]
 }

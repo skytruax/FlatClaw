@@ -76,8 +76,21 @@ const edits = new Map([
   ['apps/desktop/forge.config.ts', [
     ['protocols: [{ name: identity.productName, schemes: ["kilo-desktop"] }],', 'protocols: identity.appBundleId === "org.flatclaw.coworker.eval" ? [] : [{ name: identity.productName, schemes: ["kilo-desktop"] }],'],
   ]],
+  // Only the main window of the personal evaluation profile starts at the
+  // shell's own settings route. Its native onboarding still covers the frame.
+  ['apps/desktop/src/main/platform/ElectronWindow.ts', [
+    ['if (this.#mainWindow === window) this.#mainWindow = undefined;\n\t\t});\n\t\tvoid window.loadURL(getDesktopUrl(input.isDevelopment));',
+      `if (this.#mainWindow === window) this.#mainWindow = undefined;
+      });
+      const providers = process.env.FLATCOWORKER_EVAL === "1" && !process.env.KILO_CONFIG && app.commandLine.hasSwitch("user-data-dir");
+      void window.loadURL(getDesktopUrl(input.isDevelopment) + (providers ? "settings/ai-providers" : ""));`],
+  ]],
+  ['apps/web/vite.config.ts', [
+    ['import path from "node:path";', 'import path from "node:path";\nimport { evaluationBrand } from "../../../../kilo-eval/brand.mjs";'],
+    ['react({ compiler: true }),', 'evaluationBrand(root),\nreact({ compiler: true }),'],
+  ]],
   ['apps/web/index.html', [
-    ['<title>Kilo</title>', '<title>FlatCoworker Eval | Kilo Desktop</title>\n\t\t<link rel="stylesheet" href="/evaluation-brand.css" />'],
+    ['<title>Kilo</title>', '<title>FlatCoworker Eval</title>\n\t\t<link rel="stylesheet" href="/evaluation-brand.css" />'],
   ]],
 ]);
 
@@ -98,16 +111,20 @@ for (const [file, replacements] of edits) {
       stdio: 'pipe', input: result, encoding: 'utf8',
     }).replaceAll('\r\n', '\n');
   }
-  if (current !== original && current !== result) throw new Error(`Unexpected local changes in ${file}`);
+  const previousTitle = file === 'apps/web/index.html' && current === result.replace('FlatCoworker Eval</title>', 'FlatCoworker Eval | Kilo Desktop</title>');
+  if (current !== original && current !== result && !previousTitle) throw new Error(`Unexpected local changes in ${file}`);
   outputs.set(target, result);
 }
 const branding = resolve(project, '../web/public/branding');
-const artwork = readFileSync(join(branding, 'kirk-flatclaw-lockup-white.svg'));
 const webAssets = join(root, 'apps/web/public');
 mkdirSync(webAssets, { recursive: true });
 for (const [target, result] of outputs) writeFileSync(target, result);
-writeFileSync(join(webAssets, 'evaluation-brand.svg'), artwork);
-copyFileSync(join(project, 'kilo-eval/evaluation-brand.css'), join(webAssets, 'evaluation-brand.css'));
+copyFileSync(join(branding, 'wordmark-white.svg'), join(webAssets, 'evaluation-brand.svg'));
+copyFileSync(join(branding, 'mark.svg'), join(webAssets, 'evaluation-mark.svg'));
+copyFileSync(join(branding, '../partners/kirk-tech-solutions-white.svg'), join(webAssets, 'evaluation-partner.svg'));
+for (const asset of ['evaluation-brand.css', 'evaluation-flatclaw-navy.svg', 'evaluation-flatcoworker.svg', 'evaluation-traces.svg']) {
+  copyFileSync(join(project, 'kilo-eval', asset), join(webAssets, asset));
+}
 const mark = readFileSync(join(branding, 'mark.svg'), 'utf8').replace('currentColor', '#fff');
 const logo = await sharp(Buffer.from(mark)).resize(796, 796).png().toBuffer();
 const background = '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><rect width="1024" height="1024" rx="220" fill="#22314a"/></svg>';

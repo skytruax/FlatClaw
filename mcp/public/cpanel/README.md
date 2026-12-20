@@ -1,5 +1,13 @@
 # cPanel MCP Server
 
+## FlatClaw Gateway preview
+
+This [vendored server](VENDORED.md) can administer a whole hosting account. Restrict it to trusted administrators. In v0.4.11, configure the intended user's hosting connection under **Service connections** in the Portal. It is not a member sign-in or a FlatCrate service. Do not put a hosting token in FlatCode, FlatCoworker or a shared project.
+
+**Allowed operations can run immediately, without Portal approval.** The [Portal plugin](../../../portal/lib/openclaw/services/cpanel.plugin.ts) excludes selected file transfers and API token creation from the Gateway. That does not make the remaining tools read-only. The catalog below describes the underlying server, not a promise of access from a managed app. See [service boundaries](../README.md#direct-action-connectors).
+
+## Standalone server
+
 A comprehensive Model Context Protocol (MCP) server for managing cPanel hosting accounts through AI assistants. Connects directly to cPanel's UAPI and API2, enabling natural language management of web hosting — DNS, DNSSEC, email (with DKIM/SPF), databases, domains, SSL/AutoSSL, PHP, cron jobs, security (WAF, IP blocker, virus scanner, 2FA), Git deployment, Node.js/Python apps, and more.
 
 ## Features
@@ -127,31 +135,13 @@ A comprehensive Model Context Protocol (MCP) server for managing cPanel hosting 
 ### Build
 
 ```bash
-npm install
+npm ci
 npm run build
 ```
 
 ### Configure
 
-Add the following to your MCP settings configuration (e.g., `claude_desktop_config.json`, `cline_mcp_settings.json`, or your IDE's MCP config):
-
-```json
-{
-  "mcpServers": {
-    "cpanel": {
-      "command": "node",
-      "args": ["/path/to/cPanel-MCP-Server/build/index.js"],
-      "env": {
-        "CPANEL_USERNAME": "your_cpanel_username",
-        "CPANEL_API_TOKEN": "your_cpanel_api_token",
-        "CPANEL_SERVER_URL": "https://your-domain.com:2083"
-      }
-    }
-  }
-}
-```
-
-Replace the placeholder values with your actual cPanel credentials.
+For standalone use, launch `node build/index.js` over stdio with the following variables supplied securely at runtime. Do not set the three direct credential variables in a Portal deployment: together they override the per-user bridge. The control image sets `FLATCLAW_CPANEL_MCP_ENTRY` for the Portal; in local Portal development, point it at the absolute path to `build/index.js`.
 
 ### Environment Variables
 
@@ -159,9 +149,9 @@ Replace the placeholder values with your actual cPanel credentials.
 |----------|----------|---------|-------------|
 | `CPANEL_USERNAME` | Yes | — | cPanel account username |
 | `CPANEL_API_TOKEN` | Yes | — | API token for authentication |
-| `CPANEL_SERVER_URL` | Yes | — | cPanel server URL (e.g., `https://example.com:2083`) |
+| `CPANEL_SERVER_URL` | Yes | — | Trusted cPanel HTTPS server URL, including its port |
 | `CPANEL_TIMEOUT_MS` | No | `30000` | Request timeout in milliseconds |
-| `CPANEL_VERIFY_SSL` | No | `true` | Set to `false` to disable SSL certificate verification (for self-signed certs) |
+| `CPANEL_VERIFY_SSL` | No | `true` | Keep certificate verification enabled. Use a trusted certificate. |
 
 ### Getting a cPanel API Token
 
@@ -170,35 +160,9 @@ Replace the placeholder values with your actual cPanel credentials.
 3. Create a new token with a descriptive name
 4. Copy the token — it won't be shown again
 
-## Available Tools (164 total)
+## Available tools
 
-| Category | Count |
-|----------|-------|
-| File Management | 5 |
-| Disk Usage | 1 |
-| MySQL | 9 |
-| PostgreSQL | 8 |
-| Email (accounts, forwarders, autoresponders) | 12 |
-| Email Authentication (DKIM/SPF/PTR) | 7 |
-| Email Filters & Spam | 12 |
-| DNS | 4 |
-| DNSSEC | 6 |
-| Domains (addon, sub, parked, redirects) | 14 |
-| Cron Jobs | 6 |
-| PHP | 5 |
-| SSL/TLS & AutoSSL | 8 |
-| Security (IP blocker, SSH, hotlink, privacy) | 13 |
-| ModSecurity (WAF) | 5 |
-| Two-Factor Auth | 4 |
-| Virus Scanner (ClamAV) | 4 |
-| Metrics & Logs | 5 |
-| Backups | 7 |
-| FTP | 8 |
-| WordPress | 1 |
-| Passenger Apps (Node.js/Python/Ruby) | 6 |
-| Git Version Control & Deployment | 6 |
-| API Tokens | 4 |
-| Account & Server Info | 4 |
+Use MCP `tools/list` to inspect the current inventory. `CPANEL_MCP_TOOLSET=core` reduces the list but still permits changes. Actual availability depends on the hosting provider and account features.
 
 ## Architecture
 
@@ -248,7 +212,7 @@ src/
 
 ## Security
 
-Your cPanel credentials are loaded from environment variables at runtime and are never stored in the repository. The API token should be treated as a secret — do not commit it to version control.
+The managed server obtains credentials from the Portal bridge and can cache them in memory. For a compromised token, revoke it at cPanel and update or disconnect the Portal connection. Revoking a Gateway device key alone does not rotate a hosting token.
 
 ## License
 

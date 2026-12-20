@@ -3,6 +3,7 @@
 //
 //   FLATCODE_SERVER=http://localhost:4200 FLATCODE_KEY=... node connect.mjs <engine> run --auto "List the open orders."
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -10,8 +11,8 @@ import { join } from "node:path";
 const { startRelay } = createRequire(import.meta.url)("../panel/relay.js");
 
 const { FLATCODE_SERVER: address, FLATCODE_KEY: key, ...env } = process.env; // the engine must not inherit the key
-const login = { address, headers: { authorization: `Bearer ${key}`, "x-flatcode-panel": "command line", "x-flatcode-device": "command line" } };
-const r = await fetch(new URL("/api/flatcode/v1/session", address), { headers: login.headers });
+const login = { address, headers: { authorization: `Bearer ${key}`, "x-flatcode-panel": "7.9.3", "x-flatcode-device": randomUUID() } };
+const r = await fetch(new URL("/api/flatcode/v1/session", address), { headers: login.headers, redirect: "error", signal: AbortSignal.timeout(15_000) });
 if (!r.ok) { console.error(`${r.status}: ${(await r.json()).error?.message}`); process.exit(1); }
 const session = await r.json(), relay = await startRelay({ login: () => login }, (status) => console.error(`the server answered ${status}`));
 const folder = mkdtempSync(join(tmpdir(), "flatcode-"));

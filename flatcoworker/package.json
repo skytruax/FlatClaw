@@ -1,7 +1,8 @@
 {
   "name": "flatcoworker",
+  "type": "module",
   "desktopName": "flatcoworker.desktop",
-  "version": "0.2.0",
+  "version": "0.3.3",
   "license": "Apache-2.0",
   "private": true,
   "homepage": "https://github.com/skytruax/FlatClaw",
@@ -10,48 +11,31 @@
   },
   "description": "A desktop workspace for FlatClaw or your own model provider",
   "author": "FlatClaw",
-  "main": "main/index.cjs",
   "scripts": {
-    "kilo:build": "node kilo-eval/build.mjs",
-    "kilo:start": "node kilo-eval/launch.mjs",
-    "kilo:test": "node --test kilo-eval/desktop.test.mjs",
-    "screenshot": "node test/screenshot.mjs",
-    "build": "node build.mjs",
-    "start": "npm run build && electron .",
-    "pretest": "npm run build",
-    "test": "node --test test/*.test.mjs",
-    "test:desktop": "npm run build && node --test test/desktop.mjs",
-    "pack": "npm run build && electron-builder --dir",
-    "dist:mac": "npm run build && electron-builder --mac dmg --x64 --arm64 --publish never",
-    "dist:win": "npm run build && electron-builder --win nsis --x64 --arm64 --publish never",
-    "dist:linux": "npm run build && electron-builder --linux AppImage deb --publish never"
+    "build:ui": "node build.mjs && tauri icon out/native/icon.png --output src-tauri/icons",
+    "build": "tauri build --no-bundle --ci -- --locked && node verify-core.mjs",
+    "verify:core": "node verify-core.mjs",
+    "start": "npm run build:ui && cargo run --locked --manifest-path src-tauri/Cargo.toml",
+    "pretest": "npm run build:ui",
+    "test": "npm run test:core && cargo test --locked --manifest-path src-tauri/Cargo.toml",
+    "test:core": "node --test test/core.test.mjs",
+    "test:desktop": "node --test test/native.mjs",
+    "test:project": "xvfb-run -a -s \"-screen 0 1440x960x24\" node --test test/project.mjs",
+    "test:screenshots": "xvfb-run -a -s \"-screen 0 2560x1920x24\" node --test test/screenshot.mjs",
+    "pack": "tauri build --ci -- --locked",
+    "dist:mac": "tauri build --ci --bundles dmg -- --locked",
+    "dist:win": "tauri build --ci --bundles nsis -- --locked",
+    "dist:linux": "tauri build --ci --bundles deb -- --locked"
   },
   "devDependencies": {
     "@fontsource-variable/inter": "5.3.2",
+    "@tauri-apps/api": "2.11.1",
+    "@tauri-apps/cli": "2.11.5",
+    "buffer": "6.0.3",
     "effect": "4.0.0-beta.83",
-    "electron": "45.8.1",
-    "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
     "lucide": "1.94.0",
     "markdown-it": "15.1.0",
-    "playwright-core": "1.66.0",
     "sharp": "0.35.6"
-  },
-  "build": {
-    "appId": "com.flatclaw.flatcoworker",
-    "productName": "FlatCoworker",
-    "files": [
-      "main/**/*.cjs",
-      "out/app/**"
-    ],
-    "icon": "out/app/icon.png",
-    "mac": {
-      "category": "public.app-category.productivity"
-    },
-    "linux": {
-      "category": "Office",
-      "maintainer": "FlatClaw",
-      "syncDesktopName": true
-    }
   }
 }

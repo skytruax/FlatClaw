@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { GoogleApiClient } from "../google-client.js";
+import { base64, fields, id, mime, name, required, tools } from "./workspace.js";
 import {
   handleToolCall,
   formatData,
@@ -125,15 +126,15 @@ interface AttachmentSpec {
   content?: string;
 }
 
-const attachmentSchema = z.object({
-  filename: z.string(),
-  contentType: z.string().optional(),
-  contentBase64: z.string().optional(),
+const attachmentSchema = z.strictObject({
+  filename: z.string().min(1).max(256).regex(/^[^"\\/\r\n]+$/),
+  contentType: mime.optional(),
+  contentBase64: base64.optional(),
   content: z.string().optional(),
-});
+}).refine(a => (a.content !== undefined) !== (a.contentBase64 !== undefined));
 
 function buildRfc822(args: {
-  from: string;
+  from: string | null;
   to: string;
   cc?: string;
   bcc?: string;
@@ -147,7 +148,10 @@ function buildRfc822(args: {
   const boundary = `bnd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
   const altBoundary = `alt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
   const lines: string[] = [];
-  lines.push(`From: ${args.from}`);
+  for (const value of [args.from, args.to, args.cc, args.bcc, args.subject, args.inReplyTo, args.references]) {
+    if (value && /[\r\n\0]/.test(value)) throw new Error("Invalid mail header");
+  }
+  if (args.from) lines.push(`From: ${z.email().parse(args.from)}`);
   lines.push(`To: ${args.to}`);
   if (args.cc) lines.push(`Cc: ${args.cc}`);
   if (args.bcc) lines.push(`Bcc: ${args.bcc}`);
@@ -228,6 +232,48 @@ function buildRfc822(args: {
 }
 
 export function registerGmailTools(server: McpServer, api: GoogleApiClient): void {
+  const tool = tools(server);
+  const filters = `${GMAIL}/settings/filters`;
+  const ids = z.array(id).min(1).max(25);
+  tool("get_gmail_messages_content_batch", "Read up to 25 Gmail messages in order.", {
+    message_ids: ids, format: z.enum(["full", "metadata"]).optional(),
+  }, a => Promise.all(a.message_ids.map(async key => parseMessage(await api.request<GmailMessage>(`${GMAIL}/messages/${key}`, { query: { format: a.format ?? "full" } })))));
+  tool("get_gmail_threads_content_batch", "Read up to 25 Gmail conversations with parsed bodies.", { thread_ids: ids }, a =>
+    Promise.all(a.thread_ids.map(async key => {
+      const thread = await api.request<{ messages?: GmailMessage[] }>(`${GMAIL}/threads/${key}`, { query: { format: "full" } });
+      return { thread_id: key, messages: (thread.messages ?? []).map(parseMessage) };
+    })));
+  tool("list_gmail_filters", "Read Gmail filter rules.", {}, () => api.request(filters));
+  const actions = z.strictObject({ addLabelIds: z.array(id).max(100).optional(), removeLabelIds: z.array(id).max(100).optional() })
+    .refine(a => !!(a.addLabelIds?.length || a.removeLabelIds?.length));
+  tool("manage_gmail_filter", "Create a label filter or delete one by ID; replace by creating then separately deleting. No forwarding.", {
+    action: z.enum(["create", "delete"]), filter_id: id.optional(), filter_action: actions.optional(),
+    criteria: z.strictObject({ from: name.optional(), to: name.optional(), subject: name.optional(), query: name.optional(),
+      negatedQuery: name.optional(), hasAttachment: z.boolean().optional(), excludeChats: z.boolean().optional() }).optional(),
+  }, a => {
+    if (a.action === "delete") return api.request(`${filters}/${required(a.filter_id, "filter_id")}`, { method: "DELETE" });
+    fields(required(a.criteria, "criteria"));
+    return api.request(filters, { method: "POST", json: { criteria: a.criteria, action: required(a.filter_action, "filter_action") } });
+  });
+  tool("gmail_modify_thread", "Change labels on an entire Gmail thread.", { thread_id: id, labels: actions }, a =>
+    api.request(`${GMAIL}/threads/${a.thread_id}/modify`, { method: "POST", json: a.labels }));
+  tool("manage_gmail_label", "Update or remove an existing Gmail label; create via gmail_create_label.", {
+    action: z.enum(["update", "delete"]), label_id: id, name: name.optional(), label_list_visibility: z.enum(["labelShow", "labelHide", "labelShowIfUnread"]).optional(),
+    message_list_visibility: z.enum(["show", "hide"]).optional(), color: z.strictObject({ textColor: name, backgroundColor: name }).optional(),
+  }, a => {
+    const url = `${GMAIL}/labels/${a.label_id}`;
+    if (a.action === "delete") return api.request(url, { method: "DELETE" });
+    const json = { name: a.name, labelListVisibility: a.label_list_visibility, messageListVisibility: a.message_list_visibility, color: a.color };
+    fields(json);
+    return api.request(url, { method: "PATCH", json });
+  });
+  tool("gmail_update_draft", "Replace a draft in place; provide complete recipients, content and attachments. Does not send.", {
+    draft_id: id, thread_id: id.optional(), to: name, cc: name.optional(), bcc: name.optional(), subject: z.string(), body: z.string(),
+    bodyHtml: z.string().optional(), attachments: z.array(attachmentSchema).max(25).optional(),
+  }, async a => {
+    const raw = base64urlString(buildRfc822({ ...a, from: await api.identity() }));
+    return api.request(`${GMAIL}/drafts/${a.draft_id}`, { method: "PUT", json: { message: { raw, threadId: a.thread_id } } });
+  });
   server.tool(
     "gmail_send",
     "Send an email from the connected Google account. From is fixed to the connected account. Optional reply threading via reply_to_message_id (auto-fetches In-Reply-To/References). Attachments accept base64 or UTF-8 string content.",
@@ -249,7 +295,7 @@ export function registerGmailTools(server: McpServer, api: GoogleApiClient): voi
     },
     async (args) =>
       handleToolCall(async () => {
-        const from = api.identityHint() ?? "me";
+        const from = await api.identity();
         let inReplyTo: string | undefined;
         let references: string | undefined;
         let threadId = args.thread_id;
@@ -303,24 +349,28 @@ export function registerGmailTools(server: McpServer, api: GoogleApiClient): voi
       query: z.string(),
       max: z.number().int().min(1).max(500).optional(),
       include_spam_trash: z.boolean().optional(),
+      page_token: z.string().optional(), include_headers: z.boolean().optional(),
     },
     async (args) =>
       handleToolCall(async () => {
         const list = await api.request<{
           messages?: Array<{ id: string; threadId: string }>;
           resultSizeEstimate?: number;
+          nextPageToken?: string;
         }>(`${GMAIL}/messages`, {
           query: {
             q: args.query,
+            pageToken: args.page_token,
             maxResults: args.max ?? 20,
             includeSpamTrash: args.include_spam_trash,
           },
         });
         const ids = list.messages ?? [];
+        if (args.include_headers === false) return formatData(list);
         const messages = await Promise.all(
           ids.map(async (m) => {
             const full = await api.request<GmailMessage>(
-              `${GMAIL}/messages/${m.id}`,
+              `${GMAIL}/messages/${id.parse(m.id)}`,
               {
                 query: {
                   format: "metadata",
@@ -341,6 +391,7 @@ export function registerGmailTools(server: McpServer, api: GoogleApiClient): voi
         return formatData({
           messages,
           resultSizeEstimate: list.resultSizeEstimate,
+          nextPageToken: list.nextPageToken,
         });
       }),
   );
@@ -361,7 +412,7 @@ export function registerGmailTools(server: McpServer, api: GoogleApiClient): voi
           `${GMAIL}/messages/${encodeURIComponent(message_id)}`,
           { query: { format: format ?? "full" } },
         );
-        return formatData(parseMessage(msg));
+        return formatData(format === "raw" ? msg : parseMessage(msg));
       }),
   );
 
@@ -444,12 +495,7 @@ export function registerGmailTools(server: McpServer, api: GoogleApiClient): voi
     },
     async ({ message_ids }) =>
       handleToolCall(async () => {
-        for (const id of message_ids) {
-          await api.request(
-            `${GMAIL}/messages/${encodeURIComponent(id)}/trash`,
-            { method: "POST" },
-          );
-        }
+        await api.request(`${GMAIL}/messages/batchModify`, { method: "POST", json: { ids: message_ids, addLabelIds: ["TRASH"] } });
         return formatSuccess(`trashed ${message_ids.length} message(s)`);
       }),
   );
@@ -462,12 +508,7 @@ export function registerGmailTools(server: McpServer, api: GoogleApiClient): voi
     },
     async ({ message_ids }) =>
       handleToolCall(async () => {
-        for (const id of message_ids) {
-          await api.request(
-            `${GMAIL}/messages/${encodeURIComponent(id)}/untrash`,
-            { method: "POST" },
-          );
-        }
+        await api.request(`${GMAIL}/messages/batchModify`, { method: "POST", json: { ids: message_ids, removeLabelIds: ["TRASH"] } });
         return formatSuccess(`untrashed ${message_ids.length} message(s)`);
       }),
   );
@@ -528,6 +569,7 @@ export function registerGmailTools(server: McpServer, api: GoogleApiClient): voi
     "gmail_create_draft",
     "Create a Gmail draft. Same shape as gmail_send; nothing is delivered.",
     {
+      thread_id: id.optional(), in_reply_to: name.optional(), references: name.optional(),
       to: z.string(),
       subject: z.string(),
       body: z.string(),
@@ -538,20 +580,21 @@ export function registerGmailTools(server: McpServer, api: GoogleApiClient): voi
     },
     async (args) =>
       handleToolCall(async () => {
-        const from = api.identityHint() ?? "me";
+        const from = await api.identity();
         const rfc822 = buildRfc822({
           from,
           to: args.to,
           cc: args.cc,
           bcc: args.bcc,
           subject: args.subject,
+          inReplyTo: args.in_reply_to, references: args.references,
           body: args.body,
           bodyHtml: args.bodyHtml,
           attachments: args.attachments,
         });
         const result = await api.request(`${GMAIL}/drafts`, {
           method: "POST",
-          json: { message: { raw: base64urlString(rfc822) } },
+          json: { message: { raw: base64urlString(rfc822), threadId: args.thread_id } },
         });
         return formatSuccess("draft created", result);
       }),
@@ -560,11 +603,11 @@ export function registerGmailTools(server: McpServer, api: GoogleApiClient): voi
   server.tool(
     "gmail_list_drafts",
     "List the user's Gmail drafts (id + message id).",
-    { max: z.number().int().min(1).max(500).optional() },
-    async ({ max }) =>
+    { max: z.number().int().min(1).max(500).optional(), query: z.string().optional(), page_token: z.string().optional() },
+    async ({ max, query, page_token }) =>
       handleToolCall(async () => {
         const r = await api.request(`${GMAIL}/drafts`, {
-          query: { maxResults: max ?? 50 },
+          query: { maxResults: max ?? 50, q: query, pageToken: page_token },
         });
         return formatData(r);
       }),
@@ -572,13 +615,24 @@ export function registerGmailTools(server: McpServer, api: GoogleApiClient): voi
 
   server.tool(
     "gmail_send_draft",
-    "Send a previously-created Gmail draft by its draft id.",
-    { draft_id: z.string() },
+    "Send the reviewed snapshot of a Gmail draft from the connected account only.",
+    { draft_id: id },
     async ({ draft_id }) =>
       handleToolCall(async () => {
+        const from = z.email().parse(await api.identity());
+        const draft = await api.request<{ message?: GmailMessage }>(`${GMAIL}/drafts/${draft_id}`, { query: { format: "raw" } });
+        // Sending by ID alone would send any later edits (including a changed
+        // alias). Bind the approved bytes and replace the sender at compose time.
+        const original = Buffer.from(required(draft.message?.raw, "raw draft"), "base64url");
+        const end = original.indexOf("\r\n\r\n");
+        if (end < 0) throw new Error("Malformed draft headers");
+        const headers = original.subarray(0, end).toString("latin1").split(/\r\n(?![ \t])/);
+        const keep = headers.filter(line => !/^(?:from|sender|resent-[^:]*|return-path)\s*:/i.test(line));
+        if (keep.some(line => /[\r\n]/.test(line.replace(/\r\n[ \t]/g, " ")))) throw new Error("Invalid draft header");
+        const raw = Buffer.concat([Buffer.from([`From: ${from}`, ...keep].join("\r\n"), "latin1"), original.subarray(end)]).toString("base64url");
         const result = await api.request(`${GMAIL}/drafts/send`, {
           method: "POST",
-          json: { id: draft_id },
+          json: { id: draft_id, message: { raw, threadId: draft.message?.threadId } },
         });
         return formatSuccess("draft sent", result);
       }),

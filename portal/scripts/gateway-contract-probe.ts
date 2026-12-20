@@ -65,7 +65,7 @@ import {
   managedServerName,
   registerManagedPrefix,
 } from "../lib/openclaw/agent-tool-policy";
-import { readGatewayConfig, writeGatewayConfig } from "../lib/openclaw/gateway-config";
+import { readGatewayConfig, updateGatewayConfig, writeGatewayConfig } from "../lib/openclaw/gateway-config";
 import { isGatewayOwnedJob } from "../lib/scheduler/gateway-owned";
 import { ensureTenantBaseline } from "../lib/openclaw/skills";
 import {
@@ -536,6 +536,11 @@ async function setUp(original: { raw: string }): Promise<void> {
     if (!listed) await sleep(1_000);
   }
   if (!listed) throw new Error(`the gateway never listed ${MODEL_REF} after it was registered and allow-listed`);
+  const inventory = await rpc<{ models: Array<{ provider: string; id: string; manualSelectionAllowed?: boolean }> }>(
+    "models.list", { agentId: OWNER, view: "provider-config" });
+  expect("model.agent-selection", inventory.ok && inventory.payload.models.some(m =>
+    `${m.provider}/${m.id}` === MODEL_REF && m.manualSelectionAllowed === true),
+    "the registered model is selectable by its agent", "the gateway did not confirm manual model access for the owner");
 
   const after = (await readGatewayConfig()).blob;
   const ownServer = managedServerName(PROBE_PREFIX, OWNER);
@@ -835,10 +840,11 @@ async function checkPortalSessionFlow(): Promise<void> {
   // The portal builds its session keys itself: agent:<id>:main, and
   // agent:<id>:<uuid> given to sessions.create. Both must be usable as-is, and
   // the gateway must not file a second session beside the one it was given.
-  const patched = await readGatewayConfig();
-  const entry = findAgentEntry(patched.blob, OWNER);
-  if (entry) (entry as Record<string, unknown>).model = MODEL_REF; // these keys carry no per-session model
-  await writeGatewayConfig(patched);
+  await updateGatewayConfig(blob => {
+    const entry = findAgentEntry(blob, OWNER);
+    if (!entry) throw new Error("Probe agent missing from OpenClaw config.");
+    (entry as Record<string, unknown>).model = MODEL_REF; // these keys carry no per-session model
+  });
 
   const sessionKeys = async () => {
     const r = await rpc<{ sessions?: Array<{ key?: string; sessionKey?: string }> }>("sessions.list", { agentId: OWNER });

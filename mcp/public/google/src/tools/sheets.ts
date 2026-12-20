@@ -2,9 +2,12 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { GoogleApiClient } from "../google-client.js";
 import { handleToolCall, formatData, formatSuccess } from "../tool-helpers.js";
+import { batch, id, name } from "./workspace.js";
+import { metadata } from "./files.js";
 
 const SHEETS = "https://sheets.googleapis.com/v4";
 const DRIVE = "https://www.googleapis.com/drive/v3";
+const values = z.array(z.array(z.union([z.string().refine(s => !/^\s*=.*(?:IMAGE|IMPORT(?:XML|DATA|HTML|FEED|RANGE))\s*\(/is.test(s)), z.number(), z.boolean(), z.null()])).max(1000)).min(1).max(1000);
 
 export function registerSheetsTools(server: McpServer, api: GoogleApiClient): void {
   server.tool(
@@ -29,13 +32,15 @@ export function registerSheetsTools(server: McpServer, api: GoogleApiClient): vo
     {
       spreadsheet_id: z.string(),
       range: z.string(),
+      include_grid_data: z.boolean().optional().describe("Return native cells including notes, chips, formulas and validation."),
       dimension: z.enum(["ROWS", "COLUMNS"]).optional(),
       value_render: z
         .enum(["FORMATTED_VALUE", "UNFORMATTED_VALUE", "FORMULA"])
         .optional(),
     },
-    async ({ spreadsheet_id, range, dimension, value_render }) =>
+    async ({ spreadsheet_id, range, dimension, value_render, include_grid_data }) =>
       handleToolCall(async () => {
+        if (include_grid_data) return formatData(await api.request(`${SHEETS}/spreadsheets/${encodeURIComponent(spreadsheet_id)}`, { query: { includeGridData: true, ranges: range } }));
         const r = await api.request(
           `${SHEETS}/spreadsheets/${encodeURIComponent(spreadsheet_id)}/values/${encodeURIComponent(range)}`,
           {
@@ -55,9 +60,7 @@ export function registerSheetsTools(server: McpServer, api: GoogleApiClient): vo
     {
       spreadsheet_id: z.string(),
       range: z.string(),
-      values: z
-        .array(z.array(z.union([z.string(), z.number(), z.boolean()])))
-        .min(1),
+      values,
       input_option: z.enum(["RAW", "USER_ENTERED"]).optional(),
       insert_option: z.enum(["OVERWRITE", "INSERT_ROWS"]).optional(),
     },
@@ -84,7 +87,7 @@ export function registerSheetsTools(server: McpServer, api: GoogleApiClient): vo
     {
       spreadsheet_id: z.string(),
       range: z.string(),
-      values: z.array(z.array(z.union([z.string(), z.number(), z.boolean()]))),
+      values,
       input_option: z.enum(["RAW", "USER_ENTERED"]).optional(),
     },
     async ({ spreadsheet_id, range, values, input_option }) =>
@@ -123,21 +126,19 @@ export function registerSheetsTools(server: McpServer, api: GoogleApiClient): vo
     "Create a new spreadsheet. Optionally drop it into a Drive folder.",
     {
       title: z.string(),
-      parent_folder_id: z.string().optional(),
+      parent_folder_id: id.optional(), sheet_names: z.array(name).min(1).max(100).optional(),
     },
-    async ({ title, parent_folder_id }) =>
+    async ({ title, parent_folder_id, sheet_names }) =>
       handleToolCall(async () => {
+        if (parent_folder_id) {
+          if (sheet_names) throw new Error("Create tabs separately when creating in a specific folder");
+          return formatData(await api.request(`${DRIVE}/files`, { method: "POST", query: { supportsAllDrives: true }, json: metadata(title, parent_folder_id, "application/vnd.google-apps.spreadsheet") }));
+        }
         const created = await api.request<{ spreadsheetId?: string }>(
           `${SHEETS}/spreadsheets`,
-          { method: "POST", json: { properties: { title } } },
+          { method: "POST", json: { properties: { title }, sheets: sheet_names?.map(title => ({ properties: { title } })) } },
         );
         const id = created.spreadsheetId!;
-        if (parent_folder_id) {
-          await api.request(`${DRIVE}/files/${id}`, {
-            method: "PATCH",
-            query: { addParents: parent_folder_id },
-          });
-        }
         return formatSuccess(`spreadsheet created: ${title}`, {
           spreadsheetId: id,
           url: `https://docs.google.com/spreadsheets/d/${id}/edit`,
@@ -172,7 +173,7 @@ export function registerSheetsTools(server: McpServer, api: GoogleApiClient): vo
     "Run an arbitrary batchUpdate request payload against a spreadsheet (formatting, merges, conditional rules, freezes, validation, etc.). The argument MUST be a valid `requests` array per the Sheets API.",
     {
       spreadsheet_id: z.string(),
-      requests: z.array(z.record(z.string(), z.unknown())).min(1),
+      requests: batch("addSheet deleteSheet duplicateSheet updateSheetProperties updateSpreadsheetProperties repeatCell updateCells appendCells copyPaste cutPaste insertDimension deleteDimension appendDimension autoResizeDimensions updateDimensionProperties moveDimension mergeCells unmergeCells updateBorders setDataValidation sortRange setBasicFilter clearBasicFilter addNamedRange deleteNamedRange updateNamedRange addConditionalFormatRule updateConditionalFormatRule deleteConditionalFormatRule addTable updateTable deleteTable addChart updateChartSpec deleteEmbeddedObject"),
     },
     async ({ spreadsheet_id, requests }) =>
       handleToolCall(async () => {

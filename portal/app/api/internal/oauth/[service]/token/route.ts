@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import "@/lib/openclaw/services"; // register plugins
 import { resolveCapabilityToken } from "@/lib/oauth/capability-tokens";
 import { getValidServiceAccessToken } from "@/lib/credentials/oauth-token-bridge";
+import { getManagedMcpService } from "@/lib/openclaw/managed-mcp";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -52,13 +53,9 @@ export async function GET(
   if (!cap) {
     return NextResponse.json({ error: "invalid capability" }, { status: 401 });
   }
-  if (cap.scope !== `${service}.token`) {
-    return NextResponse.json(
-      {
-        error: `capability scope '${cap.scope}' does not match expected '${service}.token'`,
-      },
-      { status: 403 },
-    );
+  const plugin = getManagedMcpService(service);
+  if (cap.scope !== `${service}.token` || !plugin || plugin.crateOnly || plugin.auth.kind !== "oauth") {
+    return NextResponse.json({ error: "Invalid service capability" }, { status: 403 });
   }
 
   try {
@@ -69,10 +66,10 @@ export async function GET(
       expires_at: t.expiresAt?.toISOString() ?? null,
       identity: t.identity,
       scope: t.scope,
-    });
-  } catch (err) {
+    }, { headers: { "Cache-Control": "private, no-store" } });
+  } catch {
     return NextResponse.json(
-      { ok: false, error: err instanceof Error ? err.message : String(err) },
+      { ok: false, error: "Unable to authorize the service" },
       { status: 502 },
     );
   }

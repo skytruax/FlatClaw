@@ -10,7 +10,7 @@ async function say(text, answer, ms = 90_000) {
   for (const end = Date.now() + ms; ; await sleep(500)) {
     const shown = await ui.text(); if (answer.test(shown)) return shown;
     const allow = f.locator('button:has-text("Allow once")').first(); if (await allow.isVisible()) { await ui.shot("asks-first"); await allow.click(); }
-    if (Date.now() > end) { await ui.shot("missing"); throw new Error(`no answer like ${answer}. The panel shows:\n${shown.slice(-1200)}`); }
+    if (Date.now() > end) { await ui.shot("missing"); throw new Error(`no answer like ${answer} after ${ms / 1000} s`); }
   }
 }
 
@@ -22,6 +22,7 @@ try {
   await f.fill("#address", SERVER); await f.fill("#key", "flatcode_wrong"); await f.click("#go");
   await ui.until(/key is not valid/); await ui.shot("2-wrong-key"); check("a wrong key is refused with a clear message", true);
 
+  await stub({ member: false }); // People without assigned FlatCrates go straight to My files.
   await f.fill("#key", KEY); await f.click("#go");
   await ui.frame("textarea.prompt-input", 90_000); await ui.until(/scripted|Ergo/i); await sleep(2500); await ui.shot("3-connected"); check("the right key opens the chat, with the server's model", true);
 
@@ -46,7 +47,7 @@ try {
 
   await stub({ revoked: true }); await ui.command("FlatCode: Read the rules from FlatClaw again");
   await ui.frame("#address"); await ui.until(/key is not valid/); await ui.shot("7-revoked"); check("a revoked key leads back to the connect page", true);
-  await stub({ revoked: false });
+  await stub({ revoked: false, member: true });
 } finally {
   const names = foreign(); if (names) check("no name outside of VS Code's own was asked for", names.length === 0, names.join(", "));
   await ui.close();

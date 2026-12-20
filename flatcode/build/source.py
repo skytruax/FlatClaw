@@ -51,6 +51,16 @@ if named < 15:
     sys.exit(f"STOP: only {named} of the engine's instruction files carried the name. Kilo has moved them.")
 edit(ENGINE / "kilocode/soul.txt", r"You are FlatCode", "You are FlatCode, the coding agent of FlatClaw", 1)
 edit(ENGINE / "kilocode/indexing.ts", r"in Kilo Settings", f"in the {NAME} settings", 1)
+# Apply the fallback after merging project and global settings, never in the overriding server config.
+# An old explicit hosted selection needs a new choice, not a silent change of destination.
+edit(ENGINE / "kilocode/indexing.ts",
+     re.escape('const merged = indexingWithKiloDefault({ ...global, ...cfg.indexing }, auth) ?? {}'),
+     '''const merged: IndexingConfig = { provider: "ollama", ...global, ...cfg.indexing }
+    if (merged.provider === "kilo") {
+      return track(hit, await inert(() => disabledIndexingStatus("Choose a new embedding provider in Settings > Indexing.")))
+    }''', 1)
+edit(ENGINE / "kilocode/indexing.ts", re.escape('import { indexingWithKiloDefault, type KiloIndexingAuth }'),
+     'import { type KiloIndexingAuth }', 1)
 
 # 2. and 3. Addresses first: these patterns still look for Kilo's name.
 for path, times in ((CORE / "plugin/provider", 6), (ENGINE / "provider/provider.ts", 6)):  # OpenRouter and others list the programs that call them

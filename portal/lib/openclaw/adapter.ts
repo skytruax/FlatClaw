@@ -35,7 +35,7 @@ const CLIENT_SCOPES = [
   "operator.approvals",
   "operator.pairing",
 ] as const;
-const CLIENT_CAPS = ["tool-events", "approvals"] as const;
+const CLIENT_CAPS = ["tool-events", "approvals", "model-selection-policy"] as const;
 // HMR canary — bumping this string forces module reload in dev mode.
 const _BUILD_ID = "2026-04-30-1748";
 void _BUILD_ID;

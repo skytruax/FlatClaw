@@ -9,25 +9,25 @@ import { Roadmap } from "@/components/Roadmap";
 import { CloudGrid } from "@/components/CloudGrid";
 import { PlatformCapabilities } from "@/components/PlatformCapabilities";
 import { EstimatingDeepDive } from "@/components/EstimatingDeepDive";
-import { desktop, extension } from "@/lib/downloads";
-import { GITHUB_URL, GHCR_INFERENCE_URL, SCHEDULE_DEMO_URL } from "@/lib/site";
+import { extension, nativeDesktop } from "@/lib/downloads";
+import { GITHUB_URL, GHCR_INFERENCE_URL, SCHEDULE_DEMO_URL, SITE_VERSION } from "@/lib/site";
 
 const apps = [
   {
     href: "/flatcode/#download",
     screen: "work",
-    status: "VS Code extension · Standalone preview",
+    status: "VS Code extension · VSIX",
     name: `FlatCode ${extension.version}`,
-    body: "A thin layer on Kilo Code. Review edits and run tests using your own provider today. With managed access, choose FlatClaw once for your company’s models and MCP tools.",
-    action: "Download VSIX for Windows, macOS or Linux",
+    body: "Find a failing test, review the proposed diff and run the fix in your project. Opt in to local code search with Ollama and LanceDB, independently of your chat model.",
+    action: "Get the VSIX and installation guide",
   },
   {
-    href: desktop ? "/flatcoworker/#download" : "/flatcoworker/",
+    href: "/flatcoworker/",
     screen: "coworker",
-    status: desktop?.unsigned ? "Desktop app · Unsigned preview" : "Desktop app · Preview",
-    name: desktop ? `FlatCoworker ${desktop.version}` : "FlatCoworker",
-    body: "Start a blank chat and attach your own files. Connect to Synthetic, OpenAI or another compatible provider, or choose FlatClaw for shared workspaces.",
-    action: desktop ? "Download for Windows or macOS" : "Explore FlatCoworker",
+    status: "Native desktop · Source only",
+    name: `FlatCoworker ${nativeDesktop.version}`,
+    body: "Compare bids, spot missing costs and draft a follow-up. Work with your own files or open a team workspace. Build from source while signed installers are unavailable.",
+    action: "Tour the desktop app and see the source",
   },
 ] as const;
 
@@ -38,9 +38,9 @@ export default function HomePage() {
 
       <Section
         id="apps"
-        eyebrow="FlatClaw apps"
+        eyebrow={`FlatClaw ${SITE_VERSION}`}
         title="In VS Code or on your desktop"
-        lede="Use your own model provider in either app. For managed access, your administrator chooses the models, workspaces and tools each person can use."
+        lede="Use your own provider in either app. For managed access, connect your accounts in the Portal and create a key for each device. You can change assigned models without starting a new conversation."
         variant="soft"
       >
         <div className="grid gap-6 md:grid-cols-2">
@@ -63,12 +63,16 @@ export default function HomePage() {
             </Link>
           ))}
         </div>
-        <p className="mt-6 text-sm leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
-          <Link href="/gateway/" className="font-semibold text-[hsl(var(--brand-accent-deep))] underline underline-offset-4">
-            FlatClaw Gateway
-          </Link>{" "}
-          is required for connected workspaces. The public server does not yet include it.
-        </p>
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-[hsl(var(--brand-primary))] p-5 text-white sm:p-7">
+          <div className="max-w-2xl">
+            <h3 className="text-xl font-bold"><Link href="/gateway/" className="hover:underline">FlatClaw Gateway</Link></h3>
+            <p className="mt-2 text-sm leading-relaxed text-sky-100">Choose Personal or a FlatCrate, a team workspace with shared files and its own tool permissions. Your team shares files you put there, not your sign-in or chat history.</p>
+          </div>
+          <div className="flex flex-wrap gap-4 text-sm font-semibold underline underline-offset-4">
+            <Link href="/gateway/#setup">Connect a device</Link>
+            <Link href="/gateway/#services">Six services</Link>
+          </div>
+        </div>
       </Section>
 
       <Section
@@ -93,42 +97,26 @@ export default function HomePage() {
       <Section
         id="why"
         eyebrow="Why it exists"
-        title="A platform you deploy, not a service you rent."
-        lede={
-          <>
-            The frontier labs have shown what AI can do inside an organization:
-            agents with a task inbox, scheduled work, document memory, direct
-            access to files and connected apps. <strong>Claude Cowork</strong>,{" "}
-            <strong>Gemini Enterprise Agent</strong> and{" "}
-            <strong>GPT‑6 + Atlas</strong> all deliver it the same way: as a
-            service, on their servers, with your data sent over on every
-            request.
-          </>
-        }
+        title="Choose where each request runs"
+        lede="A team may be allowed to use a hosted model for public material but need private inference for financial records. FlatClaw lets you manage those choices from one Portal."
       >
         <div className="grid md:grid-cols-2 gap-6">
           <div className="bg-[hsl(var(--fc-bg-surface))] rounded-xl p-6 ring-1 ring-[hsl(var(--fc-bg-tertiary))]">
-            <h3 className="font-semibold text-lg mb-2">The problem</h3>
+            <h3 className="font-semibold text-lg mb-2">For work that needs to stay inside</h3>
             <p className="text-sm leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
-              For a large part of the economy that is a non-starter. Law firms,
-              healthcare, banks, collections, manufacturers with confidential
-              financials, anyone with a contract that says the data stays put:
-              the most capable AI on the market is the AI they are not allowed
-              to use. The usual fallback is a narrow point solution per
-              problem, each with its own vendor and its own copy of the data.
+              Run inference on your own GPU. Assign only a verified private model,
+              limit tools and check outbound traffic. A private model alone does
+              not prevent external tools or a separate app connection from sending data elsewhere.
             </p>
           </div>
           <div className="bg-[hsl(var(--brand-accent))/0.08] rounded-xl p-6 ring-1 ring-[hsl(var(--brand-accent))/0.35]">
             <h3 className="font-semibold text-lg mb-2 text-[hsl(var(--brand-accent-deep))]">
-              The answer
+              For work with connected services
             </h3>
             <p className="text-sm leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
-              FlatClaw is the whole platform, deployed into a tenancy you own:
-              inference on your own GPU, agents, voice, retrieval, connectors,
-              approvals, scheduling and memory, with role-based access at every
-              tool call and an audit trail under all of it. Build every use
-              case on the same foundation instead of buying a vendor per
-              problem. Open source, Apache 2.0, every line yours to read.
+              Give a team read-only access to Jira, for example, and allow proposed
+              changes to a spreadsheet. Check the connected account’s permissions
+              and review each change in the Portal. Tool results can reach the selected model.
             </p>
           </div>
         </div>
@@ -146,8 +134,8 @@ export default function HomePage() {
       <Section
         id="what"
         eyebrow="What's in the box"
-        title="Everything a Private AI Platform needs, pre-integrated."
-        lede="Eight components, one image, one tenancy. Every use case above runs on the same eight. Each one is replaceable and auditable on its own."
+        title="Inside a FlatClaw deployment"
+        lede="The Portal manages access. OpenClaw runs agents. You decide where inference runs and which services to connect."
       >
         <FeatureGrid />
       </Section>
@@ -161,10 +149,10 @@ export default function HomePage() {
             This diagram shows a browser session with a FlatClaw agent and a model
             running in your own tenancy. For FlatCode and FlatCoworker, the{" "}
             <Link href="/gateway/#data" className="text-[hsl(var(--brand-accent-deep))] underline underline-offset-4">
-              managed access preview
+              FlatClaw Gateway
             </Link>{" "}
-            takes a different path: the Portal sends model requests directly to
-            SGLang or your configured Chat Completions endpoint, not through OpenClaw chat.
+            takes a different path: the Portal checks permissions, then sends model requests
+            to the assigned endpoint, not through an OpenClaw chat. External providers and tools receive the data you send them.
           </>
         }
       >
@@ -300,9 +288,9 @@ export default function HomePage() {
             ["Context", "256K on the flagship class · 1M on the frontier class · RadixAttention prefix cache"],
             ["Agent harness", "Built on the minimal open Pi agent core — RBAC at every tool call · per-agent memory built in · gateway layer swappable behind the session API"],
             ["Frontend", "Next.js 16 + React 19 + TypeScript + SQLite"],
-            ["Auth", "Auth.js sign-in with Portal roles · per-device keys for managed apps in the development preview"],
+            ["Auth", "Portal roles, per-installation device keys and account connections with OAuth where supported"],
             ["Memory", "Harness-native per-agent SQLite — keyword search, seeded per agent"],
-            ["Connectors", "One MCP server per service, per user · capability tokens · approval gates"],
+            ["FlatCrates", "Team workspaces, per-service permissions and approval for managed changes"],
             ["Channels", "Storefront chat widget · email · Slack / Teams", "v0.5"],
             ["Voice agents", "On your own lines, same rule books and case records", "v0.6"],
             ["Knowledge search", "Cited answers over your documents, with access walls", "v0.6"],
@@ -332,8 +320,8 @@ export default function HomePage() {
       <Section
         id="roadmap"
         eyebrow="Roadmap"
-        title="Shipping in the open."
-        lede="What's working today vs. what's coming next is honest, enumerated, and verifiable."
+        title="What’s in this release and what’s next"
+        lede={<a className="text-sky-800 underline underline-offset-4" href={`${GITHUB_URL}/releases/tag/${SITE_VERSION}`}>Read the {SITE_VERSION} release notes</a>}
         variant="soft"
       >
         <Roadmap />

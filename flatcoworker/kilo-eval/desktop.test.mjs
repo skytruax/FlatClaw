@@ -8,6 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import electron from 'electron';
 import { newKey, start } from '../test/server.mjs';
 import { bundle, connectPortal, executable, profile, root } from './launch.mjs';
 import { makeIco, packageTool } from './windows.mjs';
@@ -21,6 +23,32 @@ test('the evaluation uses upstream Kilo plugins, workspace, and renderer code un
     'diff', '--name-only', 'HEAD', '--', 'plugins', 'packages', 'apps/web/src', 'apps/desktop/src/main/kernel',
   ], { cwd: root });
   assert.equal(stdout.trim(), '', 'Keep evaluation branding outside the Kilo workspace and plugins');
+});
+
+test('the evaluation stages separate primary and partner artwork', async () => {
+  const assets = join(root, 'apps/web/public');
+  const publicDir = new URL('../../web/public/', import.meta.url);
+  for (const [target, source] of [['evaluation-brand.svg', 'branding/wordmark-white.svg'],
+    ['evaluation-partner.svg', 'partners/kirk-tech-solutions-white.svg']]) {
+    assert.deepEqual(await readFile(join(assets, target)), await readFile(new URL(source, publicDir)));
+  }
+});
+
+test('the built workspace brands both welcome screens but keeps native terms and providers', async () => {
+  const web = join(root, 'apps/web/dist');
+  const assets = join(web, 'assets');
+  const scripts = (await readdir(assets)).filter(file => file.endsWith('.js'));
+  const code = (await Promise.all(scripts.map(file => readFile(join(assets, file), 'utf8')))).join('\n');
+  assert((await readFile(join(web, 'index.html'), 'utf8')).includes('<title>FlatCoworker Eval</title>'));
+  for (const marker of ['Welcome to FlatCoworker', 'flatclaw-welcome', 'flatclaw-home',
+    'onboarding-accept-terms', 'onboarding-terms-link', 'onboarding-get-started',
+    'ai-providers-settings', 'kilo-account-login', 'Kilo Gateway',
+    'kilo-model-selector-content', 'kilo-model-selector-rail-favorites']) {
+    assert(code.includes(marker), `Missing ${marker}`);
+  }
+  for (const promo of ['Welcome to Kilo', '500+ models', 'One gateway to every model and provider']) {
+    assert(!code.includes(promo), `Unexpected marketing copy: ${promo}`);
+  }
 });
 
 async function sandbox(t) {
@@ -94,6 +122,17 @@ test('packaged CLI is the native Kilo agent and contains a Synthetic model catal
   assert.match(stdout, /^synthetic\/.+/m);
 });
 
+test('the bundled agent lists only models assigned by the Gateway', async t => {
+  const { home, env } = await sandbox(t);
+  const fixture = await start(t);
+  const gateway = await connectPortal(home, fixture.address, fixture.key);
+  t.after(gateway.close);
+  const { stdout } = await run(await cli(), ['models'], {
+    env: { ...env, ...gateway.env }, cwd: home, timeout: 30000,
+  });
+  assert.deepEqual(stdout.trim().split(/\r?\n/).sort(), ['flatclaw/company', 'flatclaw/images']);
+});
+
 test('only assigned remote tools are projected, the relay closes access on revocation', async t => {
   const { home } = await sandbox(t);
   const fixture = await start(t);
@@ -153,6 +192,16 @@ test('bundled agent streams a response through the FlatClaw relay, with no real 
   });
   assert(served, 'The real agent did not request the local model');
   assert(stdout.includes('Local fixture reply'), 'No streamed local reply from the Kilo agent');
+});
+
+test('sandboxed connection window handles retry, Gateway, other providers and cancellation', {
+  skip: process.platform === 'linux' && !process.env.DISPLAY,
+}, async t => {
+  const { home, args, env } = await sandbox(t);
+  const { stdout } = await run(electron, [fileURLToPath(new URL('./setup.test.cjs', import.meta.url)), ...args], {
+    cwd: home, env: { ...env, FLATCOWORKER_PROVIDER_HOME: join(home, 'personal') }, timeout: 20000,
+  });
+  assert.match(stdout, /choices passed/);
 });
 
 test('packaged desktop activates its plugins and shows the window', {

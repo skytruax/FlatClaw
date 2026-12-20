@@ -20,7 +20,8 @@ export async function requireSession(): Promise<{
 
 export async function requireAdmin() {
   const me = await requireSession();
-  if (me.role !== "admin") redirect("/me/chat");
+  // The session role can outlive an admin grant.
+  if (me.role !== "admin" || (await loadUser(me.id))?.role !== "admin") redirect("/me/flatcrates");
   return me;
 }
 

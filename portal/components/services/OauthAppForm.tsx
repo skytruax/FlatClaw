@@ -25,25 +25,28 @@ export function OauthAppForm({
 }) {
   const [clientId, setClientId] = useState(clientIdInitial);
   const [redirectUri, setRedirectUri] = useState(redirectUriInitial);
-  const [clientSecret, setClientSecret] = useState("");
   const [pending, startTransition] = useTransition();
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const field = e.currentTarget.elements.namedItem("clientSecret") as HTMLInputElement;
+    const clientSecret = field.value.trim();
+    field.value = "";
     setMsg(null);
     setErr(null);
     startTransition(async () => {
       const res = await fetch(`/api/portal/services/${service}/oauth-app`, {
-        method: "PATCH",
+        method: "PATCH", redirect: "error", cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           clientId: clientId.trim(),
           clientSecret: clientSecret.trim(),
           redirectUri: redirectUri.trim(),
         }),
-      });
+      }).catch(() => null);
+      if (!res) return setErr("Could not reach the Portal.");
       if (!res.ok) {
         const j = (await res.json().catch(() => ({}))) as { error?: string };
         setErr(j.error ?? `HTTP ${res.status}`);
@@ -54,7 +57,6 @@ export function OauthAppForm({
           ? `${providerLabel} OAuth app saved (client_id + secret rotated).`
           : `${providerLabel} OAuth app updated (existing secret preserved).`,
       );
-      setClientSecret("");
     });
   };
 
@@ -78,13 +80,12 @@ export function OauthAppForm({
       }
       setClientId("");
       setRedirectUri("");
-      setClientSecret("");
       setMsg(`${providerLabel} OAuth app config cleared.`);
     });
   };
 
   return (
-    <form onSubmit={submit} className="space-y-3">
+    <form method="post" autoComplete="off" onSubmit={submit} className="space-y-3">
       <div className="space-y-1">
         <label className="block text-[11px] text-[hsl(var(--fc-fg-muted))]">
           Client ID
@@ -94,7 +95,7 @@ export function OauthAppForm({
           type="text"
           value={clientId}
           onChange={(e) => setClientId(e.target.value)}
-          placeholder="613493443915-…apps.googleusercontent.com"
+          placeholder="OAuth client ID"
           required
           autoComplete="off"
           className="w-full rounded bg-[hsl(var(--fc-bg-primary))] ring-1 ring-[hsl(var(--fc-bg-tertiary))] px-2 py-1 text-sm font-mono"
@@ -113,10 +114,9 @@ export function OauthAppForm({
         </label>
         <input
           type="password"
-          value={clientSecret}
-          onChange={(e) => setClientSecret(e.target.value)}
-          placeholder={configured ? "•••••••• (already set)" : "GOCSPX-…"}
-          autoComplete="new-password"
+          name="clientSecret"
+          placeholder={configured ? "Already configured" : "OAuth client secret"}
+          autoComplete="off"
           required={!configured}
           className="w-full rounded bg-[hsl(var(--fc-bg-primary))] ring-1 ring-[hsl(var(--fc-bg-tertiary))] px-2 py-1 text-sm font-mono"
         />

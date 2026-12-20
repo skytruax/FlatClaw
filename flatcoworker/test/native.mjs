@@ -1,0 +1,898 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdir, rmdir } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { text } from 'node:stream/consumers';
+import { test } from 'node:test';
+import { start } from './server.mjs';
+import { openDesktop } from './window.mjs';
+
+test('native FlatCoworker: offline, personal streaming, managed approval and revocation', async t => {
+  const { js, waitFor, click, fill, content, profile, navigation } = await openDesktop(t);
+  const marker = join(profile, 'remember-v1');
+  const ctrlK = () => js($ => $('#prompt').dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'k', ctrlKey: true, bubbles: true, cancelable: true,
+  })));
+  const choices = () => js(() => [...document.querySelectorAll('#panel[open] .model-choice')].map(n => n.value));
+
+  const gateway = await start(t);
+  const requests = [];
+  const delta = content => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`;
+  let stream;
+  const server = createServer(async (req, res) => {
+    const route = `${req.method} ${req.url}`;
+    requests.push({ route, headers: req.headers, body: await text(req) });
+    if (route === 'GET /v1/models') {
+      return res.writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ data: [{ id: 'local-review' }, { id: 'local-editor' }] }));
+    }
+    if (route !== 'POST /v1/chat/completions') return res.writeHead(404).end();
+    // Hold the response open until the renderer displays the first chunk or the user stops it.
+    stream = res;
+    res.writeHead(200, { 'content-type': 'text/event-stream' }).write(delta('Personal'));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+
+  async function connect(address, key) {
+    assert(await js($ => !$('#remember').checked && !$('#key').value && !$('#address').value));
+    await fill('#address', address);
+    if (key) await fill('#key', key);
+    await click('#sign-in');
+  }
+  async function personal(key, returning = false) {
+    await click('#personal-route');
+    await fill('#provider', 'custom');
+    await fill('#model-id', 'initial');
+    await connect(`http://127.0.0.1:${server.address().port}/v1`, key);
+    await waitFor(() => js($ => !!$('#desk.direct #switch:enabled') && !$('#welcome').open));
+    assert.equal(await content('#model-title'), 'initial');
+    assert(await js($ => $('#reasoning').hidden && !$('#reasoning select')));
+    await navigation();
+    assert(await js($ => !$('#key').value && !$('#sidebar').offsetWidth));
+    if (!returning) assert(await js($ => !$('#history [aria-current=false]')));
+  }
+  async function sendPersonal() {
+    await click('#send');
+    await waitFor(() => js($ => $('#thread .stream')?.textContent === 'Personal'));
+    stream.end(delta(' reply') + 'data: [DONE]\n\n');
+    await waitFor(() => js($ => !!$('#thread .prose') && !$('#prompt').disabled));
+    assert.equal(await content('#thread .prose'), 'Personal reply');
+  }
+
+  assert.deepEqual(await js(() => performance.getEntriesByType('resource').filter(r => r.name.endsWith('/engine.js'))), []);
+  assert.equal(await content('#key-label'), 'Device token');
+  assert(await js($ => $('#gateway-route').getAttribute('aria-pressed') === 'true' && $('#key').type === 'password'
+    && !$('#key').value && !$('#remember').checked && $('#recover').hidden && $('#provider-field').hidden));
+  await fill('#key', gateway.key);
+  await click('#personal-route');
+  assert(await js($ => !$('#key').value));
+  await click('#offline');
+  await ctrlK();
+  assert(await js($ => !$('#welcome').open && $('#desk.blank #offline-help').offsetWidth > 0
+    && !$('#choose-model').offsetWidth && !$('#panel').open && !$('#thread').textContent));
+  await fill('#prompt', 'Personal notes');
+  await click('#new-session');
+  await navigation();
+  assert.equal(await js($ => $('#prompt').value), '');
+  await click('#history [title="Personal notes"]');
+  await navigation();
+  assert.equal(await js($ => $('#prompt').value), 'Personal notes');
+  await click('#send');
+  await personal('fake-personal');
+  await ctrlK();
+  assert.equal(requests.length, 0);
+  await click('#panel[open] .load-models');
+  await waitFor(() => js($ => !!$('.model-choice[value="local-review"]')));
+  assert.equal(requests[0].route, 'GET /v1/models');
+  await fill('#panel input', 'REVIEW');
+  assert.deepEqual(await choices(), ['local-review']);
+  await click('.favorite');
+  await waitFor(() => js($ => !!$('.favorite[aria-pressed=true]')));
+  await click('.model-choice');
+  await waitFor(() => js($ => !$('#panel').open && $('#model-title').textContent === 'local-review'));
+  await sendPersonal();
+  const first = JSON.parse(requests[1].body);
+  assert.equal(first.model, 'local-review');
+  assert.equal(first.stream, true);
+  assert(!Object.hasOwn(first, 'reasoning_effort'));
+  assert.match(requests[1].body, /Personal notes/);
+  await ctrlK();
+  assert.equal(await content('#panel .model-list h3'), 'Favorites');
+  assert.equal((await choices())[0], 'local-review');
+  await click('#panel [title="Close panel"]');
+
+  await fill('#prompt', 'Cancel this draft');
+  await click('#send');
+  await waitFor(() => js($ => $('#thread .stream')?.textContent === 'Personal'));
+  await click('#send[title="Stop"]');
+  await waitFor(() => stream.destroyed && js($ => !$('#prompt').disabled && !$('.stream')));
+  assert.equal(await js($ => $('#prompt').value), 'Cancel this draft');
+  assert.doesNotMatch(await content('#thread'), /Cancel this draft/);
+  await click('#new-session');
+  await navigation();
+  assert.equal(await content('#thread'), '');
+  await fill('#prompt', 'Second personal draft');
+  await fill('#search-chat', 'Cancel this draft');
+  await waitFor(() => js($ => !$('#history [title="Second personal draft"]')));
+  await click('#history [title="Personal notes"]');
+  await navigation();
+  assert.match(await content('#thread'), /Personal reply/);
+  assert.equal(await js($ => $('#prompt').value), 'Cancel this draft');
+  assert.equal(requests.length, 3);
+  assert.deepEqual(gateway.requests, []);
+
+  // A directory instead of a marker forces cleanup to fail without touching a keyring.
+  await mkdir(marker);
+  await click('#switch');
+  await click('#popup[open] #buttons .primary');
+  await waitFor(() => js($ => !!$('#welcome[open] #gateway-route[aria-pressed=true]') && !!$('#desk.blank')));
+  await waitFor(async () => (await content('#login-message')).includes('system keychain'));
+  assert.doesNotMatch(await content('#login-message'), /fake-personal|remember-v1/);
+  await rmdir(marker);
+  assert(await js($ => !$('#thread').textContent && !$('#prompt').value));
+  await connect(gateway.address, gateway.key);
+  await waitFor(() => js($ => $('#space').value === 'personal' && !$('#switch').disabled));
+  await click('#projects [value="team"]');
+  await waitFor(() => js($ => !!$('#files button[title="Attach Bid A.csv"]') && !$('#switch').disabled));
+  assert.equal(await content('#space-name'), 'Estimating');
+  await navigation();
+  assert.doesNotMatch(await content('#rail'), /Personal notes|Second personal draft|Cancel this draft/);
+  assert.equal(await content('#model-title'), 'Company model');
+  await ctrlK();
+  await waitFor(() => js($ => !!$('#panel[open] .model-choice')));
+  assert.deepEqual((await choices()).sort(), ['company', 'images']);
+  assert(await js($ => !$('#panel .favorite, #panel .load-models, #panel .primary')));
+  await click('.model-choice[value="company"]');
+  await click('#files button[title="Attach Bid A.csv"]');
+  await fill('#prompt', 'Check the company quote');
+  await click('#send');
+  await waitFor(() => js($ => !!$('#review[open] #preview pre')));
+  assert.match(await content('#review-title'), /lookup.*office/i);
+  assert.deepEqual(JSON.parse(await content('#preview pre')), { quote: 42 });
+  assert.deepEqual(gateway.calls, []);
+  await click('#review[open] #approve');
+  await waitFor(() => js($ => !$('#review').open && !!$('.prose strong') && !$('#prompt').disabled));
+  assert.equal(await content('.prose strong'), '42');
+  assert.deepEqual(gateway.downloads, ['Bid A.csv']);
+  assert.deepEqual(gateway.calls, [{ name: 'lookup', arguments: { quote: 42 } }]);
+  assert.equal(gateway.completions.length, 2);
+  assert.equal(gateway.completions[0].model, 'company');
+  assert.match(JSON.stringify(gateway.completions[0].messages), /Chosen file data/);
+  assert.doesNotMatch(JSON.stringify(gateway.completions), /Personal notes|Personal reply|Cancel this draft|Unselected file data/);
+  assert.deepEqual(gateway.completions[1].messages.at(-1), { role: 'tool', tool_call_id: 'request', content: 'Quote: 42' });
+
+  await fill('#prompt', 'Do not authorize the next lookup');
+  await click('#send');
+  await waitFor(() => js($ => !!$('#review[open] #preview pre')));
+  await click('#decline');
+  await waitFor(() => js($ => !$('#review').open && !$('#prompt').disabled));
+  assert.equal(gateway.calls.length, 1);
+  assert.match(await content('#thread'), /declined/i);
+
+  gateway.result = 'Not done yet. Pending approval in FlatClaw.';
+  await fill('#prompt', 'Request a review');
+  await click('#send');
+  await waitFor(() => js($ => !!$('#review[open] #preview pre')));
+  await click('#approve');
+  await waitFor(() => js($ => !$('#review').open && !$('#prompt').disabled));
+  assert.match(await content('#thread'), /Not done yet/);
+  assert.equal(gateway.calls.length, 2);
+  assert.equal(gateway.completions.length, 4);
+
+  gateway.fail = [429, 'limit_reached', 'Do not expose server diagnostics'];
+  await fill('#prompt', 'Budget-limited draft');
+  await click('#send');
+  await waitFor(() => js($ => !$('#prompt').disabled && $('#banner').textContent.includes('weekly token limit')));
+  assert.doesNotMatch(await content('#banner'), /diagnostics/);
+  assert.equal(await js($ => $('#prompt').value), 'Budget-limited draft');
+  assert.equal(gateway.completions.length, 5);
+  gateway.fail = null;
+
+  gateway.etag = '"services-changed"';
+  gateway.session.config.mcp = {};
+  await click('#refresh');
+  await waitFor(() => js($ => !$('#desk').inert && $('#count').textContent === '0'));
+  assert.equal(await content('#model-title'), 'Company model');
+  assert.equal(await js($ => $('#prompt').value), 'Budget-limited draft');
+
+  gateway.etag = '"v2"';
+  gateway.session.config.model = 'flatclaw/images';
+  delete gateway.session.config.provider.flatclaw.models.company;
+  await fill('#prompt', 'Keep this draft unsent');
+  await click('#send');
+  await waitFor(() => js($ => $('#model-title').textContent === 'Choose model' && !$('#prompt').disabled));
+  await click('#send');
+  await waitFor(() => js($ => !!$('#panel[open] .model-choice')));
+  assert.deepEqual(await choices(), ['images']);
+  assert.equal(gateway.completions.length, 5);
+  assert.equal(await js($ => $('#prompt').value), 'Keep this draft unsent');
+  await click('.model-choice[value="images"]');
+
+  await click('#files button[title="Attach Schedule.txt"]');
+  assert.match(await content('#attached'), /Schedule\.txt/);
+  await fill('#prompt', 'Unsent company draft');
+  await mkdir(marker);
+  gateway.revoked = true;
+  await click('#refresh');
+  await waitFor(() => js($ => !!$('#welcome[open] #sign-in:enabled')));
+  await waitFor(async () => (await content('#login-message')).includes('system keychain'));
+  assert.match(await content('#login-message'), /revoked.*system keychain/i);
+  // A rejected connection takes the same login error path as a revoked saved device.
+  await connect(gateway.address, gateway.key);
+  await waitFor(() => js($ => !$('#sign-in').disabled && $('#login-message').textContent.includes('system keychain')));
+  assert.match(await content('#login-message'), /revoked.*system keychain/i);
+  assert(!String(await content('#login-message')).includes(gateway.key));
+  await rmdir(marker);
+  assert(await js($ => !$('#prompt').value && !$('#key').value && !$('#thread').textContent
+    && !$('#attached').textContent && !$('#files').textContent && !$('#model-title').textContent));
+  assert.doesNotMatch(await content('#rail'), /Estimating|company quote|Unsent company draft/);
+  await personal();
+  assert.equal(requests.length, 3);
+  await fill('#prompt', 'Fresh start');
+  await sendPersonal();
+  assert.equal(requests.length, 4);
+  const traffic = JSON.stringify(requests);
+  for (const marker of [gateway.key, gateway.session.instructions, ...gateway.files.keys(), ...gateway.files.values(),
+    'Check the company quote', 'Unsent company draft', 'Quote: 42', 'The quote is', 'Budget-limited draft']) {
+    assert(!traffic.includes(marker), 'Managed data reached the personal endpoint');
+  }
+  for (const [i, { headers, body }] of requests.entries()) {
+    assert.equal(headers.authorization, i < 3 ? 'Bearer fake-personal' : undefined);
+    assert(!Object.keys(headers).some(name => /^x-flat(code|claw)-/.test(name)));
+    if (body) assert.equal(JSON.parse(body).tools, undefined);
+  }
+  const fresh = JSON.parse(requests[3].body);
+  assert.deepEqual(fresh.messages.map(m => m.role).filter(role => role !== 'system'), ['user']);
+  assert.match(requests[3].body, /Fresh start/);
+  assert.doesNotMatch(requests[3].body, /fake-personal|Personal notes|Personal reply|Cancel this draft/);
+  await click('#switch');
+  await click('#popup[open] #buttons .primary');
+  await waitFor(() => js($ => !!$('#welcome[open] #gateway-route[aria-pressed=true]') && !!$('#desk.blank')));
+  await personal('fake-personal', true);
+  assert.doesNotMatch(await content('#history'), /Second personal draft|Fresh start|company quote/);
+  await click('#history [title="Personal notes"]');
+  await navigation();
+  assert.match(await content('#thread'), /Personal reply/);
+  assert.equal(await js($ => $('#prompt').value), '');
+  assert.equal(requests.length, 4);
+});
+
+test('Gateway projects isolate sessions, drafts, attachments and model context until disconnect', async t => {
+  const { js, waitFor, click, fill, content, navigation, resize } = await openDesktop(t);
+  const gateway = await start(t);
+  gateway.noTool = true;
+  async function connect() {
+    await fill('#address', gateway.address);
+    await fill('#key', gateway.key);
+    await click('#sign-in');
+    await waitFor(() => js($ => $('#space').value === 'personal' && !$('#switch').disabled));
+    await click('#projects [value="team"]');
+    await waitFor(() => js($ => !!$('#files [title="Attach Bid A.csv"]') && !$('#switch').disabled));
+    await navigation();
+  }
+  async function send(message) {
+    const count = gateway.completions.length;
+    await fill('#prompt', message);
+    await click('#send');
+    await waitFor(() => gateway.completions.length > count && js($ => !$('#prompt').disabled && !!$('#thread .answer')));
+  }
+  async function select(selector) {
+    await click(selector);
+    await navigation();
+  }
+  await connect();
+  await resize(800, 570);
+  await waitFor(() => js(() => innerWidth <= 800 && innerHeight <= 570));
+  await navigation();
+  await click('#toggle');
+  await navigation();
+  assert(await js($ => !$('#sidebar').offsetWidth && !$('#pick-folder').offsetWidth));
+  await click('#toggle');
+  await send('First team question');
+  await fill('#prompt', 'Team follow-up');
+  await click('#files [title="Attach Schedule.txt"]');
+  await select('#new-session');
+  assert.equal(await content('#attached'), '');
+  await send('Second team question');
+  assert.doesNotMatch(JSON.stringify(gateway.completions[1]), /First team|Team follow-up/);
+  await select('#history [title="First team question"]');
+  assert.match(await content('#thread'), /First team question/);
+  assert.doesNotMatch(await content('#thread'), /Second team/);
+  assert.equal(await js($ => $('#prompt').value), 'Team follow-up');
+  assert.match(await content('#attached'), /Schedule.txt/);
+  await select('#projects [value="personal"]');
+  assert.equal(await content('#thread'), '');
+  assert.equal(await content('#attached'), '');
+  assert.equal(await js($ => $('#prompt').value), '');
+  assert.doesNotMatch(await content('#history'), /team question/);
+  await send('My separate question');
+  assert.doesNotMatch(JSON.stringify(gateway.completions[2]), /team question|Schedule|Team follow-up/);
+  await fill('#prompt', 'My own draft');
+  await fill('#space', 'team');
+  await navigation();
+  assert.equal(await js($ => $('#prompt').value), 'Team follow-up');
+  assert.match(await content('#attached'), /Schedule.txt/);
+  assert.deepEqual(gateway.downloads, []);
+  assert.equal(gateway.completions.length, 3);
+  await click('#attached button');
+  await send('Continue the first');
+  const messages = JSON.stringify(gateway.completions[3].messages);
+  assert.match(messages, /First team question/);
+  assert.doesNotMatch(messages, /Second team question|My separate question|My own draft/);
+  await fill('#prompt', 'Remove me');
+  const team = gateway.spaces.pop();
+  await click('#refresh');
+  await waitFor(() => js($ => $('#prompt').value === 'My own draft' && !$('#projects [value="team"]')));
+  await navigation();
+  assert.match(await content('#thread'), /My separate question/);
+  assert.doesNotMatch(await content('#desk'), /team question|Remove me/);
+  gateway.spaces.push(team);
+  const listings = () => gateway.requests.filter(path => path === '/workspaces/personal').length;
+  const prior = listings();
+  gateway.holdListing = Promise.withResolvers();
+  t.after(() => gateway.holdListing.resolve());
+  await click('#refresh');
+  await waitFor(() => listings() > prior && js($ => !$('#desk').inert && !!$('#projects [value="team"]')));
+  await click('#projects [value="team"]');
+  await waitFor(() => js($ => $('#desk').inert && $('#space').value === 'personal'));
+  gateway.holdListing.resolve();
+  await navigation();
+  assert.equal(await js($ => $('#space').value), 'team');
+  assert.equal(await content('#thread'), '');
+  assert.doesNotMatch(await content('#history'), /team question|Remove me/);
+  await fill('#prompt', 'Revoked before send');
+  gateway.spaces.pop();
+  await click('#send');
+  await waitFor(() => js($ => !$('#prompt').disabled && !$('#projects [value="team"]')));
+  assert.equal(await js($ => $('#prompt').value), '');
+  assert.equal(await content('#thread'), '');
+  assert.equal(gateway.completions.length, 4);
+  await click('#account');
+  await click('#popup[open] .primary');
+  await waitFor(() => js($ => !!$('#desk.blank')));
+  gateway.spaces.push(team);
+  await click('[data-provider="flatclaw"]');
+  await connect();
+  await select('#projects [value="personal"]');
+  assert.equal(await content('#thread'), '');
+  assert.equal(await js($ => $('#prompt').value), '');
+  assert.doesNotMatch(await content('#history'), /My separate question|My own draft/);
+  assert.equal(gateway.completions.length, 4);
+});
+
+test('Portal onboarding, explicit team selection and two models in the same conversation', async t => {
+  const { js, click, fill, navigation, waitFor, content, resize } = await openDesktop(t);
+  const gateway = await start(t);
+  const id = `crate-${'f'.repeat(32)}`;
+  gateway.session.user.id = '2'.repeat(64);
+  gateway.session.workspaceId = 'personal';
+  gateway.session.config.mcp = {};
+  gateway.spaces.unshift({ id, kind: 'flatcrate', name: 'Design group' });
+  const policy = structuredClone(gateway.session);
+  policy.workspaceId = id;
+  policy.config.provider.flatclaw.models.second = { name: 'Second model', tool_call: true };
+  policy.modelSources = { company: 'primary', second: 'synthetic' };
+  policy.config.mcp.slack = { type: 'remote', enabled: true, oauth: false, url: '${FLATCODE}/mcp/slack' };
+  gateway.catalogs.set('slack', [{ name: 'read_thread', inputSchema: { type: 'object', properties: { channel_id: { type: 'string' } } } }]);
+  gateway.policies.set(id, policy);
+  gateway.projectFiles.set(id, new Map([['design.txt', 'Explicit attachment contents']]));
+  gateway.complete = ({ messages, tools, model }) => messages.at(-1).role === 'user'
+    ? { role: 'assistant', content: null, tool_calls: [{ id: 'action', type: 'function',
+        function: { name: tools[0].function.name, arguments: JSON.stringify({ channel_id: 'C123' }) } }] }
+    : { role: 'assistant', content: `Answer from ${model}` };
+  assert.match(await content('#provider-help'), /Portal.*FlatCrates.*New key/);
+  assert.equal(gateway.requests.length, 0);
+  await fill('#address', gateway.address);
+  await fill('#key', gateway.key);
+  await click('#sign-in');
+  await waitFor(() => js($ => $('#space').value === 'personal' && !$('#switch').disabled));
+  await resize(800, 570);
+  await navigation();
+  assert.equal(await content('#team-count'), '1 team');
+  assert.match(await content('#empty-help'), /personal workspace/);
+  assert.equal(await content('.team-shortcuts button'), 'Design group');
+  assert(gateway.scopes.every(s => !s.scope && !s.route.includes(id) && !s.route.includes('/team')));
+  assert.deepEqual(gateway.rpc, []);
+  await click('#connections');
+  assert((await content('#details')).includes(`${gateway.address}/me/flatcrates`));
+  assert(!(await content('#details')).includes(gateway.key));
+  // Intercept even the test clipboard write. No external browser or account is opened.
+  await js(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: text => { window.setupCopy = text; } } }) && true);
+  await click('#copy-setup');
+  assert.equal(await js(() => window.setupCopy), `${gateway.address}/me/flatcrates`);
+  await click('#buttons .outlined');
+  await fill('#prompt', 'Personal draft');
+  await click('.team-shortcuts button');
+  await navigation();
+  await waitFor(() => js($ => !!$('#files [title="Attach design.txt"]')));
+  assert.equal(await js($ => $('#prompt').value), '');
+  assert.match(await content('#managed-home'), /Slack/);
+  assert.deepEqual(gateway.rpc, []);
+  const send = async model => {
+    await click('#send');
+    await waitFor(() => js($ => $('#review').open));
+    assert.equal(await content('#review-title'), 'Send read_thread to slack?');
+    await click('#approve');
+    await waitFor(() => js(($, m) => !$('#prompt').disabled && $('#thread').textContent.includes(`Answer from ${m}`), model));
+  };
+  await fill('#prompt', 'Team opening');
+  await send('company');
+  await fill('#prompt', 'Team follow-up');
+  await click('#files [title="Attach design.txt"]');
+  const prior = await content('#thread');
+  const calls = gateway.rpc.length;
+  await click('#choose-model');
+  await waitFor(() => js($ => !!$('.model-choice[value="second"]')));
+  assert.match(await content('#panel-body'), /keeps this project/);
+  await click('.model-choice[value="second"]');
+  assert.equal(await content('#model-title'), 'Second model');
+  assert.equal(await content('#thread'), prior);
+  assert.equal(await js($ => $('#space').value), id);
+  assert.equal(await js($ => $('#prompt').value), 'Team follow-up');
+  assert.match(await content('#attached'), /design.txt/);
+  assert.equal(await content('#count'), '1');
+  assert.equal(gateway.completions.length, 2);
+  assert.equal(gateway.rpc.length, calls);
+  assert.deepEqual(gateway.downloads, []);
+  await send('second');
+  assert.deepEqual(gateway.completions.map(c => c.model), ['company', 'company', 'second', 'second']);
+  const context = JSON.stringify(gateway.completions[2].messages);
+  assert.match(context, /Team opening.*Answer from company.*Team follow-up.*Explicit attachment contents/);
+  assert.doesNotMatch(context, /Personal draft/);
+  assert.deepEqual(gateway.downloads, ['design.txt']);
+  assert.equal(gateway.calls.length, 2);
+  assert.deepEqual(gateway.calls[0], gateway.calls[1]);
+  assert(gateway.rpc.every(r => r.service === 'slack' && r.scope === id));
+  assert.equal(gateway.devices.size, 1);
+  assert.equal(await js(() => document.querySelectorAll('#history .history-entry').length), 1);
+  assert.match(await content('#history'), /2 replies/);
+  assert(!gateway.requests.some(route => route.startsWith('/me/') || route.includes('oauth')));
+  await click('#projects [value="personal"]');
+  await navigation();
+  assert.equal(await js($ => $('#prompt').value), 'Personal draft');
+  assert.equal(await content('#thread'), '');
+  assert.doesNotMatch(await content('#managed-home'), /Slack/);
+});
+
+test('team-only account waits for a choice and explains missing tools without opening Portal', async t => {
+  const { js, fill, click, waitFor, content, navigation } = await openDesktop(t);
+  const gateway = await start(t);
+  const id = `crate-${'e'.repeat(32)}`;
+  gateway.session.user.id = '3'.repeat(64);
+  gateway.session.workspaceId = 'personal';
+  gateway.session.config.mcp = {};
+  gateway.spaces = [{ id, name: 'Restricted team', kind: 'flatcrate' }];
+  gateway.policies.set(id, { ...gateway.session, workspaceId: id });
+  gateway.projectFiles.set(id, new Map());
+  await fill('#address', gateway.address);
+  await fill('#key', gateway.key);
+  await click('#sign-in');
+  await waitFor(() => js($ => !!$('.team-shortcuts button') && !$('#switch').disabled));
+  assert(await js($ => $('#prompt').readOnly && !$('#space').value));
+  assert.deepEqual(gateway.requests, ['/session', '/workspaces']);
+  await click('.team-shortcuts button');
+  await navigation();
+  assert.match(await content('#managed-home'), /No tools.*Portal/);
+  await click('#connections');
+  assert.match(await content('#details'), /needs authorization/);
+  assert.deepEqual(gateway.completions, []);
+  assert.deepEqual(gateway.rpc, []);
+  assert(!gateway.requests.some(route => route.startsWith('/me/')));
+});
+
+test('six assigned services: bounded search, scoped approval, stale capabilities and direct isolation', async t => {
+  const { js, click, fill, navigation, waitFor, content } = await openDesktop(t);
+  const gateway = await start(t);
+  const crate = `crate-${'c'.repeat(32)}`;
+  const matrix = [
+    ['figma', 'get_figma_data', { fileKey: 'design' }, 15],
+    ['figma_canvas', 'get_node_info', { nodeId: '1:2' }, 40],
+    ['fireflies', 'get_summary', { transcriptId: 'meeting' }, 24],
+    ['google', 'search_gmail_messages', { query: 'fixture' }, 145],
+    ['jira', 'confluence_get_page', { page_id: '100' }, 78],
+    ['slack', 'read_thread', { channel_id: 'C123', message_ts: '123.456' }, 33],
+  ];
+  gateway.session.workspaceId = 'personal';
+  gateway.session.user.id = '1'.repeat(64);
+  delete gateway.session.config.mcp.office;
+  const policy = structuredClone(gateway.session);
+  policy.workspaceId = crate;
+  policy.workspaceRevision = 'workspace-marker';
+  policy.toolRevision = 'credential-marker';
+  gateway.spaces.push({ id: crate, kind: 'flatcrate', name: 'Demo' });
+  gateway.policies.set(crate, policy);
+  gateway.projectFiles.set(crate, new Map());
+  const remote = id => ({ type: 'remote', enabled: true, oauth: false, url: '${FLATCODE}/mcp/' + id });
+  policy.config.mcp.untrusted = { ...remote('untrusted'), headers: { authorization: 'denied-marker' } };
+  policy.config.mcp.command = { ...remote('command'), command: ['never-run'] };
+  const tool = (name, description, args = {}) => ({ name, description, inputSchema: {
+    type: 'object', additionalProperties: false, required: Object.keys(args),
+    properties: Object.fromEntries(Object.keys(args).map(k => [k, { type: 'string' }])),
+  } });
+  for (const [id, name, args, count] of matrix) {
+    policy.config.mcp[id] = remote(id);
+    gateway.catalogs.set(id, [
+      ...Array.from({ length: count - 1 }, (_, i) => tool(`fixture_${String(i).padStart(3, '0')}`, `${id}-filler`)),
+      tool(name, `${id}-selected`, args),
+    ]);
+  }
+  gateway.catalogs.get('google').push(tool('secret', gateway.key), tool('shell', 'denied-marker'),
+    tool('unsafe', 'denied-marker', { localPath: '' }), tool('invalid/path', 'denied-marker'));
+  const search = 'find_company_tools';
+  const call = (id, name, args) => ({ role: 'assistant', content: null,
+    tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
+  const select = ([service, query, args]) => ({ messages, tools }) => {
+    if (messages.at(-1).role === 'user') return call('search', search, { service, query });
+    if (messages.at(-1).tool_call_id === 'search') return call('action', tools[0].function.name, args);
+    return { role: 'assistant', content: `${service} complete` };
+  };
+  async function send(text) {
+    await fill('#prompt', text);
+    await click('#send');
+  }
+  const review = () => waitFor(() => js($ => !!$('#review[open] #preview pre')));
+  const rejected = () => waitFor(() => js($ => !$('#review').open && !$('#prompt').disabled
+    && !!$('#prompt').value && !$('#banner').hidden));
+  await fill('#address', gateway.address);
+  await fill('#key', gateway.key);
+  await click('#sign-in');
+  await waitFor(() => js($ => $('#space').value === 'personal' && !$('#switch').disabled));
+  await click(`#projects [value="${crate}"]`);
+  await navigation();
+  assert.equal(await content('#count'), '6');
+  const aliases = [];
+  for (const entry of matrix) {
+    const [service, name, args] = entry;
+    const before = gateway.calls.length;
+    gateway.complete = select(entry);
+    await send(`Check ${service}`);
+    await review();
+    assert.equal(await content('#review-title'), `Send ${name} to ${service}?`);
+    assert.deepEqual(JSON.parse(await content('#preview pre')), args);
+    assert.equal(gateway.calls.length, before);
+    const [initial, selected] = gateway.completions.slice(-2);
+    assert.deepEqual(initial.tools.map(t => t.function.name), [search]);
+    assert.deepEqual(initial.tools[0].function.parameters.properties.service.enum, matrix.map(([id]) => id));
+    assert.equal(selected.tools.length, 2);
+    const alias = selected.tools[0].function.name;
+    aliases.push(alias);
+    assert.deepEqual(JSON.parse(selected.messages.at(-1).content).enabled, [alias]);
+    assert(selected.tools[0].function.description.includes(`${service}-selected`));
+    assert(!JSON.stringify(selected).includes('-filler'));
+    await click('#approve');
+    await waitFor(() => js(($, id) => !$('#prompt').disabled && $('#thread').textContent.includes(`${id} complete`), service));
+    assert.equal(gateway.calls.length, before + 1);
+    assert.deepEqual(gateway.rpc.at(-1), { scope: crate, service, method: 'tools/call', params: { name, arguments: args } });
+    assert.equal(await content('#review-title'), '');
+  }
+  assert(gateway.rpc.some(r => r.service === 'google' && r.params?.cursor === 'cursor-128'));
+  assert(gateway.rpc.every(r => r.scope === crate && matrix.some(([id]) => id === r.service)));
+  assert.equal(gateway.devices.size, 1);
+
+  // A second page must replace (not append to or reinterpret) the first page.
+  let stale;
+  gateway.complete = ({ messages, tools }) => {
+    const last = messages.at(-1);
+    if (last.role === 'user') return call('page1', search, { service: 'google' });
+    if (last.tool_call_id === 'page1') {
+      stale = tools[0].function.name;
+      return call('page2', search, { service: 'google', offset: JSON.parse(last.content).nextOffset });
+    }
+    return call('stale', stale, {});
+  };
+  await send('Next page');
+  await rejected();
+  const [firstPage, secondPage] = gateway.completions.slice(-2);
+  assert.equal(firstPage.tools.length, 17);
+  assert.equal(secondPage.tools.length, 17);
+  assert(secondPage.tools[0].function.description.includes('fixture_016'));
+  assert(!secondPage.tools.some(t => t.function.name === stale));
+  assert.equal(JSON.parse(secondPage.messages.at(-1).content).matches, 145);
+
+  for (const [name, args] of [[search, { service: 'disabled' }], [search, { service: 'google', command: 'forbidden' }],
+    [search, { service: '../other' }], [aliases[0], {}], ['read_file', { path: 'notes.txt' }]]) {
+    gateway.complete = () => call('denied', name, args);
+    await send('Invalid action');
+    await rejected();
+  }
+  assert(!gateway.requests.some(route => /disabled|other|untrusted|command/.test(route)));
+  gateway.complete = select(matrix.at(-1));
+  await send('Permission changed');
+  await review();
+  const removed = gateway.catalogs.get('slack').pop();
+  await click('#approve');
+  await rejected();
+  gateway.catalogs.get('slack').push(removed);
+  await send('Credential changed');
+  await review();
+  gateway.etag = '"new-credential"';
+  policy.toolRevision = 'new-marker';
+  await click('#approve');
+  await rejected();
+  await send('Credential rotated during final list');
+  await review();
+  gateway.onList = service => {
+    if (service === 'slack') {
+      gateway.etag = '"rotated-during-list"';
+      policy.toolRevision = 'rotated-marker';
+      gateway.onList = null;
+    }
+  };
+  await click('#approve');
+  await rejected();
+  assert.equal(gateway.onList, null);
+  assert.equal(gateway.calls.length, 6);
+  assert(gateway.completions.every(c => c.tools.length <= 17 && c.parallel_tool_calls === false));
+  for (const value of [gateway.key, 'denied-marker', 'never-run', 'credential-marker', 'workspace-marker', 'cursor-128', crate, policy.user.id]) {
+    assert(!JSON.stringify(gateway.completions).includes(value));
+  }
+
+  await send('Revoke during approval');
+  await review();
+  gateway.revoked = true;
+  await click('#approve');
+  await waitFor(() => js($ => !!$('#welcome[open]') && !$('#review').open));
+  assert.equal(gateway.calls.length, 6);
+  assert.equal(await content('#thread'), '');
+  assert.equal(await content('#preview'), '');
+
+  // A separate, key-authenticated OpenAI-compatible server cannot inherit or
+  // reactivate any of the previous tenant's tools, even with an exact alias.
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    requests.push({ url: req.url, headers: req.headers, body: await text(req) });
+    const message = requests.length === 1 ? call('replay', aliases.at(-1), {}) : { role: 'assistant', content: 'Direct reply' };
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message }] }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const count = gateway.requests.length;
+  await click('#personal-route');
+  await fill('#provider', 'custom');
+  await fill('#model-id', 'independent');
+  await fill('#address', `http://127.0.0.1:${server.address().port}/v1`);
+  await fill('#key', gateway.key);
+  await click('#sign-in');
+  await waitFor(() => js($ => !$('#sign-in').disabled && /device key/i.test($('#login-message').textContent)));
+  assert.equal(requests.length, 0);
+  await fill('#key', 'mock-direct-key');
+  await click('#sign-in');
+  await waitFor(() => js($ => !!$('#desk.direct #switch:enabled') && !$('#welcome').open));
+  await navigation();
+  await send('First private request');
+  await rejected();
+  await send('Fresh direct request');
+  await waitFor(() => js($ => !$('#prompt').disabled && $('#thread').textContent.includes('Direct reply')));
+  assert.equal(gateway.requests.length, count);
+  assert.equal(requests.length, 2);
+  for (const { url, headers, body } of requests) {
+    assert.equal(url, '/v1/chat/completions');
+    assert.equal(headers.authorization, 'Bearer mock-direct-key');
+    assert(!Object.keys(headers).some(k => k.startsWith('x-flat')));
+    assert.equal(JSON.parse(body).tools, undefined);
+    assert.deepEqual(JSON.parse(body).messages.map(m => m.role), ['system', 'user']);
+    for (const secret of [...aliases, search, gateway.key, crate, policy.instructions, 'mock-direct-key', 'slack', 'jira', 'figma']) {
+      assert(!body.includes(secret));
+    }
+  }
+});
+
+test('FlatCrates bind policy, tools, model choices, conversations and files to the current assignment', async t => {
+  const { js, waitFor, click, fill, content, navigation } = await openDesktop(t);
+  const gateway = await start(t);
+  const a = `crate-${'a'.repeat(32)}`, b = `crate-${'b'.repeat(32)}`;
+  gateway.session.workspaceId = 'personal';
+  gateway.session.user.id = '1'.repeat(64);
+  for (const id of [a, b]) {
+    gateway.spaces.push({ id, kind: 'flatcrate', name: 'Notes' });
+    const policy = structuredClone(gateway.session);
+    policy.workspaceId = id;
+    policy.instructions = id === a ? 'First policy' : 'Second policy';
+    if (id === b) policy.config.mcp = {};
+    policy.config.provider.flatclaw.models.private = { name: 'Private model' };
+    policy.reasoning = { private: { levels: ['low', 'medium', 'xhigh'], default: 'medium', locked: false } };
+    policy.modelSources = { company: 'synthetic', private: 'sglang', images: 'primary', unassigned: 'primary' };
+    gateway.policies.set(id, policy);
+    gateway.projectFiles.set(id, new Map([['notes.txt', id === a ? 'First body' : 'Second body']]));
+  }
+  const select = async id => {
+    await click(`#projects [value="${id}"]`);
+    await navigation();
+    assert.equal(await js($ => $('#space').value), id);
+  };
+  const send = async text => {
+    await fill('#prompt', text);
+    await click('#send');
+  };
+  const ready = () => waitFor(() => js($ => !$('#prompt').disabled && !!$('#thread .answer')));
+  await fill('#address', gateway.address);
+  await fill('#key', gateway.key);
+  await click('#sign-in');
+  await waitFor(() => js($ => $('#space').value === 'personal' && !$('#switch').disabled));
+  await navigation();
+  assert.equal(await js(() => document.querySelectorAll('.crate-label').length), 2);
+  await select(a);
+  assert.equal(await content('#space-kind'), 'FlatCrate');
+  assert(await js($ => $('#reasoning').hidden));
+  assert.equal(await content('#count'), '1');
+  assert.equal(gateway.scopes.find(s => s.scope === a).tag, undefined);
+  await click('#choose-model');
+  await waitFor(() => js($ => !!$('#panel .model-choice')));
+  assert.deepEqual(await js(() => Array.from(document.querySelectorAll('.model-list h3'), h => h.textContent)),
+    ['Synthetic passthrough', 'Private SGLang endpoint', 'SGLang or compatible endpoint']);
+  assert.deepEqual(await js(() => Array.from(document.querySelectorAll('.model-choice'), n => n.value)), ['company', 'private', 'images']);
+  await click('.model-choice[value="private"]');
+  assert.equal(await content('#reasoning .picker span'), 'Default: Medium');
+  assert.deepEqual(await js($ => Array.from($('#reasoning-effort').options, o => o.value)), ['', 'low', 'medium', 'xhigh']);
+  await fill('#reasoning-effort', 'xhigh');
+  await click('#files [title="Attach notes.txt"]');
+  await send('First question');
+  await waitFor(() => js($ => $('#review').open));
+  await click('#approve');
+  await ready();
+  assert.equal(gateway.completions[0].model, 'private');
+  assert.deepEqual(gateway.completions.map(body => body.reasoning_effort), ['xhigh', 'xhigh']);
+  assert.match(JSON.stringify(gateway.completions[0]), /First body/);
+  assert.match(JSON.stringify(gateway.completions[0]), /First policy/);
+  assert.equal(gateway.calls.length, 1);
+  assert.deepEqual(gateway.scopes.filter(s => s.route.startsWith('/mcp/')).map(s => s.scope), [a, a, a, a, a]);
+  assert.deepEqual(gateway.methods, ['initialize', 'notifications/initialized', 'tools/list', 'tools/list', 'tools/call']);
+  await fill('#prompt', 'First draft');
+  await click('#files [title="Attach notes.txt"]');
+  await click('#new-session');
+  await navigation();
+  gateway.noTool = true;
+  await send('Other conversation');
+  await ready();
+  assert.doesNotMatch(JSON.stringify(gateway.completions.at(-1)), /First question|First body/);
+  assert.equal(gateway.completions.at(-1).reasoning_effort, 'xhigh');
+  await click('#history [title="First question"]');
+  await navigation();
+  await select(b);
+  assert.equal(gateway.scopes.find(s => s.scope === b).tag, undefined);
+  assert.equal(await content('#space-name'), 'Notes (2)');
+  assert(await js($ => $('#reasoning').hidden));
+  assert.equal(await content('#count'), '0');
+  assert.equal(await content('#model-title'), 'Company model');
+  assert.equal(await js($ => $('#prompt').value), '');
+  assert.equal(await content('#attached'), '');
+  assert.doesNotMatch(await content('#desk'), /First question|Other conversation/);
+  await click('#choose-model');
+  await waitFor(() => js($ => !!$('#panel .model-choice')));
+  await click('.model-choice[value="private"]');
+  assert.equal(await js($ => $('#reasoning-effort').value), '', 'Same alias, different FlatCrate');
+  await waitFor(() => js($ => !!$('#files [title="Attach notes.txt"]')));
+  await js(() => window.ondrop({ preventDefault() {}, dataTransfer: { files: [new File(['Second upload'], 'upload.txt')] } }));
+  assert.match(await content('#popup h2'), /FlatCrate: Notes \(2\)/);
+  await click('#popup[open] .primary');
+  await waitFor(() => js($ => !!$('#files [title="Attach upload.txt"]')));
+  assert.equal(gateway.projectFiles.get(b).get('upload.txt'), 'Second upload');
+  assert(!gateway.projectFiles.get(a).has('upload.txt'));
+  assert.equal(await content('#attached'), '');
+  await click('#files [title="Attach notes.txt"]');
+  await send('Second question');
+  await ready();
+  assert.equal(gateway.completions.at(-1).tools, undefined);
+  assert(!Object.hasOwn(gateway.completions.at(-1), 'reasoning_effort'));
+  assert.match(JSON.stringify(gateway.completions.at(-1)), /Second body/);
+  assert.doesNotMatch(JSON.stringify(gateway.completions.at(-1)), /First|Other conversation|Second upload/);
+  assert.deepEqual(gateway.scopes.filter(s => s.route.startsWith('/openai/')).map(s => s.scope), [a, a, a, b]);
+  assert(gateway.scopes.filter(s => s.route.startsWith('/workspaces')).every(s => !s.scope && s.optIn === (s.route === '/workspaces' ? '1' : undefined)));
+  await select(a);
+  assert.equal(await content('#model-title'), 'Private model');
+  assert.equal(await js($ => $('#reasoning-effort').value), 'xhigh');
+  assert.equal(await js($ => $('#prompt').value), 'First draft');
+  assert.match(await content('#attached'), /notes.txt/);
+  gateway.etag = '"changed"';
+  delete gateway.policies.get(a).config.provider.flatclaw.models.private;
+  gateway.holdPolicy = Promise.withResolvers();
+  t.after(() => gateway.holdPolicy.resolve());
+  await click('#choose-model');
+  assert(await js($ => $('#panel').open && !$('.model-choice')));
+  await click('#panel [title="Close panel"]');
+  await click('#choose-model');
+  gateway.holdPolicy.resolve();
+  await waitFor(() => js($ => !!$('.model-choice') && $('#model-title').textContent === 'Choose model'));
+  assert(await js($ => !$('.model-choice[value="private"]')));
+  assert(await js($ => $('#reasoning').hidden && !$('#reasoning select')));
+  await click('.model-choice[value="company"]');
+  assert.equal(gateway.completions.length, 4);
+  gateway.noTool = false;
+  await click('#send');
+  await waitFor(() => js($ => $('#review').open));
+  gateway.spaces = gateway.spaces.filter(s => s.id !== a);
+  await click('#approve');
+  await waitFor(() => js($ => !$('#prompt').disabled && $('#prompt').readOnly && !$('#review').open));
+  assert.equal(gateway.calls.length, 1, 'Lost membership while awaiting approval');
+  assert.equal(await content('#thread'), '');
+  assert.equal(await content('#attached'), '');
+  assert.equal(await js($ => $('#prompt').value), '');
+  assert.doesNotMatch(await content('#desk'), /First question|Other conversation|First draft/);
+  await select(b);
+  assert.match(await content('#thread'), /Second question/);
+  gateway.policies.get(b).user.id = '2'.repeat(64);
+  gateway.etag = '"new-account"';
+  await click('#refresh');
+  await waitFor(() => js($ => !!$('#welcome[open]') && !!$('#desk.blank')));
+  assert.doesNotMatch(await content('#desk'), /Second question|notes.txt/);
+});
+
+test('managed reasoning follows defaults, respects locks and forgets stale overrides', async t => {
+  const { js, waitFor, click, fill, content, navigation, resize } = await openDesktop(t);
+  const gateway = await start(t);
+  gateway.noTool = true;
+  const open = { levels: ['none', 'low', 'high', 'max'], default: 'high', locked: false };
+  gateway.session.reasoning = {
+    company: open,
+    images: { levels: ['low', 'high'], default: null, locked: false },
+  };
+  async function connect() {
+    await fill('#address', gateway.address);
+    await fill('#key', gateway.key);
+    await click('#sign-in');
+    await waitFor(() => js($ => !!$('#reasoning-effort') && !$('#switch').disabled));
+    await navigation();
+  }
+  async function choose(alias) {
+    await click('#choose-model');
+    await waitFor(() => js($ => !!$('#panel[open] .model-choice')));
+    await click(`.model-choice[value="${alias}"]`);
+  }
+  async function send(text, effort) {
+    const before = gateway.completions.length;
+    await fill('#prompt', text);
+    await click('#send');
+    await waitFor(() => gateway.completions.length > before && js($ => !$('#prompt').disabled));
+    const body = gateway.completions.at(-1);
+    if (effort) assert.equal(body.reasoning_effort, effort);
+    else assert(!Object.hasOwn(body, 'reasoning_effort'));
+  }
+  await connect();
+  await resize(800, 570);
+  await navigation();
+  assert.equal(await content('#reasoning .picker span'), 'Default: High');
+  await send('Use the recommendation');
+  await fill('#reasoning-effort', 'none');
+  await send('Explicitly disable reasoning', 'none');
+  await choose('images');
+  assert.equal(await content('#reasoning option'), 'Follow provider default');
+  await fill('#reasoning-effort', 'low');
+  await choose('company');
+  assert.equal(await js($ => $('#reasoning-effort').value), 'none');
+  await fill('#reasoning-effort', '');
+  await send('Back to default');
+  await fill('#reasoning-effort', 'low');
+  gateway.etag = '"locked"';
+  gateway.session.reasoning.company = { levels: ['max'], default: 'max', locked: true };
+  await fill('#prompt', 'Review me before sending');
+  await click('#send');
+  await waitFor(() => js($ => !$('#prompt').disabled && !!$('.effort-lock')));
+  assert.equal(await content('#reasoning'), 'Max');
+  assert(await js($ => !$('#reasoning select') && $('.effort-lock').title.includes('Locked')));
+  assert.equal(await js($ => $('#prompt').value), 'Review me before sending');
+  assert.equal(gateway.completions.length, 3);
+  await send('Reviewed');
+  gateway.etag = '"unlocked"';
+  gateway.session.reasoning.company = open;
+  await click('#refresh');
+  await navigation();
+  assert.equal(await js($ => $('#reasoning-effort').value), '', 'Unlocking must not restore stale overrides');
+  await fill('#reasoning-effort', 'max');
+  gateway.etag = '"reduced"';
+  gateway.session.reasoning.company = { ...open, levels: ['low', 'high'] };
+  await choose('company');
+  assert.equal(await js($ => $('#reasoning-effort').value), '');
+  assert(await js($ => !$('#reasoning option[value="max"]')));
+  await fill('#reasoning-effort', 'low');
+  await click('#account');
+  await click('#popup[open] .primary');
+  await waitFor(() => js($ => !!$('#desk.blank') && $('#reasoning').hidden));
+  await click('[data-provider="flatclaw"]');
+  await connect();
+  assert.equal(await js($ => $('#reasoning-effort').value), '', 'No overrides across connections');
+  assert.equal(gateway.completions.length, 4);
+});

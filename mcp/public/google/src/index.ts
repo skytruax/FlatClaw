@@ -3,7 +3,7 @@
  * FlatClaw per-user Google MCP — REST-only.
  *
  * Toolset gating via `GOOGLE_MCP_TOOLSET=core|full` env. The full surface
- * (58 tools, ~17k tokens of zod schemas) blows a 32k-context model's
+ * blows a 32k-context model's
  * prompt budget — empirically verified on Gemma 4 E4B. `core` ships
  * ~14 essential tools (~4k tokens). `full` is required on 128k+
  * context models (Gemma 4 31B prod).
@@ -13,13 +13,17 @@ import { compactDescription, compactParamsSchema } from "./tool-compress.js";
 import { wrapServerForCatalog } from "./catalog-wrapper.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { GoogleApiClient } from "./google-client.js";
-import { parseApprovalTools, pendingApprovalResult } from "./approval.js";
+import { parseApprovalTools } from "./approval.js";
 import { registerGmailTools } from "./tools/gmail.js";
 import { registerDriveTools } from "./tools/drive.js";
 import { registerCalendarTools } from "./tools/calendar.js";
 import { registerDocsTools } from "./tools/docs.js";
 import { registerSheetsTools } from "./tools/sheets.js";
 import { registerPeopleTools } from "./tools/people.js";
+import { registerCollaboration } from "./tools/collaboration.js";
+import { registerFiles } from "./tools/files.js";
+import { registerDocumentEditing } from "./tools/document-editing.js";
+import { registerSheetEditing } from "./tools/sheet-editing.js";
 
 /**
  * Core tool set — covers the agent's day-to-day Google work:
@@ -54,6 +58,8 @@ const CORE_TOOLS = new Set([
 ]);
 
 function shouldRegister(toolset: string, name: string): boolean {
+  // Old provisioned entries do not yet have GOOGLE_MCP_MANAGED. Fail closed.
+  if (process.env.GOOGLE_MCP_MANAGED !== "false" && ["drive_upload", "drive_download"].includes(name)) return false;
   if (toolset === "core") return CORE_TOOLS.has(name);
   return true;
 }
@@ -107,26 +113,9 @@ async function main() {
         args[1] =
           `HUMAN-APPROVAL GATED: this composes the request and pauses for sign-off in the FlatClaw approvals queue — it never executes directly. ${args[1]}`;
       }
-      const hIdx = args.length - 1;
-      const handler = args[hIdx];
-      if (typeof handler === "function") {
-        args[hIdx] = async (...hargs: unknown[]) => {
-          api.armCompose();
-          try {
-            const res = await (handler as (...a: unknown[]) => Promise<unknown>)(...hargs);
-            // The client captures the first mutating call whether or not
-            // handleToolCall swallowed the abort into its own error result.
-            const composed = api.takeComposed();
-            if (composed) {
-              return pendingApprovalResult({ tool: name, args: hargs[0], composed });
-            }
-            return res; // no mutation attempted (reads / validation error) — pass through
-          } finally {
-            api.disarmCompose();
-          }
-        };
-      }
     }
+    const handler = args.at(-1) as (...input: unknown[]) => Promise<unknown>;
+    args[args.length - 1] = (...input: unknown[]) => api.invoke(name, input[0], () => handler(...input));
     return catalogTool(...(args as Parameters<typeof catalogTool>));
   }) as typeof baseServer.tool;
   const server = new Proxy(catalogServer, {
@@ -144,6 +133,10 @@ async function main() {
   registerDocsTools(server, api);
   registerSheetsTools(server, api);
   registerPeopleTools(server, api);
+  registerCollaboration(server, api);
+  registerFiles(server, api);
+  registerDocumentEditing(server, api);
+  registerSheetEditing(server, api);
 
   console.error("[google-mcp] tools registered, starting transport");
 

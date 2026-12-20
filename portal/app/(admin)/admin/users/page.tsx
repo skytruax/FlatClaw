@@ -1,4 +1,5 @@
 import { db, schema } from "@/lib/db/client";
+import { requireAdmin } from "@/lib/auth/guards";
 import { desc } from "drizzle-orm";
 import Link from "next/link";
 import { revalidatePath } from "next/cache";
@@ -55,6 +56,7 @@ async function fetchGatewayStatus() {
 /** Start / stop / restart one user's gateway (per-user mode). */
 async function gatewayAction(formData: FormData) {
   "use server";
+  await requireAdmin();
   const agentId = String(formData.get("agentId") ?? "");
   const action = String(formData.get("action") ?? "");
   let status: "ok" | "fail" = "ok";
@@ -78,6 +80,7 @@ async function gatewayAction(formData: FormData) {
 
 async function createUser(formData: FormData) {
   "use server";
+  await requireAdmin();
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   const identityName = String(formData.get("identityName") ?? "").trim();
   const identityEmoji = String(formData.get("identityEmoji") ?? "").trim();
@@ -131,6 +134,7 @@ async function createUser(formData: FormData) {
 
 async function purgeOrphanAgents() {
   "use server";
+  await requireAdmin();
   try {
     const portalAgentIds = new Set(
       (await db.select().from(schema.users)).map((r) => r.agentId).filter(
@@ -167,6 +171,7 @@ async function purgeOrphanAgents() {
 
 async function deleteUser(formData: FormData) {
   "use server";
+  await requireAdmin();
   const id = String(formData.get("id") ?? "");
   if (!id) return;
   const { eq } = await import("drizzle-orm");
@@ -250,6 +255,7 @@ export default async function UsersPage({
 }: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  await requireAdmin();
   const sp = (await searchParams) ?? {};
   const op = typeof sp.op === "string" ? sp.op : undefined;
   const status = typeof sp.status === "string" ? sp.status : undefined;
@@ -292,9 +298,12 @@ export default async function UsersPage({
             : "Each user has an agent of their own on this tenant's gateway."
         }
         actions={
-          <span className="text-sm text-[hsl(var(--brand-accent-fg))/0.75]">
-            {rows.length} {rows.length === 1 ? "user" : "users"}
-          </span>
+          <>
+            <Link className="fc-btn fc-btn-on-dark" href="/admin/settings#gateway-catalog">FlatClaw Gateway catalog</Link>
+            <span className="text-sm text-[hsl(var(--brand-accent-fg))/0.75]">
+              {rows.length} {rows.length === 1 ? "user" : "users"}
+            </span>
+          </>
         }
       />
       <div className="mx-auto max-w-6xl p-6">
@@ -333,7 +342,7 @@ export default async function UsersPage({
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-sm font-medium">
-              {perUser ? "FlatClaw gateways (one per user)" : "FlatClaw Gateway"}
+              {perUser ? "OpenClaw agent gateways (one per user)" : "OpenClaw agent gateway"}
             </h2>
             <p className="text-xs text-[hsl(var(--fc-fg-muted))]">
               {gatewayStatus.ok ? (
@@ -342,7 +351,7 @@ export default async function UsersPage({
                   : `Connected — ${gatewayStatus.models.length} model${gatewayStatus.models.length === 1 ? "" : "s"}, ${gatewayStatus.agents.length} agent${gatewayStatus.agents.length === 1 ? "" : "s"}`
               ) : gatewayStatus.starting ? (
                 <>
-                  Gateway is starting up after a config change…
+                  OpenClaw is starting up after a config change…
                   <GatewayStatusPoller enabled />
                 </>
               ) : (

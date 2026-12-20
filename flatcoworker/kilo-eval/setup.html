@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+  <title>FlatCoworker Eval | Connection</title>
+  <link rel="stylesheet" href="setup.css">
+  <script defer src="setup.js"></script>
+</head>
+<body>
+  <header><img width="166" src="../../web/public/branding/wordmark-white.svg" alt="FlatClaw"><span>Evaluation</span></header>
+  <main>
+    <h1>Connect FlatCoworker</h1>
+    <p>Use the address and token issued by your administrator for this device. The token is not saved.</p>
+    <form autocomplete="off">
+      <label for="address">FlatClaw Gateway address</label>
+      <input id="address" placeholder="https://gateway.example.org" maxlength="2048" autofocus required spellcheck="false">
+      <label for="token">Per-device token</label>
+      <input id="token" type="password" autocomplete="off" maxlength="128" required placeholder="flatcode_...">
+      <button type="submit">Connect to FlatClaw Gateway</button>
+    </form>
+    <div role="status"></div>
+    <button id="providers" type="button">Use another provider</button>
+    <p>Open Settings &gt; AI Providers after onboarding. You can skip the optional account sign-in.</p>
+  </main>
+  <footer>Evaluation only, not for production.<img width="82" src="../../web/public/partners/kirk-tech-solutions-white.svg" alt="Kirk Tech Solutions"></footer>
+</body>
+</html>

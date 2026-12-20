@@ -4,6 +4,7 @@
 const fs = require("fs");
 const path = require("path");
 const PAGE = fs.readFileSync(path.join(__dirname, "display-page.js"), "utf8");
+const TIMER = fs.readFileSync(path.join(__dirname, "model-timer-page.js"), "utf8");
 const KEY = "display", UPDATE = "flatcodeDisplayUpdate", CHANGED = "flatcodeDisplayChanged", ERROR = "flatcodeDisplayError";
 const EMPTY = { text: "", secondary: "", reasoning: "" };
 
@@ -22,11 +23,11 @@ function saved(store) { return clean(store.get(KEY)) ?? { ...EMPTY }; }
 function json(value) { return JSON.stringify(value).replaceAll("<", "\\u003c").replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029"); }
 
 /** Adds our script ahead of Kilo's, using the nonce already present in Kilo's Content Security Policy. */
-function html(source, colors) {
+function html(source, colors, profile = "") {
   if (source.includes("data-flatcode-display-bootstrap")) return source;
   const nonce = /\bscript-src\s+[^;\"]*'nonce-([^']+)'/.exec(source)?.[1];
   if (!nonce || !source.includes("<head>")) throw new Error("Kilo's webview HTML has no recognizable script nonce and head element.");
-  const script = `<script data-flatcode-display-bootstrap nonce="${nonce}">(${PAGE}\n)(${json(colors)});</script>`;
+  const script = `<script data-flatcode-display-bootstrap nonce="${nonce}">(${PAGE}\n)(${json(colors)}, ${TIMER}\n, ${json(profile)});</script>`;
   return source.replace("<head>", () => `<head>${script}`); // a function: in a text, "$&" and its like would be read as patterns
 }
 
@@ -43,7 +44,7 @@ function descriptor(webview) {
  * @param {(text: string) => void} say
  * @returns {(webview: import("vscode").Webview, owner: import("vscode").WebviewView | import("vscode").WebviewPanel) => void}
  */
-exports.create = (store, say) => {
+exports.create = (store, say, profile) => {
   const pages = new Set();
   const fail = (webview, error) => {
     const message = `FlatCode could not save the Display settings: ${error.message}`;
@@ -70,7 +71,7 @@ exports.create = (store, say) => {
         get() { return original.get.call(webview); },
         set(source) {
           let enhanced = source;
-          try { enhanced = html(source, saved(store)); }
+          try { enhanced = html(source, saved(store), profile); }
           catch (error) { console.error("[FlatCode] Display settings were not added:", error); say(`FlatCode could not add its Display settings: ${error.message}`); }
           original.set.call(webview, enhanced);
         },

@@ -1,19 +1,16 @@
-import { signIn } from "@/lib/auth/config";
+import { auth, signIn } from "@/lib/auth/config";
 import { redirect } from "next/navigation";
-import { auth } from "@/lib/auth/config";
 import Image from "next/image";
 
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; callbackUrl?: string }>;
+  searchParams: Promise<{ error?: string }>;
 }) {
   const session = await auth();
-  if (session?.user) {
-    redirect(session.user.role === "admin" ? "/admin/users" : "/me/chat");
-  }
+  if (session?.user) redirect("/");
 
-  const { error, callbackUrl } = await searchParams;
+  const { error } = await searchParams;
 
   async function login(formData: FormData) {
     "use server";
@@ -22,7 +19,7 @@ export default async function LoginPage({
     await signIn("credentials", {
       email,
       password,
-      redirectTo: "/admin/users",
+      redirectTo: "/",
     });
   }
 
@@ -38,8 +35,9 @@ export default async function LoginPage({
             priority
             className="mb-6 h-14 w-auto"
           />
-          <div className="fc-eyebrow mb-1.5">Your tenancy</div>
-          <h1 className="fc-title mb-5 text-2xl text-[hsl(var(--fc-fg-primary))]">Sign in</h1>
+          <div className="fc-eyebrow mb-1.5">FlatClaw Portal</div>
+          <h1 className="fc-title text-2xl text-[hsl(var(--fc-fg-primary))]">Sign in</h1>
+          <p className="mb-5 mt-2 text-sm text-[hsl(var(--fc-fg-secondary))]">Use your work account to connect services and set up FlatCoworker or FlatCode.</p>
           {error && (
             <div className="mb-4 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-red-200">
               That email and password do not match an account here.

@@ -21,11 +21,12 @@
 </head>
 <body>
 <h1>Connect to FlatClaw</h1>
-<p>Enter the address of your company's FlatClaw server and the key your administrator gave you.</p>
+<p>Connect your accounts once on the Portal's FlatCrates page. Sign in here with the Portal address and a device key for this installation.</p>
+<p>If you have a FlatCrate, choose it or Personal for this project. Switch later from FlatClaw Gateway in the status bar.</p>
 <form id="form">
   <label for="address">Server address</label>
   <input id="address" type="text" placeholder="https://" autocomplete="off" spellcheck="false" required>
-  <label for="key">Key</label>
+  <label for="key">Device key</label>
   <input id="key" type="password" placeholder="flatcode_…" autocomplete="off" required>
   <button id="go" type="submit">Connect</button>
   <p id="message" role="status"></p>
@@ -40,7 +41,7 @@
 <script nonce="NONCE">
   const vscode = acquireVsCodeApi(), $ = (id) => document.getElementById(id);
   const say = (text, quiet) => { $("message").textContent = text ?? ""; $("message").className = quiet ? "quiet" : ""; };
-  $("form").addEventListener("submit", (e) => { e.preventDefault(); $("go").disabled = true; say("Connecting…", true); vscode.postMessage({ type: "connect", address: $("address").value, key: $("key").value }); });
+  $("form").addEventListener("submit", (e) => { e.preventDefault(); $("go").disabled = true; say("Connecting…", true); vscode.postMessage({ type: "connect", address: $("address").value, key: $("key").value }); $("key").value = ""; });
   $("own").addEventListener("click", () => vscode.postMessage({ type: "own" }));
   addEventListener("message", ({ data }) => { $("go").disabled = false; $("own").textContent = data.back ? "Back to FlatCode" : "Use my own provider"; $("why").hidden = data.back; if (data.address && !$("address").value) $("address").value = data.address; say(data.message); });
   vscode.postMessage({ type: "ready" });

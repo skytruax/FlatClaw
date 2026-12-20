@@ -10,6 +10,8 @@ export async function start(t) {
   const key = newKey();
   const state = {
     key, devices: new Set(), methods: [], requests: [], downloads: [], completions: [], calls: [],
+    scopes: [], policies: new Map(), projectFiles: new Map(), catalogs: new Map(), rpc: [],
+    spaces: [{ id: 'personal', name: 'My files' }, { id: 'team', name: 'Estimating' }],
     files: new Map([['Bid A.csv', 'Chosen file data'], ['Schedule.txt', 'Unselected file data']]),
     session: {
       server: { name: 'Example Company' }, user: { name: 'Demo User' }, instructions: 'Use full sentences.',
@@ -31,6 +33,8 @@ export async function start(t) {
     const url = new URL(req.url, state.address);
     const route = url.pathname.replace(/^\/api\/flatcode\/v1/, '');
     state.requests.push(route);
+    const scope = req.headers['x-flatclaw-workspace'];
+    state.scopes.push({ route, scope, optIn: req.headers['x-flatclaw-flatcrates'], tag: req.headers['if-none-match'] });
     const respond = (body, status = 200) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
     const refuse = (status, code, message) => respond({ error: { code, message } }, status);
     if (state.revoked || req.headers.authorization !== `Bearer ${key}`) return refuse(401, 'unknown_key', 'Invalid key');
@@ -41,33 +45,50 @@ export async function start(t) {
     const body = Buffer.concat(chunks).toString();
     if (route === '/session') {
       if (state.redirect) return res.writeHead(302, { location: '/unexpected' }).end();
-      if (req.headers['if-none-match'] === '"v1"') return res.writeHead(304).end();
-      res.setHeader('etag', '"v1"');
-      return respond(state.session);
+      if (scope && !state.policies.has(scope)) return refuse(403, 'policy', 'Not assigned');
+      if (state.holdPolicy) await state.holdPolicy.promise;
+      const etag = state.etag || '"v1"';
+      if (req.headers['if-none-match'] === etag) return res.writeHead(304).end();
+      res.setHeader('etag', etag);
+      return respond(scope ? state.policies.get(scope) : state.session);
     }
-    if (route === '/workspaces') return respond({ workspaces: [{ id: 'personal', name: 'My files' }, { id: 'team', name: 'Estimating' }] });
-    if (route === '/workspaces/personal') return respond({ files: [] });
-    if (route === '/workspaces/team') {
+    if (route === '/workspaces') return respond({ workspaces: state.spaces });
+    if (route === '/workspaces/personal') {
+      if (state.holdListing) await state.holdListing.promise;
+      return respond({ files: [] });
+    }
+    const files = route === '/workspaces/team' ? state.files : state.projectFiles.get(route.slice('/workspaces/'.length));
+    if (files) {
       const path = url.searchParams.get('path');
       if (req.method === 'POST') {
-        if (state.files.has(path)) return refuse(409, 'exists', 'That name is taken.');
+        if (files.has(path)) return refuse(409, 'exists', 'That name is taken.');
         if (req.headers['content-type'] !== 'application/octet-stream') return refuse(400, 'body', 'Use a raw upload.');
-        state.files.set(path, body);
+        files.set(path, body);
         return respond({}, 201);
       }
       if (url.searchParams.has('download')) {
         state.downloads.push(path);
-        return res.end(state.files.get(path));
+        return res.end(files.get(path));
       }
-      return respond({ files: [...state.files].map(([name, data]) => ({ path: name, name, directory: false, size: data.length })) });
+      return respond({ files: [...files].map(([name, data]) => ({ path: name, name, directory: false, size: data.length })) });
     }
-    if (route === '/mcp/office') {
+    if (route.startsWith('/mcp/')) {
+      const service = route.slice('/mcp/'.length);
+      const entries = state.catalogs.get(service);
+      if (!entries && service !== 'office') return refuse(403, 'policy', 'Not assigned');
       const { id, method, params } = JSON.parse(body);
       state.methods.push(method);
+      state.rpc.push({ scope, service, method, params });
       const rpc = result => respond({ jsonrpc: '2.0', id, result });
       if (method === 'initialize') return rpc({ protocolVersion: params.protocolVersion });
       if (req.headers['mcp-protocol-version'] !== '2025-06-18') return refuse(400, 'protocol', 'Unexpected MCP protocol');
       if (method === 'notifications/initialized') return res.writeHead(202).end();
+      if (method === 'tools/list' && entries) {
+        state.onList?.(service);
+        const first = params.cursor ? Number(params.cursor.slice(7)) : 0;
+        const end = first + 32;
+        return rpc({ tools: entries.slice(first, end), nextCursor: end < entries.length ? `cursor-${end}` : undefined });
+      }
       if (method === 'tools/list') return rpc({ tools: [{ name: 'lookup', description: 'Look up a quote',
         inputSchema: { type: 'object', properties: { quote: { anyOf: [{ type: 'integer' }, { type: 'null' }] } } } }] });
       if (method === 'tools/call') {
@@ -80,6 +101,7 @@ export async function start(t) {
       const input = JSON.parse(body);
       state.completions.push(input);
       if (state.fail) return refuse(...state.fail);
+      if (state.complete) return respond({ choices: [{ message: state.complete(input) }] });
       const tool = !state.noTool && input.messages.at(-1).role === 'user';
       const message = tool ? { role: 'assistant', content: null, tool_calls: state.batch ?? [{ id: 'request', type: 'function',
         function: { name: state.unavailable || input.tools?.[0]?.function.name, arguments: '{ "quote": 42 }' } }] }

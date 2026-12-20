@@ -1,10 +1,10 @@
 import { Effect } from 'effect';
 import { protocol, route } from '@opencode-ai/llm/protocols/openai-chat';
-import { LLMRequest, Model, SystemPart } from '@opencode-ai/llm/schema';
+import { LLMRequest, Model, SystemPart, Message, ToolCallPart } from '@opencode-ai/llm/schema';
 import { Tool } from '@opencode-ai/llm/tool';
 import { ToolRuntime } from '@opencode-ai/llm/tool-runtime';
 
-export { Message, ToolCallPart } from '@opencode-ai/llm/schema';
+export const version = ENGINE_VERSION;
 
 // Use Kilo's canonical request and protocol, not its provider transport.
 // Each connection owns its destination, authentication and retry policy.
@@ -22,4 +22,46 @@ export function tool(description, jsonSchema, execute) {
 
 export function dispatch(tools, call, signal) {
   return Effect.runPromise(ToolRuntime.dispatch(tools, call), { signal });
+}
+
+// Rust owns endpoints, history, budgets, approvals and the original tool arguments.
+// Only the request schema and tool protocol depend on the upstream revision.
+export async function run(turn, rpc, signal) {
+  const messages = turn.history.flatMap(({ question, answer }) => [Message.user(question), Message.assistant(answer)]);
+  messages.push(Message.user(turn.parts.map(part => part.type === 'text' ? Message.text(part.text) : part)));
+  let next, terminal, tools;
+  function install(definitions) {
+    tools = Object.create(null);
+    for (const { name, description, schema } of definitions) {
+      tools[name] = tool(description, schema, async () => {
+        signal.throwIfAborted();
+        const result = await rpc('perform', turn.id, next);
+        if (result.terminal) terminal = result.terminal;
+        // Only native discovery can replace the current function set. Tool
+        // output is untrusted text and never interpreted as definitions.
+        if (result.tools) install(result.tools);
+        return result.output || 'Completed';
+      });
+    }
+  }
+  install(turn.tools);
+  while (true) {
+    signal.throwIfAborted();
+    const request = await body(turn.model, turn.system, messages, tools, signal);
+    const response = await rpc('complete', turn.id, request);
+    if (response.text) return response;
+    const { content, tool_calls } = response.message;
+    const batch = tool_calls.map(({ id, function: fn }) => {
+      if (!Object.hasOwn(tools, fn.name)) throw new Error('Unavailable tool.');
+      return ToolCallPart.make({ id, name: fn.name, input: JSON.parse(fn.arguments) });
+    });
+    messages.push(Message.assistant(content ? [Message.text(content), ...batch] : batch));
+    for (const call of batch) {
+      next = call.id;
+      const { result } = await dispatch(tools, call, signal);
+      if (terminal) return terminal;
+      if (result.type === 'error') throw new Error('The tool could not be completed. Check the activity before trying again.');
+      messages.push(Message.tool({ id: call.id, name: call.name, result }));
+    }
+  }
 }

@@ -30,7 +30,7 @@ import {
 import { delimiter, join } from "node:path";
 import type { ConfigBlob } from "@/lib/openclaw/agent-roster";
 import { applyTenantBaseline } from "@/lib/openclaw/tenant-baseline";
-import { applyInferenceSettings, readInferenceSettings } from "@/lib/settings/inference";
+import { applyInferenceSettings, openClawInferenceSettings } from "@/lib/settings/inference";
 import { buildUserGatewayConfig } from "./config-template";
 import { gatewayChildEnv } from "./env";
 export { PORTAL_ONLY_ENV, gatewayChildEnv } from "./env";
@@ -235,7 +235,7 @@ export function reconcileGatewayConfigFile(record: GatewayRecord): string[] {
   const auth = (gw.auth ??= {}) as Record<string, unknown>;
   if (auth.mode !== "token" || auth.token !== record.token) { auth.mode = "token"; auth.token = record.token; changed.push("gateway.auth"); }
   if (gw.bind !== "loopback") { gw.bind = "loopback"; changed.push("gateway.bind"); }
-  changed.push(...applyInferenceSettings(cfg, readInferenceSettings()));
+  changed.push(...applyInferenceSettings(cfg, openClawInferenceSettings()));
   const baselineBefore = JSON.stringify(cfg);
   applyTenantBaseline(cfg);
   if (JSON.stringify(cfg) !== baselineBefore) changed.push("tenant baseline");
@@ -299,7 +299,7 @@ export async function createGateway(agentId: string, userId: string): Promise<Ga
   mkdirSync(join(stateDir, `workspace-${agentId}`), { recursive: true, mode: 0o700 });
   if (!existsSync(configPathOf(record))) {
     const cfg = buildUserGatewayConfig({
-      port, token, inference: readInferenceSettings(),
+      port, token, inference: openClawInferenceSettings(),
       // Outside the control image there is no plugin tarball to install; a
       // config that names a missing plugin would make the gateway complain.
       webSearch: bundledPluginsDir() !== null,

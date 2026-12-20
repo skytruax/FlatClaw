@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { applyInferenceSettings, normalizeInferenceUrl, type InferenceSettings } from "./inference-config";
+import { applyAppModels, applyInferenceSettings, inferenceProviderEntry, normalizeInferenceUrl, type InferenceSettings } from "./inference-config";
 
 const on: InferenceSettings = { url: "http://inference:8000/v1", modelId: "gemma-4-31b-it", contextWindow: 262144, source: "portal" };
 const off: InferenceSettings = { url: null, modelId: "gemma-4-31b-it", contextWindow: 262144, source: "none" };
@@ -42,8 +42,40 @@ describe("inference settings", () => {
     assert.equal(c2.models.providers.openai.api, "openai-completions");
   });
 
+  it("registers app models and a separate private provider without replacing the agent's policy or default", () => {
+    const agent = { model: "flatclaw-private/local", modelPolicy: { allow: ["flatclaw-private/local"] } };
+    const cfg = { agents: { entries: { office: agent }, defaults: { model: "openai/gemma-4-31b-it" } }, models: { providers: {} } };
+    const privateProvider = { url: "http://second:8000/v1", modelId: "local", contextWindow: 8192, maxOutputTokens: 512 };
+    const extra = { id: "editor", context: 32768, output: 16384, images: true };
+    const settings = { ...on, privateProvider, additionalModels: [extra, extra] };
+    applyInferenceSettings(cfg, settings);
+    assert.deepEqual(applyInferenceSettings(cfg, settings), []);
+    assert.deepEqual(modelsOf(cfg), [[on.modelId, 8192, "text"], ["editor", 8192, "text+image"]]);
+    assert.equal(cfg.agents.defaults.model, "openai/gemma-4-31b-it");
+    assert.equal(cfg.agents.entries.office.model, "flatclaw-private/local");
+    assert.deepEqual(agent.modelPolicy.allow, ["flatclaw-private/local"]);
+    assert.ok(Object.hasOwn(cfg.models.providers, "flatclaw-private"));
+    applyInferenceSettings(cfg, on);
+    assert.deepEqual(Object.keys(cfg.models.providers), ["openai"]);
+  });
+
   type Written = { models: { providers: { openai: { models: { id: string; maxTokens: number; input: string[] }[] } } }; agents: { defaults: { model: string; imageModel?: unknown } } };
   const modelsOf = (cfg: unknown) => (cfg as Written).models.providers.openai.models.map((m) => [m.id, m.maxTokens, m.input.join("+")]);
+
+  it("updates app registrations without replacing the gateway's native models, defaults or key", () => {
+    const provider = inferenceProviderEntry(on)!;
+    provider.apiKey = "__OPENCLAW_REDACTED__";
+    provider.models.push({ ...provider.models[0], id: "native", name: "Native" });
+    const cfg = { models: { providers: { openai: provider } }, agents: { defaults: { model: "openai/native" } } };
+    const entry = { id: "editor", context: 8192, output: 4096, images: false };
+    applyAppModels(cfg, { ...on, additionalModels: [entry] }, []);
+    assert.deepEqual(provider.models.map(m => m.id), [on.modelId, "native", "editor"]);
+    applyAppModels(cfg, on, ["editor", on.modelId]);
+    assert.deepEqual(provider.models.map(m => m.id), [on.modelId, "native"]);
+    assert.equal(cfg.agents.defaults.model, "openai/native");
+    assert.equal(provider.apiKey, "__OPENCLAW_REDACTED__");
+    assert.throws(() => applyAppModels(cfg, { ...on, url: "http://elsewhere/v1" }, []), /provider/);
+  });
 
   it("keeps the longest answer at 8,192 tokens unless one is set for the model", () => {
     const cfg: Record<string, unknown> = {};

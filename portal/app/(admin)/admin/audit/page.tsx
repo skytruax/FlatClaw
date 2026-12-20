@@ -2,21 +2,14 @@ import { auth } from "@/lib/auth/config";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { redirect } from "next/navigation";
 import { db, schema } from "@/lib/db/client";
-import { desc, eq, like } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import Link from "next/link";
+import { auditFilters } from "./filters";
 
 export const dynamic = "force-dynamic";
 
 const MAX_ROWS = 200;
-
-type FilterKey = "all" | "tool-policy" | "other";
-
-const FILTERS: { key: FilterKey; label: string }[] = [
-  { key: "all", label: "All" },
-  { key: "tool-policy", label: "Tool policy" },
-  { key: "other", label: "Other" },
-];
 
 function isToolPolicy(action: string): boolean {
   return action.startsWith("tool-policy.");
@@ -101,17 +94,14 @@ export default async function AuditPage({
   if (session.user.role !== "admin") redirect("/me/chat");
 
   const sp = (await searchParams) ?? {};
-  const rawFilter = typeof sp.filter === "string" ? sp.filter : "all";
-  const filter: FilterKey = FILTERS.some((f) => f.key === rawFilter)
-    ? (rawFilter as FilterKey)
-    : "all";
+  const filter = auditFilters.find((f) => f.key === sp.filter) ?? auditFilters[0];
 
   // Join the users table twice: once for the actor, once for the (optional)
   // target. Using aliases keeps the two joins distinct.
   const actor = alias(schema.users, "actor");
   const target = alias(schema.users, "target");
 
-  let query = db
+  const rows = await db
     .select({
       id: schema.auditLog.id,
       action: schema.auditLog.action,
@@ -125,27 +115,16 @@ export default async function AuditPage({
     .from(schema.auditLog)
     .leftJoin(actor, eq(schema.auditLog.actorUserId, actor.id))
     .leftJoin(target, eq(schema.auditLog.targetUserId, target.id))
-    .$dynamic();
-
-  // "tool-policy" filters by action prefix server-side. "other" can't be
-  // expressed as a single SQL predicate cleanly across all non-tool-policy
-  // actions, so we over-fetch and filter in memory below.
-  if (filter === "tool-policy") {
-    query = query.where(like(schema.auditLog.action, "tool-policy.%"));
-  }
-
-  let rows = await query.orderBy(desc(schema.auditLog.ts)).limit(MAX_ROWS);
-
-  if (filter === "other") {
-    rows = rows.filter((r) => !isToolPolicy(r.action));
-  }
+    .where(filter.where)
+    .orderBy(desc(schema.auditLog.ts))
+    .limit(MAX_ROWS);
 
   return (
     <>
       <PageHeader
         eyebrow="Admin"
         title="Audit log"
-        description="Who did what: sign-ins, configuration changes, and every approval or refusal of an agent's action."
+        description="Review sign-ins, configuration changes, device keys and approval decisions."
         actions={
           <span className="text-sm text-[hsl(var(--brand-accent-fg))/0.75]">
             {rows.length} {rows.length === 1 ? "entry" : "entries"}
@@ -155,14 +134,15 @@ export default async function AuditPage({
       />
       <div className="mx-auto max-w-6xl p-6">
 
-      <nav className="flex items-center gap-1 mb-4 text-sm">
-        {FILTERS.map((f) => {
-          const active = f.key === filter;
+      <nav aria-label="Audit filters" className="flex flex-wrap items-center gap-1 mb-4 text-sm">
+        {auditFilters.map((f) => {
+          const active = f.key === filter.key;
           const href = f.key === "all" ? "/admin/audit" : `/admin/audit?filter=${f.key}`;
           return (
             <Link
               key={f.key}
               href={href}
+              aria-current={active ? "page" : undefined}
               className={
                 "rounded-md px-3 py-1 font-medium transition " +
                 (active
@@ -178,7 +158,7 @@ export default async function AuditPage({
 
       {rows.length === 0 ? (
         <div className="fc-card p-4 text-sm text-[hsl(var(--fc-fg-muted))]">
-          No audit entries{filter !== "all" ? ` for filter "${filter}"` : ""} yet.
+          No audit entries{filter.key !== "all" ? ` for filter "${filter.label}"` : ""} yet.
         </div>
       ) : (
         <table className="w-full text-sm">

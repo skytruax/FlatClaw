@@ -1,0 +1,70 @@
+/* The host selects the stylesheet's media query for explicit overrides. */
+@media all {
+  :root {
+    color-scheme: dark;
+    --canvas: #111a29;
+    --panel: #152133;
+    --surface: #1c2a3f;
+    --field: #101b2b;
+    --line: #33455e;
+    --hover: #273b56;
+    --selected: #213f63;
+    --blue: #2067c8;
+    --accent: #8fcaff;
+    --muted: #aabbd1;
+    --secondary: #c7d4e5;
+    color: #edf3fc;
+    background: var(--canvas);
+    accent-color: #65b5ff;
+    scrollbar-color: #506989 transparent;
+  }
+  ::selection { background: #285583; color: white; }
+  ::placeholder { color: #a0b2ca; }
+  :focus-visible, .picker:focus-within { outline-color: var(--accent); }
+  :is(input, textarea, select) { caret-color: var(--accent); }
+  input:not([type=checkbox]), textarea, select { background: var(--field); }
+  img[src="mark.svg"], .credit img { filter: brightness(0) invert(1); }
+  header { background: #192b45; border-bottom: 1px solid var(--line); }
+  :is(.blank,.direct) main:has(#thread:empty) {
+    background: radial-gradient(ellipse at 50% 33%, #182b45, var(--canvas) 75%);
+  }
+  :is(.blank,.direct) h1, .prose strong, .prose :is(h1,h2,h3,h4) { color: #f5f9ff; }
+  :is(.blank,.direct) #empty-help, .controls, .prose, .chip, .file, #model-field,
+  #project-bar strong, #project-bar button, .direct #attach, .saved-reply, .activity,
+  .response-buttons button, .search-box, #editor button, #editor .ed-trail { color: var(--secondary); }
+  .files-title, #history h3, .lane h3 { color: var(--muted); }
+  #rail, #editor, #project-bar, #offline-help, td { border-color: var(--line); }
+  #rail, #editor { background: var(--panel); color: inherit; }
+  #project-bar, #editor .ed-browser, .lane, th, #preview pre, .prose pre, .diff {
+    background: var(--field); color: var(--secondary); border-color: var(--line);
+  }
+  #editor textarea { color: inherit; background: var(--canvas); caret-color: var(--accent); }
+  #editor .ed-list button { color: var(--secondary); }
+  #editor .ed-list button > svg:first-child, #editor .ed-welcome > svg { color: var(--accent); fill: #263e5b; }
+  .outlined, .workspace, .chip, dialog, #panel .panel-top, .board-card, .board-card select,
+  #composer, :is(.blank,.direct) #composer { background: var(--surface); border-color: var(--line); }
+  #composer, :is(.blank,.direct) #composer { box-shadow: 0 8px 28px #060e1a4d; }
+  #composer:focus-within, :is(.blank,.direct) #composer:focus-within { border-color: #669bdb; box-shadow: 0 0 0 3px #4b96e521; }
+  #prompt, .search-box input, #editor .ed-search input { background: transparent; }
+  .field, .board-card select, .search-box, #connect input:not([type=checkbox]), #connect select,
+  #editor :is(.ed-search,.ed-heading input) { background: var(--field); border-color: #485e7a; color: inherit; }
+  dialog { box-shadow: 0 16px 64px #0007; }
+  dialog::backdrop { background: #030813a8; }
+  .question { background: #213854; color: #e6f2ff; }
+  .space-icon, #avatar, #count, .file.picked, .history-entry[aria-current=true], .command-list button:first-child,
+  .response-buttons button[aria-pressed=true], .direct #mode-picker, #editor .ed-top .ed-new,
+  #editor .ed-list button[aria-current] { background: var(--selected); color: #b6dcff; }
+  button:not(.primary):hover:not(:disabled), .picker:hover, #editor button:not(.ed-save):hover:not(:disabled) {
+    background-color: var(--hover); color: #e4f4ff;
+  }
+  #drop { background: var(--field); border-color: #526d90; color: var(--secondary); }
+  #drop svg, #drop small span, #editor .ed-dirty, .activity button { color: var(--accent); }
+  #desk.dragging #drop, .direct.dragging #composer { background: var(--selected); border-color: var(--accent); }
+  #mode-picker[data-mode=agent], #banner, #editor .ed-warning { background: #45301e; color: #ffd29c; }
+  #project-bar #undo-edit { color: #ffd29c; }
+  #editor .ed-recovery button { background: #664925; color: #ffe9c2; }
+  #mode-picker[data-mode=plan], .diff .added { background: #133d36; color: #9cedcf; }
+  .diff .removed { background: #502333; color: #ffc2d0; }
+  #connect #login-message, #panel-body .error { color: #ffabb2; }
+  .pending::before { border-color: #334866; border-top-color: var(--accent); }
+}

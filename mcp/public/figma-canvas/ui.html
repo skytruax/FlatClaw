@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<style>
+  body { background:var(--figma-color-bg); color:var(--figma-color-text); margin:18px; font:13px/1.45 Inter, sans-serif; overflow-wrap:anywhere }
+  h1 { font-size:16px; margin:0 0 6px }
+  strong { display:block; font-size:12px; color:var(--figma-color-text-brand) }
+  input, button { font:inherit; border:1px solid var(--figma-color-border); border-radius:5px; padding:8px 12px; color:inherit; background:transparent }
+  input { display:block; width:100%; box-sizing:border-box; margin:6px 0 12px }
+  button { cursor:pointer; margin-right:4px }
+  button.primary { background:var(--figma-color-bg-brand); color:var(--figma-color-text-onbrand); border-color:transparent }
+  button:disabled { opacity:.5; cursor:wait }
+  #status { white-space:pre-line }
+</style>
+<h1>Connect this file</h1>
+<strong>PORTAL_ORIGIN</strong>
+<p id="status" role="status">Check the Portal address. Enter only a code you generated for your own FlatCrate. Do not share it.</p>
+<form id="form" autocomplete="off">
+  <label>One-time code<input id="code" type="password" required spellcheck="false" autocomplete="off" maxlength="64"></label>
+  <button class="primary" id="pair">Pair</button>
+</form>
+<button class="primary" id="confirm" hidden>Allow access</button>
+<button id="stop" hidden>Disconnect</button>
+<script>
+"use strict";
+// Only this sandbox knows the bearer. Never send it with a plugin message,
+// keep it in clientStorage, or accept an endpoint from a message or the user.
+const endpoint = "BRIDGE_ENDPOINT";
+const element = id => document.getElementById(id);
+const statusLine = element("status"), stop = element("stop"), confirmAccess = element("confirm");
+let token, scope, pending, timer;
+
+async function request(key, payload) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST", credentials: "omit", redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
+      signal: controller.signal, headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) throw new Error("Portal request failed.");
+    return await response.json();
+  } finally { clearTimeout(timeout); }
+}
+
+element("form").onsubmit = async event => {
+  event.preventDefault();
+  const code = element("code").value.trim();
+  element("code").value = "";
+  if (token || element("pair").disabled || !/^fc_canvas_pair_[\w-]{32}$/.test(code)) {
+    statusLine.textContent = "Enter your one-time FlatCrate code.";
+    return;
+  }
+  element("pair").disabled = true;
+  try {
+    const pairing = await request(code, { op: "pair" });
+    if (!/^fc_canvas_session_[\w-]{43}$/.test(pairing.token)) throw new Error("Invalid pairing.");
+    token = pairing.token;
+    scope = `${pairing.member}\n${pairing.workspace} (${pairing.mode === "write" ? "read and approved edits" : "read only"})`;
+    statusLine.textContent = `${scope}\n\nOnly allow your own account to access the entire open file. Disconnect if these details are wrong.`;
+    element("form").hidden = true;
+    confirmAccess.hidden = stop.hidden = false;
+  } catch {
+    element("pair").disabled = false;
+    statusLine.textContent = "Pairing failed. Check the Portal, then request a fresh code.";
+  }
+};
+
+function end(message) {
+  clearTimeout(timer);
+  token = null;
+  confirmAccess.hidden = stop.hidden = true;
+  statusLine.textContent = message;
+  parent.postMessage({ pluginMessage: { op: "stop" } }, "*");
+}
+
+stop.onclick = async () => {
+  const key = token;
+  end("Disconnecting...");
+  try {
+    await request(key, { op: "disconnect" });
+    statusLine.textContent = "Disconnected. Close this window.";
+  } catch {
+    statusLine.textContent = "Polling stopped. Revoke in the Portal or wait 45 seconds for expiry.";
+  }
+};
+
+function perform(job) {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("Host timed out.")), job.ttlMs);
+    pending = { id: job.id, finish(value) { clearTimeout(timeout); resolve(value); } };
+    parent.postMessage({ pluginMessage: { op: "perform", job } }, "*");
+  });
+}
+window.onmessage = event => {
+  if (event.source !== parent || !pending || !token) return;
+  const message = event.data && event.data.pluginMessage;
+  if (message && message.id === pending.id) pending.finish(message);
+};
+
+async function poll() {
+  try {
+    const started = Date.now();
+    const { job } = await request(token, { op: "poll" });
+    if (!token) return;
+    statusLine.textContent = `${scope}\n\nConnected. Keep this window open.`;
+    if (job) {
+      // Discount the entire round trip instead of trusting synchronized clocks.
+      job.ttlMs -= Date.now() - started;
+      if (!(job.ttlMs > 0)) throw new Error("Command expired.");
+      const reply = await perform(job);
+      pending = null;
+      if (!token) return;
+      let result = { op: "result", id: job.id, ok: reply.ok, result: reply.result };
+      if (!reply.ok || new TextEncoder().encode(JSON.stringify(result)).length > 2097152) {
+        result = { op: "result", id: job.id, ok: false };
+        statusLine.textContent = `${scope}\n\nOperation failed or result too large. Check this file before retrying.`;
+      }
+      await request(token, result);
+    }
+    if (token) timer = setTimeout(poll, 1000);
+  } catch {
+    if (token) end("Connection ended. Check the document before retrying. Reopen the plugin and pair again.");
+  }
+}
+confirmAccess.onclick = () => {
+  confirmAccess.hidden = true;
+  poll();
+};
+</script>
+</html>

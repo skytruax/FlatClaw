@@ -1,0 +1,18 @@
+<idea-plugin url="https://flatclaw.org/flatcode/">
+  <id>org.flatclaw.flatcode</id>
+  <name>FlatCode</name>
+  <vendor url="https://flatclaw.org/">FlatClaw</vendor>
+  <version>0.1.0</version>
+  <idea-version since-build="251"/>
+  <depends>com.intellij.modules.platform</depends>
+  <depends>com.intellij.modules.python</depends>
+  <description><![CDATA[
+    FlatCode for PyCharm on Apple silicon (preview). Chat about your project, add selected code,
+    and review commands and edits in the FlatCode tool window. The local engine sends questions
+    and relevant code to the provider you choose. Project sessions stay on this computer.
+  ]]></description>
+  <extensions defaultExtensionNs="com.intellij">
+    <toolWindow id="FlatCode" anchor="right" icon="/icons/claw.svg"
+                factoryClass="org.flatclaw.flatcode.FlatCodeWindow"/>
+  </extensions>
+</idea-plugin>

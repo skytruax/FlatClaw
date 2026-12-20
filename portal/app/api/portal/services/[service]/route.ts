@@ -1,5 +1,4 @@
-import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth/config";
+import { admin, json } from "@/lib/flatcode/admin";
 import "@/lib/openclaw/services"; // registers plugins
 import {
   getManagedMcpService,
@@ -29,31 +28,22 @@ export const runtime = "nodejs";
  * this service comes down. RBAC deny-lists recompute as a side effect.
  */
 
-async function requireAdmin() {
-  const session = await auth();
-  if (!session?.user) return { error: "unauthorized" as const, status: 401 };
-  if (session.user.role !== "admin")
-    return { error: "admin only" as const, status: 403 };
-  return { actorId: session.user.id };
-}
-
 export async function GET(
-  _req: Request,
+  req: Request,
   { params }: { params: Promise<{ service: string }> },
 ) {
   const { service } = await params;
-  const guard = await requireAdmin();
-  if ("error" in guard)
-    return NextResponse.json({ error: guard.error }, { status: guard.status });
+  const actor = await admin(req);
+  if (actor instanceof Response) return actor;
 
   const svc = getManagedMcpService(service);
   if (!svc)
-    return NextResponse.json({ error: `unknown service ${service}` }, { status: 404 });
+    return json({ error: "Unknown service." }, 404);
   const [enabled, hidden] = await Promise.all([
     isServiceEnabled(service),
     isServiceHidden(service),
   ]);
-  return NextResponse.json({ ok: true, service, enabled, hidden });
+  return json({ ok: true, service, enabled, hidden });
 }
 
 export async function PATCH(
@@ -61,23 +51,19 @@ export async function PATCH(
   { params }: { params: Promise<{ service: string }> },
 ) {
   const { service } = await params;
-  const guard = await requireAdmin();
-  if ("error" in guard)
-    return NextResponse.json({ error: guard.error }, { status: guard.status });
+  const actor = await admin(req);
+  if (actor instanceof Response) return actor;
 
   const svc = getManagedMcpService(service);
   if (!svc)
-    return NextResponse.json({ error: `unknown service ${service}` }, { status: 404 });
+    return json({ error: "Unknown service." }, 404);
 
   const body = (await req.json().catch(() => ({}))) as {
     enabled?: boolean;
     hidden?: boolean;
   };
-  if (typeof body.enabled !== "boolean" && typeof body.hidden !== "boolean") {
-    return NextResponse.json(
-      { error: "body must include `enabled: boolean` and/or `hidden: boolean`" },
-      { status: 400 },
-    );
+  if (!body || (typeof body.enabled !== "boolean" && typeof body.hidden !== "boolean")) {
+    return json({ error: "Specify whether to enable or hide the service." }, 400);
   }
 
   // `hidden` is a UI-only visibility toggle (admin Settings page) — no
@@ -85,15 +71,12 @@ export async function PATCH(
   if (typeof body.hidden === "boolean") {
     try {
       await setServiceHidden(service, body.hidden);
-    } catch (err) {
-      return NextResponse.json(
-        { error: err instanceof Error ? err.message : String(err) },
-        { status: 502 },
-      );
+    } catch {
+      return json({ error: "Failed to update visibility." }, 502);
     }
     await db.insert(schema.auditLog).values({
       id: randomUUID(),
-      actorUserId: guard.actorId,
+      actorUserId: actor,
       action: `service.${service}.${body.hidden ? "hide" : "show"}`,
       targetUserId: null,
       metadata: { hidden: body.hidden },
@@ -104,15 +87,13 @@ export async function PATCH(
   if (typeof body.enabled === "boolean") {
     try {
       sync = await setServiceEnabled(service, body.enabled);
-    } catch (err) {
-      return NextResponse.json(
-        { error: err instanceof Error ? err.message : String(err) },
-        { status: 502 },
-      );
+      sync.skipped = sync.skipped.map(({ userId }) => ({ userId, reason: "Setup incomplete." }));
+    } catch {
+      return json({ error: "Failed to sync this service." }, 502);
     }
     await db.insert(schema.auditLog).values({
       id: randomUUID(),
-      actorUserId: guard.actorId,
+      actorUserId: actor,
       action: `service.${service}.${body.enabled ? "enable" : "disable"}`,
       targetUserId: null,
       metadata: {
@@ -123,7 +104,7 @@ export async function PATCH(
     });
   }
 
-  return NextResponse.json({
+  return json({
     ok: true,
     enabled: body.enabled,
     hidden: body.hidden,

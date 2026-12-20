@@ -3,9 +3,8 @@
  * plumbing the newer demo services established, generalized for a per-user
  * OAuth service.
  *
- * Tools listed in `GOOGLE_APPROVAL_TOOLS` (comma-separated; default
- * "gmail_send,gmail_send_draft,drive_delete,drive_share") are never executed
- * by the agent. The tool handler runs with the API client in compose mode:
+ * All managed writes are composed regardless of the environment's list
+ * of tool descriptions. Each tool has its own request context:
  * reads pass through, and the first mutating REST call is CAPTURED and
  * returned as a PENDING_HUMAN_APPROVAL envelope (the shape the portal
  * approvals queue consumes). On human approval the portal replays the
@@ -16,8 +15,7 @@
 export const SERVICE = "google";
 
 /**
- * Outbound / destructive / exposure by default; operators adjust via
- * FLATCLAW_GOOGLE_APPROVAL_TOOLS (empty string = nothing gated).
+ * Descriptions for older deployments. Never used to authorize a write.
  */
 export const DEFAULT_APPROVAL_TOOLS = [
   "gmail_send",
@@ -41,6 +39,8 @@ export interface ComposedRest {
   method: string;
   url: string;
   json?: unknown;
+  upload?: { metadata: Record<string, unknown>; mimeType: string; base64: string };
+  account?: string;
 }
 
 /**

@@ -1,4 +1,5 @@
 import { requireAdmin } from "@/lib/auth/guards";
+import { db, schema } from "@/lib/db/client";
 import "@/lib/openclaw/services"; // registers plugins
 import {
   listManagedMcpServices,
@@ -6,11 +7,16 @@ import {
   getHiddenServices,
 } from "@/lib/openclaw/managed-mcp";
 import ServiceVisibilityPanel from "@/components/services/ServiceVisibilityPanel";
+import GatewayCatalog from "@/components/flatcode/GatewayCatalog";
+import { modelPresets } from "@/lib/flatcode/catalog";
 import { PendingButton } from "@/components/PendingButton";
 import { gatewayMode } from "@/lib/gateways/paths";
 import { listGatewayRecords } from "@/lib/gateways/registry";
 import {
   DEFAULT_MAX_OUTPUT_TOKENS,
+  PRIVATE_PROVIDER_ID,
+  SYNTHETIC_URL,
+  privateInferenceProvider,
   clearInferenceSettings,
   readInferenceSettings,
   saveInferenceSettings,
@@ -105,6 +111,25 @@ export default async function SettingsPage({
     })),
   );
   const inference = readInferenceSettings();
+  const users = db.select({ id: schema.users.id, email: schema.users.email }).from(schema.users).orderBy(schema.users.email).all();
+  const setupSynthetic = sp.provider === "synthetic";
+  const switching = setupSynthetic && inference.url !== SYNTHETIC_URL;
+  const presets = modelPresets(inference);
+  if (!presets.length && inference.url && inference.api !== "openai-responses" && inference.url !== SYNTHETIC_URL) {
+    presets.push({ id: "primary", name: "Primary model", upstream: inference.modelId, context: inference.contextWindow,
+      output: Math.min(inference.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS, inference.contextWindow - 1),
+      images: inference.imageModelId === inference.modelId, places: 3 });
+  }
+  let privateProblem = false;
+  try {
+    const local = privateInferenceProvider();
+    if (local) presets.push({
+      id: "private", name: "Private SGLang", provider: PRIVATE_PROVIDER_ID, upstream: local.modelId,
+      context: local.contextWindow, output: local.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS, images: false, places: 1,
+    });
+  } catch {
+    privateProblem = true;
+  }
   const perUser = gatewayMode() === "per-user";
   const gatewayCount = perUser ? (await listGatewayRecords()).length : 1;
   const inputClass =
@@ -115,7 +140,7 @@ export default async function SettingsPage({
       <PageHeader
         eyebrow="Admin"
         title="Settings"
-        description="Where the model lives and which service connections this tenant shows."
+        description={<>Manage inference, the <a className="underline" href="#gateway-catalog">FlatClaw Gateway catalog</a> and service connections.</>}
       />
       <div className="mx-auto max-w-4xl p-6 space-y-6">
 
@@ -135,16 +160,16 @@ export default async function SettingsPage({
         </div>
       )}
 
-      <section className="space-y-3 fc-card p-4">
+      <section id="inference" className="space-y-3 fc-card p-4" key={setupSynthetic ? "synthetic" : "current"}>
         <div>
           <h2 className="fc-card-title">Inference</h2>
           <p className="text-xs text-[hsl(var(--fc-fg-muted))] mt-1">
-            Where {gatewayCount === 1 ? "the gateway sends" : "the gateways send"} model requests: an
-            OpenAI-compatible server (the tenant&apos;s own SGLang / H100). Saving
+            OpenClaw&apos;s primary provider and default chat model. Use your own SGLang server or an
+            OpenAI-compatible endpoint. Saving
             writes the provider into{" "}
             {perUser ? `all ${gatewayCount} per-user gateway configs` : "the gateway config"} at once,
-            no redeploy. Leave the URL empty while the model server is down: turns
-            then fail with a clear &quot;no model&quot; error instead of timing out.
+            no redeploy. Changing the address moves unpinned primary models in FlatClaw Gateway.
+            Private and imported Synthetic models never switch providers.
           </p>
           <p className="text-[11px] text-[hsl(var(--fc-fg-muted))] mt-1">
             Current source:{" "}
@@ -157,39 +182,45 @@ export default async function SettingsPage({
             </span>
           </p>
         </div>
-        <form action={saveInference} className="grid grid-cols-[1fr_auto] gap-3 text-sm items-end">
+        {setupSynthetic && <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+          <strong>Set up Synthetic passthrough.</strong> Saving changes the primary endpoint for the entire tenant, including Portal chat.
+          Synthetic receives prompts and attachments sent to its models. Review the defaults and save only when no sessions are running.
+          {switching && " Enter a Synthetic key. The current provider's saved key will not carry over."}{" "}
+          <a className="underline" href="/admin/gateway">Cancel</a>
+        </div>}
+        <form action={saveInference} className="grid grid-cols-1 gap-3 text-sm items-end sm:grid-cols-2">
           <label className="col-span-2 block">
             <span className="text-xs text-[hsl(var(--fc-fg-muted))]">Endpoint URL</span>
-            <input name="url" type="url" defaultValue={inference.url ?? ""} placeholder="http://inference:8000/v1" className={inputClass} />
+            <input name="url" type="url" readOnly={setupSynthetic} defaultValue={setupSynthetic ? SYNTHETIC_URL : inference.url ?? ""} placeholder="http://inference:8000/v1" className={inputClass} />
           </label>
           <label className="block">
             <span className="text-xs text-[hsl(var(--fc-fg-muted))]">Model id (as the server names it)</span>
-            <input name="modelId" type="text" defaultValue={inference.modelId} className={inputClass} />
+            <input name="modelId" type="text" defaultValue={switching ? "hf:Amazon-FMR/Ergo" : inference.modelId} className={inputClass} />
           </label>
           <label className="block">
             <span className="text-xs text-[hsl(var(--fc-fg-muted))]">Context window (tokens)</span>
-            <input name="contextWindow" type="number" min={1024} step={1024} defaultValue={inference.contextWindow} className={inputClass} />
+            <input name="contextWindow" type="number" min={1024} step={1024} defaultValue={switching ? 524288 : inference.contextWindow} className={inputClass} />
           </label>
           <label className="block">
             <span className="text-xs text-[hsl(var(--fc-fg-muted))]">Model for images (optional; same endpoint, used when the model above cannot read them)</span>
-            <input name="imageModelId" type="text" defaultValue={inference.imageModelId ?? ""} placeholder="none" className={inputClass} />
+            <input name="imageModelId" type="text" defaultValue={switching ? "" : inference.imageModelId ?? ""} placeholder="none" className={inputClass} />
           </label>
           <label className="block">
             <span className="text-xs text-[hsl(var(--fc-fg-muted))]">Longest answer (tokens)</span>
-            <input name="maxOutputTokens" type="number" min={256} step={1} defaultValue={inference.maxOutputTokens ?? ""} placeholder={String(DEFAULT_MAX_OUTPUT_TOKENS)} className={inputClass} />
+            <input name="maxOutputTokens" type="number" min={256} step={1} defaultValue={switching ? 65536 : inference.maxOutputTokens ?? ""} placeholder={String(DEFAULT_MAX_OUTPUT_TOKENS)} className={inputClass} />
           </label>
           <label className="block">
             <span className="text-xs text-[hsl(var(--fc-fg-muted))]">Wire protocol (self-hosted: chat completions; OpenAI hosted reasoning models: Responses)</span>
-            <select name="api" defaultValue={inference.api ?? "openai-completions"} className={inputClass}>
+            <select name="api" defaultValue={setupSynthetic ? "openai-completions" : inference.api ?? "openai-completions"} className={inputClass}>
               <option value="openai-completions">Chat completions</option>
               <option value="openai-responses">Responses API</option>
             </select>
           </label>
           <label className="block">
-            <span className="text-xs text-[hsl(var(--fc-fg-muted))]">API key ({inference.apiKey ? "set; leave empty to keep it" : "none; self-hosted"})</span>
-            <input name="apiKey" type="password" autoComplete="off" placeholder={inference.apiKey ? "unchanged" : "only for a hosted endpoint"} className={inputClass} />
+            <span className="text-xs text-[hsl(var(--fc-fg-muted))]">API key ({switching ? "Synthetic" : inference.apiKey ? "set; leave empty to keep it" : "none set"})</span>
+            <input name="apiKey" type="password" autoComplete="off" required={switching} placeholder={switching ? "Synthetic API key" : inference.apiKey ? "unchanged" : "only for a hosted endpoint"} className={inputClass} />
           </label>
-          {inference.apiKey && (
+          {inference.apiKey && !switching && (
             <label className="col-span-2 flex items-center gap-2 text-xs text-[hsl(var(--fc-fg-muted))]">
               <input name="clearApiKey" type="checkbox" value="1" /> Remove the stored API key
             </label>
@@ -212,7 +243,12 @@ export default async function SettingsPage({
         )}
       </section>
 
-      <section className="space-y-3">
+      {privateProblem && <p role="alert">Check the private OpenClaw provider settings on the control server before syncing models.</p>}
+      <GatewayCatalog presets={presets} users={users}
+        primary={!inference.url ? "missing" : inference.api === "openai-responses" ? "responses" : "chat"}
+        key={JSON.stringify([inference.modelId, inference.contextWindow, inference.maxOutputTokens, inference.imageModelId])} />
+
+      <section id="service-visibility" className="space-y-3">
         <div>
           <h2 className="fc-card-title">
             Service connection visibility

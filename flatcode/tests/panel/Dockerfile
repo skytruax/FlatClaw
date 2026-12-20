@@ -11,5 +11,6 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
  && mkdir -p /opt/code && tar -xzf /tmp/code.tar.gz -C /opt/code --strip-components=1 && rm /tmp/code.tar.gz \
  && mkdir -p /opt/driver && cd /opt/driver && npm init -y >/dev/null && npm install --silent --no-audit --no-fund playwright-core@1.66.0 \
  && mkdir -p /work && chown node:node /work
+RUN install -d -m 0700 -o node -g node /shots
 USER node
 WORKDIR /work

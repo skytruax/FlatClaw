@@ -1,15 +1,15 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowDown, ArrowRight, Download } from "lucide-react";
+import { ArrowDown, ArrowRight, BookOpen, CodeXml, FolderOpen, Network, Plug } from "lucide-react";
 import { Section } from "@/components/Section";
 import { Screenshot } from "@/components/Screenshot";
-import { desktop as desktopRelease, fileSize } from "@/lib/downloads";
+import { nativeDesktop } from "@/lib/downloads";
 import { GITHUB_URL, SCHEDULE_DEMO_URL, SITE_VERSION } from "@/lib/site";
-import { BidCalculator, OakHallTour, WorkspaceTour } from "./Tour";
+import { BidCalculator, WorkspaceTour } from "./Tour";
 
-const title = "FlatCoworker for Windows and macOS";
-const description = "Start a blank desktop chat with FlatClaw, Synthetic, OpenAI or a compatible endpoint. Bring your own files to compare quotes, check invoices and draft follow-ups.";
+const title = `FlatCoworker ${nativeDesktop.version} for desktop`;
+const description = "Build the native desktop app from source. Compare bids with your own provider or use FlatClaw Gateway to work with team files, assigned models and connected services.";
 
 export const metadata: Metadata = {
   title,
@@ -20,107 +20,113 @@ export const metadata: Metadata = {
 };
 
 export default function FlatCoworkerPage() {
-  const desktop = desktopRelease;
   return (
     <>
       <div className="overflow-hidden bg-[hsl(var(--brand-primary))] text-white" style={{ backgroundImage: "radial-gradient(ellipse at 82% 60%, #125f98, transparent 59%)" }}>
         <div className="mx-auto grid max-w-6xl items-center gap-10 px-5 py-12 sm:py-16 lg:grid-cols-[0.88fr_1.12fr] lg:gap-14 lg:py-20">
           <div>
-            <div className="mb-6 flex items-center gap-3">
+            <div className="mb-6 flex flex-wrap items-center gap-3">
               <Image src="/flatcoworker/mark.svg" width={42} height={42} alt="" />
               <span className="text-xl font-semibold tracking-tight">FlatCoworker</span>
-              {desktop && <span className="border-l border-white/30 pl-3 text-sm text-sky-200">Preview {desktop.version}</span>}
+              <span className="border-l border-white/30 pl-3 text-sm text-sky-200">{nativeDesktop.version} · Native desktop</span>
             </div>
             <h1 className="text-balance text-[2.65rem] font-bold leading-[1.05] tracking-tight sm:text-6xl lg:text-[3.4rem] xl:text-6xl">
               Your files. <span className="text-sky-300">Your choice of AI.</span>
             </h1>
-            <p className="mt-5 max-w-lg text-lg leading-relaxed text-slate-100">Open a blank chat, attach the documents you choose and ask your own question. Check an invoice, compare quotes or draft a reply.</p>
+            <p className="mt-5 max-w-lg text-lg leading-relaxed text-slate-100">Check an invoice, compare quotes or draft a reply. Attach files to a personal chat or open a FlatCrate to work with your team’s files and tools.</p>
             <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-4 text-sm font-semibold">
-              {desktop && <a href="#download" className="inline-flex items-center gap-2 rounded-lg bg-white px-5 py-3 text-[hsl(var(--brand-primary))] hover:bg-sky-100">
-                <Download size={18} aria-hidden="true" />{desktop.unsigned ? "Download the unsigned preview" : "Download FlatCoworker"}
-              </a>}
-              <a href="#workspace" className="inline-flex items-center gap-2 py-2 underline-offset-4 hover:underline">Choose a provider <ArrowDown size={17} aria-hidden="true" /></a>
-              <a href="#kilo-eval" className="inline-flex items-center gap-2 py-2 text-sky-200 underline-offset-4 hover:underline">Kilo Desktop evaluation <ArrowDown size={17} aria-hidden="true" /></a>
+              <a href={nativeDesktop.source} className="inline-flex items-center gap-2 rounded-lg bg-white px-5 py-3 text-sky-950 hover:bg-sky-100">
+                <CodeXml size={18} aria-hidden="true" />View source on GitHub
+              </a>
+              <a href="#download" className="inline-flex items-center gap-2 py-2 underline-offset-4 hover:underline">Build instructions <ArrowDown size={17} aria-hidden="true" /></a>
+              <a href="#workspace" className="inline-flex items-center gap-2 py-2 text-sky-200 underline-offset-4 hover:underline">Get started <ArrowDown size={17} aria-hidden="true" /></a>
             </div>
-            <p className="mt-4 text-sm text-slate-200">{desktop ? "Windows and macOS. Use your own provider without a FlatClaw server." : "Desktop downloads are currently unavailable."}</p>
+            <p className="mt-4 text-sm text-slate-200">Source only. No signed desktop installers are available for this release.</p>
           </div>
           <figure className="mx-auto w-full max-w-2xl">
-            <Screenshot src="/flatcoworker/blank.webp" alt="A blank FlatCoworker chat with Use Synthetic and Other providers buttons." caption="Start a new chat" width={2160} height={1520} preload />
-            <figcaption className="mt-4 text-sm text-sky-100">Choose FlatClaw, Synthetic, OpenAI or another compatible provider.</figcaption>
+            <Screenshot src="/flatcoworker/flatcrates.webp" alt="FlatCoworker compares two CSV files in the Estimating FlatCrate. Bid A costs $8,400 less before cleanup and rental." caption="Comparing bids in a FlatCrate" width={2160} height={1520} preload />
+            <figcaption className="mt-4 text-sm text-sky-100">Synthetic example: five files in the workspace, two attached to this chat. <a href="#estimating" className="underline underline-offset-4">Try the bid comparison.</a></figcaption>
           </figure>
         </div>
       </div>
 
-      {desktop && (
-        <Section id="download" variant="soft" eyebrow={`FlatCoworker ${desktop.version}`}
-          title="Download FlatCoworker for your computer"
-          lede={desktop.unsigned ? "These ZIPs are unsigned test builds. Apple has not notarized the Mac app. Windows or macOS may block it. If blocked, leave your security settings in place and wait for a signed installer." : "Both installers are signed. Apple has also notarized the Mac version."}>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {desktop.files.map(({ file, bytes, system, label }) => (
-              <a key={file} href={`${desktop.assets}/${file}`} className="grid gap-2 rounded-xl p-5 bg-white shadow-sm ring-1 ring-slate-200 hover:ring-sky-600">
-                <span className="inline-flex gap-2 items-center font-semibold"><Download size={18} aria-hidden="true" />{system}</span>
-                <span className="text-sm text-slate-600">{label}</span>
-                <span className="text-sm font-medium text-[hsl(var(--brand-accent-deep))]">{desktop.unsigned ? "Unsigned ZIP" : "Signed installer"} · {fileSize(bytes)}</span>
-              </a>
+      <Section id="download" variant="soft" eyebrow={`FlatClaw ${SITE_VERSION} · FlatCoworker ${nativeDesktop.version}`}
+        title="Build the native app from source"
+        lede="The README lists the prerequisites and build steps. If you need an installer, wait for signing and native verification. Keep your operating system’s security checks enabled.">
+        <div className="flex flex-wrap items-center gap-5 text-sm font-semibold text-sky-800">
+          <a href={nativeDesktop.readme} className="inline-flex items-center gap-2 rounded-lg bg-sky-800 px-5 py-3 text-white hover:bg-sky-900"><BookOpen size={17} aria-hidden="true" />Read the build guide</a>
+          <a className="underline underline-offset-4" href={nativeDesktop.source}>Source for {SITE_VERSION}</a>
+          <a className="underline underline-offset-4" href={`${GITHUB_URL}/releases/tag/${SITE_VERSION}`}>Release notes</a>
+        </div>
+        <details id="kilo-eval" className="mt-6 scroll-mt-24 text-sm leading-relaxed text-slate-600">
+          <summary className="cursor-pointer font-semibold text-sky-800">Historical versions</summary>
+          <p className="mt-3">The <a className="text-sky-800 underline" href={`${GITHUB_URL}/releases/tag/v0.4.9`}>v0.4.9 release</a> contains the old unsigned FlatCoworker 0.2.0 ZIPs. They do not include the current Gateway changes. The Mac preview was not notarized.</p>
+          <p className="mt-2">The <a className="text-sky-800 underline" href={`${GITHUB_URL}/blob/v0.4.10/README.md#flatcoworker-eval`}>v0.4.10 Kilo Desktop evaluation</a> was a separate source experiment with its <a className="text-sky-800 underline" href="https://github.com/Kilo-Org/kilo-desktop/blob/v1.0.2/LICENSE.md">own license</a>.</p>
+        </details>
+      </Section>
+
+      <Section id="workspace" eyebrow="Getting started" title="Choose where your messages go">
+        <div className="grid items-center gap-8 md:grid-cols-[1fr_1.2fr] lg:gap-14">
+          <div className="space-y-6">
+            {[
+              { Icon: Network, name: "FlatClaw Gateway", body: "In your Portal, open FlatCrates. Connect the accounts you need and choose New key for this installation. In the app, put the Portal address in Gateway address and the key in Device token. Choose Connect to Gateway." },
+              { Icon: Plug, name: "Use another provider", body: "Choose Synthetic, OpenAI or a compatible endpoint, enter its settings and select Start chatting. Your messages and attachments go directly to that provider under your API plan. This connection has no team tools." },
+              { Icon: FolderOpen, name: "Work offline", body: "Open a local folder and edit files without connecting to a provider. You need a connection to send a message. Save your work before switching to Gateway: local files close and unsent drafts and attachments are cleared." },
+            ].map(({ Icon, name, body }) => (
+              <article key={name} className="border-t border-slate-300 pt-5">
+                <h3 className="flex items-center gap-3 text-lg font-semibold"><Icon size={21} className="shrink-0 text-sky-800" aria-hidden="true" />{name}</h3>
+                <p className="mt-3 text-sm leading-relaxed text-slate-600">{body}</p>
+              </article>
             ))}
           </div>
-          {desktop.unsigned && (
-            <div className="mt-6 grid gap-4 text-sm leading-relaxed md:grid-cols-2">
-              <p><strong>Windows:</strong> Choose x64 for Intel or AMD and ARM64 for Windows on Arm. To check, open Settings &gt; System &gt; About and look for System type. Right-click the ZIP, select <strong>Extract All</strong> and open <strong>FlatCoworker.exe</strong> inside the extracted folder.</p>
-              <p><strong>Mac:</strong> Open About This Mac from the Apple menu to check your chip. Choose Apple silicon for an M-series chip or Intel for an Intel processor. Double-click the ZIP and open FlatCoworker.</p>
-            </div>
-          )}
-          <p className="mt-5 max-w-3xl text-sm leading-relaxed">Select <strong>Use Synthetic</strong>, paste your API key and choose <strong>Start chatting</strong>. You can also <a className="font-medium text-sky-800 underline" href="#workspace">choose a different provider</a>. The app never forwards a failed request to another service.</p>
-          <div className="mt-4 flex flex-wrap gap-5 text-sm text-[hsl(var(--brand-accent-deep))] underline">
-            <a href={`${desktop.assets}/SHA256SUMS`}>SHA-256 checksums</a>
-            <a href={desktop.notes}>Release notes</a>
-            <Link href="/downloads/#flatcode">VS Code downloads</Link>
-          </div>
-        </Section>
-      )}
-
-      <Section id="workspace" eyebrow="Getting started" title="Choose where your messages go"
-        lede="Use your own API account for personal chat or a FlatClaw device key for managed access. Switching providers clears the conversation, draft and attachments.">
-        <div className="grid gap-10 md:grid-cols-2">
           <figure>
-            <Screenshot src="/flatcoworker/synthetic.webp" caption="Use Synthetic" alt="Synthetic setup with one API key field, an optional remember setting and a Start chatting button." width={2160} height={1520} />
-            <figcaption className="mt-5 leading-relaxed text-slate-600"><strong className="block text-lg text-slate-900">Start with Synthetic</strong>Select <strong>Use Synthetic</strong>, paste your <a className="text-sky-800 underline" href="https://dev.synthetic.new/docs/api/overview">Synthetic API key</a> and choose <strong>Start chatting</strong>. The model is already selected. For OpenAI or a compatible endpoint, select Other providers. Your chosen service processes messages and attachments under your API plan.</figcaption>
-          </figure>
-          <figure>
-            <Screenshot src="/flatcoworker/welcome.webp" caption="Connect to FlatClaw" alt="FlatClaw provider setup asking for the Portal address and device key." width={2160} height={1520} />
-            <figcaption className="mt-5 leading-relaxed text-slate-600"><strong className="block text-lg text-slate-900">Connect to your team</strong>Choose Other providers, then FlatClaw. Enter your Portal address and device key. Shared workspaces and company tools require the managed Gateway preview. The public server does not yet include that API.</figcaption>
+            <Screenshot src="/flatcoworker/native-setup.webp" caption="Connect the native desktop app" alt="FlatCoworker offers Gateway address and Device token fields, another provider, or offline work." width={2160} height={1520} />
+            <figcaption className="mt-4 text-sm leading-relaxed text-slate-600">Use a different key for each installation. Enter it only in the device field, never in a chat. Use <strong>Connections and account setup</strong> to copy the Portal setup link after connecting.</figcaption>
           </figure>
         </div>
-        <Link href="/gateway/#portal" className="mt-7 inline-flex items-center gap-2 font-semibold text-sky-800 hover:underline">See the Gateway permissions behind this workspace <ArrowRight size={17} aria-hidden="true" /></Link>
+        <Link href="/gateway/#setup" className="mt-7 inline-flex items-center gap-2 font-semibold text-sky-800 hover:underline">Follow the device sign-in guide <ArrowRight size={17} aria-hidden="true" /></Link>
       </Section>
 
-      <Section id="kilo-eval" variant="dark" eyebrow="FlatCoworker Eval · Source only" title="Try the full Kilo Desktop workspace"
-        lede="Build a separate evaluation of Kilo Desktop 1.0.2 with its original workspace, plugins and Kilo CLI 7.8.40. It uses a separate profile and leaves your existing Kilo installation in place.">
-        <div className="grid gap-8 md:grid-cols-2 md:gap-14">
-          <div>
-            <h3 className="text-xl font-semibold">Work across a project</h3>
-            <p className="mt-3 leading-relaxed text-sky-100">Open a test folder, resume a session and review proposed changes alongside the files. Choose Synthetic in Kilo’s AI Providers settings or use a compatible FlatClaw test Portal.</p>
-            <a href={`${GITHUB_URL}/blob/${SITE_VERSION}/README.md#flatcoworker-eval`} className="mt-5 inline-flex items-center gap-2 rounded-lg bg-white px-5 py-3 text-sm font-semibold text-sky-950 hover:bg-sky-100">Build from source <ArrowRight size={17} aria-hidden="true" /></a>
-          </div>
-          <div className="border-l-2 border-sky-400 pl-5">
-            <h3 className="text-xl font-semibold">For evaluation only</h3>
-            <p className="mt-3 leading-relaxed text-sky-100">The evaluation is separate from the desktop downloads above. We publish our source changes only. Kilo Desktop is copyright Anaconda, Inc. Its license requires a valid commercial agreement for production use.</p>
-            <div className="mt-5 flex flex-wrap gap-5 text-sm font-semibold text-sky-200 underline underline-offset-4">
-              <a href={`${GITHUB_URL}/tree/${SITE_VERSION}/flatcoworker/kilo-eval`}>View source changes</a>
-              <a href="https://github.com/Kilo-Org/kilo-desktop/blob/v1.0.2/LICENSE.md">Kilo Desktop license</a>
+      <Section id="native-preview" variant="soft" eyebrow="FlatCrates · Managed access" title="Share the bid sheets, not the conversation"
+        lede="Start in Personal for your own files. Select a FlatCrate to use a team’s shared files and authorized tools. Personal does not inherit those tools.">
+        <div className="grid items-center gap-9 md:grid-cols-[1fr_1.4fr] lg:gap-16">
+          <div className="space-y-6 leading-relaxed text-slate-700">
+            <div>
+              <h3 className="mb-2 text-xl font-semibold text-slate-900">Choose what the team sees</h3>
+              <p>Upload two sample bids to the Estimating FlatCrate. Every member can see those files. Opening a local folder does not sync it, and your personal files stay separate.</p>
+            </div>
+            <div>
+              <h3 className="mb-2 text-xl font-semibold text-slate-900">Ask your own question</h3>
+              <p>Uploading a file does not attach it to a chat. Choose the files to send with your question. The selected model receives that content, but teammates do not get your sessions or credentials.</p>
+            </div>
+            <div>
+              <h3 className="mb-2 text-xl font-semibold text-slate-900">Switch models in the same chat</h3>
+              <p>Press Ctrl+K (Cmd+K on Mac) to change models. You keep your conversation, draft and attachments. Switching does not send them, but your next request can include earlier context, even when the provider changes.</p>
+            </div>
+            <div>
+              <h3 className="mb-2 text-xl font-semibold text-slate-900">Review a tool request</h3>
+              <p>Choose a model marked <strong>Tools</strong>. Check the service and proposed action before choosing <strong>Allow once</strong> or <strong>Decline</strong>. Supported changes to the six managed services also need approval in the Portal.</p>
+              <Link href="/gateway/#services" className="mt-3 inline-flex items-center gap-2 font-semibold text-sky-800 hover:underline">See how tool access works <ArrowRight size={17} aria-hidden="true" /></Link>
             </div>
           </div>
+          <figure className="mx-auto w-full max-w-2xl">
+            <Screenshot src="/flatcoworker/models.webp" caption="Change models in a conversation" alt="FlatCoworker’s model picker shows the assigned models grouped by provider." width={2160} height={1520} />
+            <figcaption className="mt-4 text-sm leading-relaxed text-slate-600">Sample model choices. Reasoning levels depend on the model and your administrator’s policy. Switching teams opens a separate set of conversations and permissions.</figcaption>
+            <details className="mt-5 text-sm leading-relaxed text-slate-600">
+              <summary className="cursor-pointer font-semibold text-sky-800">What happens to my history?</summary>
+              <p className="mt-2">Managed chats stay in memory on this device until you disconnect, switch providers, quit or the app detects lost access. Direct chats with a key are encrypted locally for that connection. Forgetting a saved key doesn’t erase that history or revoke a device in the Portal.</p>
+            </details>
+          </figure>
         </div>
       </Section>
 
-      <Section id="teams" variant="soft" eyebrow="Connected workspaces · Development preview" title="From the invoice to the job site"
-        lede="Choose a team to see its files and draft question. We captured these screens in the desktop app connected to a test Portal. The files are samples and the questions have not been sent.">
+      <Section id="teams" eyebrow="Website examples" title="From the invoice to the job site"
+        lede="Choose a sample workspace to see which files to attach and what to ask. These examples run in your browser without sending files or contacting a model.">
         <WorkspaceTour />
       </Section>
 
-      <Section id="estimating" eyebrow="Website example · Estimating" title="Is the lower bid really $8,400 cheaper?"
-        lede="Explore an example decision with sample bids. These screenshots show the earlier 0.1.0 demo. The current download opens to an empty chat with no example data.">
-        <OakHallTour />
+      <Section id="estimating" variant="soft" eyebrow="Website example · Estimating" title="Is the lower bid really $8,400 cheaper?"
+        lede="Bid A starts at $186,200 but excludes cleanup and leaves equipment rental unpriced. Bid B includes both for $194,600. Try adding $5,600 for cleanup and $3,400 for rental to compare the same scope.">
         <BidCalculator />
       </Section>
 

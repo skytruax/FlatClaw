@@ -15,9 +15,9 @@ We aim to:
 
 **In scope:**
 
-- FlatCoworker desktop and the separate source-only evaluation in `flatcoworker/kilo-eval/`. Use only non-sensitive test files. The evaluation can run commands and change files. A separate profile is not a security sandbox.
-- The v0.4.9 desktop ZIP files are unsigned and the Mac app is not notarized. Keep operating system protections enabled. Direct chat sends messages and attachments to the provider you select outside FlatClaw Gateway. Never share device keys or temporary relay addresses.
-- This repository — Portal, web/, infra scripts, inference Dockerfile + entrypoint, branding assets, documentation.
+- [FlatCode](flatcode/README.md), [native FlatCoworker](flatcoworker/README.md), the [FlatClaw Gateway preview](portal/README.md#flatclaw-gateway), device authentication, team files, connector permissions and approvals.
+- FlatClaw's changes and scripts for the separate source-only evaluation in `flatcoworker/kilo-eval/`. Its agent can run commands and change files. A separate profile is not a sandbox.
+- This repository, including the Portal, public MCP integrations, website, infrastructure scripts, inference Dockerfile and entrypoint, branding and documentation.
 - The published GHCR image [`ghcr.io/skytruax/flatclaw-inference:latest`](https://github.com/skytruax/FlatClaw/pkgs/container/flatclaw-inference).
 
 **Out of scope** (please report upstream):
@@ -27,23 +27,23 @@ We aim to:
 - Amazon Ergo model weights, distributed by Amazon under the [Amazon Ergo Open-Weights License](https://huggingface.co/Amazon-FMR/Ergo/blob/main/LICENSE.md)
 - Northflank or Kaggle — please use their respective vulnerability-reporting channels.
 
+## Safe onboarding
+
+For **v0.4.11 (December 20, 2026)** use the [listed FlatCode 7.9.5 VSIX](https://flatclaw.org/flatcode/#download) for your platform or build FlatCoworker 0.3.3 from source. There are **no new native installers** because signing is unavailable. The v0.4.9 ZIPs are historical, unsigned builds of FlatCoworker 0.2.0; the Mac app was not notarized. Checksums detect byte changes but do not establish publisher identity. Keep OS protections enabled.
+
+Start with non-sensitive material and a trusted project. Review file changes, commands, service destinations and tool arguments. Treat instructions found in files and tool results as untrusted. Do not send device keys, provider tokens, pairing codes, temporary relay addresses, raw logs or customer data in a report.
+
 ## Security model, in brief
 
-What the design promises, so reports can be judged against it. The README's
-"RBAC / tool access" and "Data locality" sections go into more depth.
+**Network and providers.** Expose the Portal through trusted HTTPS ingress. Keep OpenClaw RPC, the credential bridge, local MCP servers and private inference internal. Restrict outbound access separately. The selected model receives the submitted context, which can include project content, attachments, tool results and earlier turns. Switching to a hosted model in the same chat can disclose earlier private context. Direct providers bypass Gateway policy, and remote indexing can send code to an embedding provider independently of chat.
 
-**Boundaries.** Only the Portal is reachable from outside a tenant. The
-OpenClaw gateway RPC, the per-user MCP servers, the capability-token bridge
-and the inference service bind to loopback or the tenant's internal network.
-Inference never leaves the tenancy. Outbound access from agents (web fetch,
-package installs) is open by design and governed by tool policy and the
-approval engine, not by the network.
+**Device access.** Browser sign-in, a service grant and an app device key are distinct. A key is a bearer credential for a member, not a hardware lock or a key for one team. Use one per installation and set an expiration. The Portal shows it once and stores a hash of its secret with its ID and usage metadata. FlatCode uses VS Code SecretStorage; FlatCoworker can remember a connection in the system keychain. Protect the local user account and its chat and project data.
 
-**Users and their agents.** Each Portal user has one OpenClaw agent. The
-Portal scopes its API routes to the caller's own agent (an admin may act for
-another user, and that is audited). Each user's MCP servers are hidden from
-every other agent's roster by OpenClaw's own tool policy, and reach that
-user's data only through capability tokens scoped to (tenant, user, service).
+**Loss or compromise.** Revoke the affected key in **Your apps and teams > Device keys** or through the administrator's Gateway controls. Its next request is blocked. Disconnecting an app locally does not revoke the key. Disabling Gateway access blocks all devices but does not delete keys, end Portal login or revoke external grants. Review pending actions and audit events. Disconnect or rotate exposed service credentials at the provider and in the Portal. Revocation cannot undo completed work, retract a request already dispatched or erase local copies.
+
+**FlatCrates.** Team membership controls the team file area and access to configured tools in managed apps. All members can see existing uploads, including new members. Service read-only mode is not read-only file storage. A member authorizes an account once per service; the connection is reused across permitted teams and both apps, not shared with teammates. The grant limits operations, not which provider records match a team. For example, allowed searches can return private conversations visible to that account. Use provider-side restrictions for narrower data boundaries. Canvas pairing grants access to the entire open document for that member and FlatCrate. Disconnect the plugin separately when finished.
+
+**Scope of enforcement.** FlatClaw Gateway checks the current device, account, model assignments and applicable OpenClaw policy. Service calls also require the selected team's grant or a permitted personal connection. This does not sandbox a workstation, change permissions on a local repository, or impose desktop grants on OpenClaw browser chat. Report cross-member credential use or unauthorized Gateway access to another team's files or tools, regardless of OpenClaw deployment mode.
 
 **Shared mode (the default).** All agents run inside one gateway process
 under one operating-system account, so the separation between users is
@@ -52,17 +52,7 @@ an arbitrary shell command can reach files that belong to other users' agents
 on the same host. Treat shared mode as suitable for a single team that
 already shares a workspace, not for mutually untrusting users.
 
-**Per-user mode (v0.4.0, `FLATCLAW_GATEWAY_MODE=per-user`).** One gateway per
-user, each under its own system account, state directory, port and token,
-supervised by the Portal, so another user's workspace, agent state and
-gateway token are denied by the operating system. The Portal's own secrets
-and anything credential-shaped are filtered out of every gateway's
-environment. A pinned tenant baseline covers the gateway settings that
-isolation depends on, with every built-in tool decided by name and an
-allowlisted plugin set. Portal chat text is never interpreted as gateway
-owner commands, and the browser event stream is filtered per agent. A live
-contract probe checks all of it against the pinned OpenClaw version
-(2026.12.1).
+**Per-user mode (`FLATCLAW_GATEWAY_MODE=per-user`).** The Portal supervises a separate OpenClaw gateway, state directory, port and token for each user. For OS isolation, verify that the supervisor actually uses separate Unix accounts and strips Portal secrets from child environments. A non-root supervisor or `FLATCLAW_GATEWAY_ISOLATION=none` can run those processes as the same user. Do not use that configuration for mutually untrusted users. Review the [migration procedure](portal/README.md#upgrade-and-migration) before changing modes.
 
 In shared mode, a report that shows one user reaching another user's data
 through the shared account is the documented limit above; it is in scope
@@ -71,12 +61,9 @@ tool that an agent can still call). In per-user mode any cross-user reach —
 another user's workspace, agent state or gateway token, or a Portal secret
 visible to a gateway — is a vulnerability in the strict sense.
 
-**Secrets.** Per-user service credentials are AES-256-GCM sealed in the Portal
-database with a key the Portal alone holds; MCP servers reach a user's data
-only through capability tokens scoped to (tenant, user, service).
-Consequential tool actions are composed, shown for human approval, and only
-then replayed with that user's own credentials; the decision and the
-approver's identity are recorded in the audit log.
+**Credentials and approvals.** The Portal seals service secrets in SQLite with AES-256-GCM. Protect the vault key separately from the data volume. Local managed connectors use scoped capabilities to obtain the credentials they need; hosted services receive authorization from the server. A service disconnect affects both managed apps and all teams using that account. Hiding a setup card is not revocation.
+
+Managed Google Workspace, Atlassian Cloud, hosted Slack and Fireflies, Figma and Figma Canvas writes require Portal approval. Mailbox, cPanel and company tools can act directly. Local prompts are not a substitute for server-side enforcement. The [service guide](mcp/public/README.md) describes exceptions. Gateway proposals can contain sensitive arguments. The Portal encrypts them, checks access again on approval and records outcomes. Pending Gateway proposals expire after seven days; queue maintenance clears retained payloads 30 days after a decision or expiry. This is not a retention policy for audit records, backups, client histories or external providers.
 
 ## Supported versions
 

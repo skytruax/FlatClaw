@@ -10,6 +10,7 @@
   "chat.disableAIFeatures": true,
   "workbench.colorTheme": "Default Dark Modern",
   "window.titleBarStyle": "custom",
+  "window.dialogStyle": "custom",
   "window.commandCenter": false,
   "git.openRepositoryInParentFolders": "never",
   "workbench.tips.enabled": false,

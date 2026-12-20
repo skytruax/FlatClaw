@@ -2,55 +2,27 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { GoogleApiClient } from "../google-client.js";
 import { handleToolCall, formatData, formatSuccess } from "../tool-helpers.js";
+import { batch, id } from "./workspace.js";
+import { metadata, upload } from "./files.js";
+import { readDocument, textOf } from "./document-editing.js";
 
 const DOCS = "https://docs.googleapis.com/v1";
 const DRIVE = "https://www.googleapis.com/drive/v3";
 
-interface DocsParagraphElement {
-  textRun?: { content?: string };
-}
-interface DocsParagraph {
-  elements?: DocsParagraphElement[];
-}
-interface DocsStructuralElement {
-  paragraph?: DocsParagraph;
-}
-interface DocsBody {
-  content?: DocsStructuralElement[];
-}
-interface DocsResource {
-  documentId?: string;
-  title?: string;
-  body?: DocsBody;
-}
-
-function flattenDocText(doc: DocsResource): string {
-  const out: string[] = [];
-  for (const el of doc.body?.content ?? []) {
-    for (const inner of el.paragraph?.elements ?? []) {
-      const t = inner.textRun?.content;
-      if (t) out.push(t);
-    }
-  }
-  return out.join("");
-}
-
 export function registerDocsTools(server: McpServer, api: GoogleApiClient): void {
   server.tool(
     "docs_get",
-    "Get a Google Doc as plain text + the underlying API JSON. Use docs_get_raw if you need the structural API response only.",
+    "Read a Google Doc as plain text, including tables and nested tabs, or one tab by ID.",
     {
-      doc_id: z.string(),
+      doc_id: id, tab_id: id.optional(),
     },
-    async ({ doc_id }) =>
+    async ({ doc_id, tab_id }) =>
       handleToolCall(async () => {
-        const r = await api.request<DocsResource>(
-          `${DOCS}/documents/${encodeURIComponent(doc_id)}`,
-        );
+        const r = await readDocument(api, doc_id, tab_id);
         return formatData({
           documentId: r.documentId,
           title: r.title,
-          text: flattenDocText(r),
+          text: r.tabs.map(t => textOf(t.documentTab.body?.content)).join("\n"),
         });
       }),
   );
@@ -59,12 +31,12 @@ export function registerDocsTools(server: McpServer, api: GoogleApiClient): void
     "docs_get_raw",
     "Get a Google Doc's full structural API response (paragraphs, runs, lists, tables, named ranges).",
     {
-      doc_id: z.string(),
+      doc_id: id, include_tabs: z.boolean().optional(),
     },
-    async ({ doc_id }) =>
+    async ({ doc_id, include_tabs }) =>
       handleToolCall(async () => {
         const r = await api.request(
-          `${DOCS}/documents/${encodeURIComponent(doc_id)}`,
+          `${DOCS}/documents/${encodeURIComponent(doc_id)}`, { query: { includeTabsContent: include_tabs } },
         );
         return formatData(r);
       }),
@@ -76,42 +48,15 @@ export function registerDocsTools(server: McpServer, api: GoogleApiClient): void
     {
       title: z.string(),
       body: z.string().optional(),
-      parent_folder_id: z
-        .string()
-        .optional()
-        .describe(
-          "If supplied, move the new doc into this Drive folder after creation (Docs API can't set parents at create-time).",
-        ),
+      parent_folder_id: id.optional(),
     },
     async ({ title, body, parent_folder_id }) =>
       handleToolCall(async () => {
-        const created = await api.request<DocsResource>(`${DOCS}/documents`, {
-          method: "POST",
-          json: { title },
-        });
-        const docId = created.documentId!;
-        if (body) {
-          await api.request(`${DOCS}/documents/${docId}:batchUpdate`, {
-            method: "POST",
-            json: {
-              requests: [
-                {
-                  insertText: { location: { index: 1 }, text: body },
-                },
-              ],
-            },
-          });
-        }
-        if (parent_folder_id) {
-          await api.request(`${DRIVE}/files/${docId}`, {
-            method: "PATCH",
-            query: { addParents: parent_folder_id },
-          });
-        }
-        return formatSuccess(`doc created: ${title}`, {
-          documentId: docId,
-          url: `https://docs.google.com/document/d/${docId}/edit`,
-        });
+        // Drive conversion combines title, folder and body in one approved mutation.
+        const meta = metadata(title, parent_folder_id, "application/vnd.google-apps.document");
+        if (body) return formatData(await upload(api, meta, "text/plain", Buffer.from(body)));
+        if (parent_folder_id) return formatData(await api.request(`${DRIVE}/files`, { method: "POST", json: meta, query: { supportsAllDrives: true } }));
+        return formatData(await api.request(`${DOCS}/documents`, { method: "POST", json: { title } }));
       }),
   );
 
@@ -119,15 +64,15 @@ export function registerDocsTools(server: McpServer, api: GoogleApiClient): void
     "docs_append",
     "Append text to the end of a Google Doc.",
     {
-      doc_id: z.string(),
+      doc_id: id, tab_id: id.optional(),
       text: z.string(),
     },
-    async ({ doc_id, text }) =>
+    async ({ doc_id, text, tab_id }) =>
       handleToolCall(async () => {
         await api.request(`${DOCS}/documents/${encodeURIComponent(doc_id)}:batchUpdate`, {
           method: "POST",
           json: {
-            requests: [{ insertText: { endOfSegmentLocation: {}, text } }],
+            requests: [{ insertText: { endOfSegmentLocation: { tabId: tab_id }, text } }],
           },
         });
         return formatSuccess(`appended ${text.length} chars to ${doc_id}`);
@@ -138,12 +83,12 @@ export function registerDocsTools(server: McpServer, api: GoogleApiClient): void
     "docs_replace_all",
     "Find and replace all occurrences of `find` with `replace` across the doc body.",
     {
-      doc_id: z.string(),
+      doc_id: id, tab_id: id.optional(),
       find: z.string(),
       replace: z.string(),
       match_case: z.boolean().optional(),
     },
-    async ({ doc_id, find, replace, match_case }) =>
+    async ({ doc_id, find, replace, match_case, tab_id }) =>
       handleToolCall(async () => {
         const result = await api.request(
           `${DOCS}/documents/${encodeURIComponent(doc_id)}:batchUpdate`,
@@ -155,6 +100,7 @@ export function registerDocsTools(server: McpServer, api: GoogleApiClient): void
                   replaceAllText: {
                     containsText: { text: find, matchCase: match_case ?? false },
                     replaceText: replace,
+                    tabsCriteria: tab_id ? { tabIds: [tab_id] } : undefined,
                   },
                 },
               ],
@@ -167,21 +113,16 @@ export function registerDocsTools(server: McpServer, api: GoogleApiClient): void
 
   server.tool(
     "docs_batch_update",
-    "Run an arbitrary batchUpdate request payload against a Doc. Use this for advanced operations: inserting at specific indices, deleting ranges, applying paragraph styles, creating named ranges, inserting tables/images, etc. The argument MUST be a valid `requests` array per the Google Docs API.",
+    "Apply native Docs edits atomically, including tabs, tables, styles, list items, headers and named ranges.",
     {
-      doc_id: z.string(),
-      requests: z
-        .array(z.record(z.string(), z.unknown()))
-        .min(1)
-        .describe(
-          "Array of Docs API request objects (e.g. [{insertText:{location:{index:1}, text:'…'}}, {deleteContentRange:{range:{startIndex:1, endIndex:5}}}]).",
-        ),
+      doc_id: id, required_revision_id: z.string().optional(),
+      requests: batch("insertText deleteContentRange replaceAllText insertTable insertTableRow insertTableColumn deleteTableRow deleteTableColumn mergeTableCells unmergeTableCells pinTableHeaderRows updateTableCellStyle updateTableColumnProperties updateTableRowStyle updateParagraphStyle updateTextStyle createParagraphBullets deleteParagraphBullets insertPageBreak insertSectionBreak createNamedRange deleteNamedRange replaceNamedRangeContent updateSectionStyle updateDocumentStyle createHeader createFooter deleteHeader deleteFooter addDocumentTab updateDocumentTabProperties deleteTab insertPerson insertDate"),
     },
-    async ({ doc_id, requests }) =>
+    async ({ doc_id, requests, required_revision_id }) =>
       handleToolCall(async () => {
         const result = await api.request(
           `${DOCS}/documents/${encodeURIComponent(doc_id)}:batchUpdate`,
-          { method: "POST", json: { requests } },
+          { method: "POST", json: { requests, writeControl: required_revision_id ? { requiredRevisionId: required_revision_id } : undefined } },
         );
         return formatSuccess(
           `batchUpdate applied (${requests.length} request(s))`,

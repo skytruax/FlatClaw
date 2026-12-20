@@ -32,13 +32,13 @@ const features = [
   },
   {
     Icon: Boxes,
-    title: "MCP services",
-    body: "First-party Model Context Protocol servers: Google (Gmail/Calendar/Drive/Docs/Sheets), Jira, a mailbox server (CalDAV, CardDAV, IMAP, SMTP) and cPanel hosting, plus private add-on connectors through the same plugin registry. On Google and Jira, consequential actions pause for human approval and replay with the user's own credentials. Per-user credentials scoped (tenant, user, service), never tenant-wide.",
+    title: "Connected services",
+    body: "FlatCrates can offer Google Workspace, Atlassian Cloud, Slack, Fireflies, Figma and Figma Canvas. Access depends on team policy, provider permissions and your own connection. Canvas requires a paired plugin. Managed writes need approval.",
   },
   {
     Icon: ShieldCheck,
-    title: "RBAC + per-user creds",
-    body: "Multiple users per tenant. Per-user Tool Access (allow/deny over built-in + MCP tools) on the harness's native tool policy, plus always-on cross-user isolation. Per-user credentials scoped (tenant, user, service).",
+    title: "FlatClaw Gateway",
+    body: "Administrators assign models, reasoning options and tool access. Members connect accounts once in the Portal and revoke individual device keys without affecting other installations.",
   },
   {
     Icon: Container,

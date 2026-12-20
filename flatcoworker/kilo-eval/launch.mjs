@@ -80,13 +80,36 @@ async function promptForGateway(home) {
   const silent = new Writable({ write(_chunk, _encoding, done) { done(); } });
   const input = createInterface({ input: process.stdin, output: silent, terminal: true });
   try {
-    process.stdout.write('Test Portal address: ');
+    process.stdout.write('FlatClaw Gateway address: ');
     const address = await input.question('');
-    process.stdout.write('FlatClaw test device key (hidden): ');
+    process.stdout.write('Per-device token (hidden): ');
     const key = await input.question('');
     process.stdout.write('\n');
     return await connectPortal(home, address, key);
   } finally { input.close(); }
+}
+
+async function supervise(file, args, home, env) {
+  const app = spawn(file, args, { cwd: home, env, stdio: 'ignore' });
+  const stop = () => app.kill();
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+  try {
+    const [status, signal] = await once(app, 'exit');
+    if (status && !signal) throw new Error(`Desktop exited with status ${status}.`);
+  } finally {
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
+  }
+}
+
+export async function desktop(home, gateway) {
+  try {
+    const { args, env } = await profile(home);
+    await supervise(executable, args, home, { ...env, ...gateway?.env });
+  } finally {
+    gateway?.close();
+  }
 }
 
 async function run() {
@@ -94,20 +117,19 @@ async function run() {
   const managed = process.argv[2] === '--gateway';
   if (process.argv.length > (managed ? 3 : 2)) throw new Error('Use npm run kilo:start or npm run kilo:start -- --gateway');
   console.log('FlatCoworker Eval: Kilo Desktop by Anaconda, Inc. For evaluation only, not production.');
-  const home = managed ? await mkdtemp(join(tmpdir(), 'flatcoworker-gateway-')) : join(homedir(), '.flatcoworker-eval');
-  let gateway;
+  const home = await mkdtemp(join(tmpdir(), 'flatcoworker-eval-'));
   try {
-    const { args, env } = await profile(home);
-    if (managed) gateway = await promptForGateway(home);
-    const app = spawn(executable, args, { cwd: home, env: { ...env, ...gateway?.env }, stdio: 'ignore' });
-    const stop = () => app.kill();
-    process.once('SIGINT', stop);
-    process.once('SIGTERM', stop);
-    const [status, signal] = await once(app, 'exit');
-    if (status && !signal) throw new Error(`Desktop exited with status ${status}.`);
+    if (managed) {
+      const gateway = await promptForGateway(home).catch(() => { throw new Error('Check your Gateway address and device token.'); });
+      await desktop(home, gateway);
+    } else {
+      const { default: electron } = await import('electron');
+      const { args, env } = await profile(join(home, 'setup'));
+      env.FLATCOWORKER_PROVIDER_HOME = join(homedir(), '.flatcoworker-eval');
+      await supervise(electron, [fileURLToPath(new URL('./setup.cjs', import.meta.url)), ...args], home, env);
+    }
   } finally {
-    gateway?.close();
-    if (managed) await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 

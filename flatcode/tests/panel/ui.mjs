@@ -21,6 +21,7 @@ export async function open(shots = process.env.SHOTS ?? "/shots") {
   const webviews = () => page.frames().filter((f) => /webview/.test(f.url()));
   const ui = {
     page,
+    choosePersonal: () => page.locator(".quick-input-widget .monaco-list-row").filter({ hasText: "Personal" }).first().click(),
     shot: async (name) => { await page.screenshot({ path: `${shots}/${name}.png` }); },
     /** Runs a command from the command palette. */
     command: async (title) => { await page.keyboard.press("F1"); await sleep(500); await page.keyboard.type(title, { delay: 8 }); await sleep(900); await page.keyboard.press("Enter"); await sleep(700); },
@@ -36,7 +37,7 @@ export async function open(shots = process.env.SHOTS ?? "/shots") {
     until: async (pattern, ms = 60_000) => {
       for (const end = Date.now() + ms; ; await sleep(400)) {
         const t = await ui.text(); if (pattern.test(t)) return t;
-        if (Date.now() > end) { await ui.shot("missing"); throw new Error(`no text like ${pattern} after ${ms / 1000} s. The panel shows:\n${t.slice(-1500)}`); }
+        if (Date.now() > end) { await ui.shot("missing"); throw new Error(`no text like ${pattern} after ${ms / 1000} s`); }
       }
     },
     close: () => browser.close(),

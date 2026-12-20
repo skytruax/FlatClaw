@@ -56,9 +56,9 @@ public Marketplace: a package that is published, also as a pre-release, can be f
 
 1. **Our identity**: name, publisher, icon, description, README, repository, support link and keywords. Nothing of
    Kilo's, except the credit "built from Kilo Code (MIT)".
-2. **What data goes where, and why**, in the README and again on the website. Prompts, code and tool results go to the
-   provider the person chose. With FlatClaw, that is their company's server, and from there the models and connections
-   their administrator chose. Nothing goes to us.
+2. **What data goes where, and why**, in the README and again on the website. Prompts, code and tool results can go to
+   a provider directly or through FlatClaw Gateway. A hosted model receives the request content. Connected services
+   receive the inputs their tools need. Nothing goes to us.
 3. **Licenses**: Kilo's MIT text with both copyright lines (Kilo Code and opencode), and ours. The license, source
    archive and build script of bubblewrap (LGPL), which Kilo already ships. The texts of all libraries in the panel and
    the engine (`build/notices.mjs` collects them) and those of the Bun runtime, which Kilo leaves out.
@@ -79,8 +79,8 @@ FlatCode 7.9.3    = Kilo 7.9.0, third version of our layer
 FlatCode 7.9.101  = Kilo 7.9.1, first version of our layer      (7.9 . 1×100 + 1)
 ```
 
-A published number can never be used again. FlatCode carries the label "Preview" (`preview` in `layer/identity.json`) until
-the FlatClaw side exists.
+A published number can never be used again. FlatCode carries the label "Preview" (`preview` in `layer/identity.json`).
+The Gateway preview requires the Portal from v0.4.11. Upgrade the server separately from the extension.
 
 ## 5. When a release is bad
 
@@ -92,6 +92,32 @@ that must not be used any more is refused by the FlatClaw servers (`minimumPanel
 Our engines carry no certificate. The one for Macs with Apple chips has the simple signature of the build tool. The one for
 Intel Macs has a signature that does not match the file, and the checks refuse that package, so there is none yet. Windows'
 Smart App Control refuses unknown programs without a signature; where it is switched on, FlatCode's engine may not start.
+
+## 7. FlatCoworker desktop
+
+Desktop signing is separate from the VSIX. The private manual workflow accepts
+only `unsigned-private-preview` from a private non-fork repository. Never distribute these builds. The Tauri
+packages are not eligible for the public download manifest. The previous signing jobs are disabled and cannot
+be used for this build. Keep them disabled until the native signing and installed-app checks have been ported
+and tested on both architectures of Windows and macOS.
+
+Before enabling a signed release, require a protected default branch and reviewers on a `flatcoworker-signing`
+GitHub environment restricted to that branch. Configure these inputs there, never in the app or checkout:
+
+- Apple secrets: `APPLE_P12_BASE64` (Developer ID Application certificate with key), `APPLE_P12_PASSWORD`,
+  `APPLE_API_KEY_BASE64` (App Store Connect team API key). Variables: `APPLE_TEAM_ID`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`.
+- Windows variables: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_SIGNING_ENDPOINT`,
+  `AZURE_SIGNING_ACCOUNT`, `AZURE_CERTIFICATE_PROFILE`, `WINDOWS_PUBLISHER` (full certificate subject).
+  Use a Public Trust profile with signer rights limited to that profile. Restrict the federated credential to
+  `repo:OWNER/REPO:environment:flatcoworker-signing`.
+
+Require a successful native run for both architectures of both systems. A failed or missing signature, timestamp,
+notarization, installed-app test or checksum stops collection. Do not replace the collection with a local rebuild.
+After release approval, publish the four installers and `SHA256SUMS` from the collected signed artifact together
+as `flatcoworker-v<VERSION>` in the public FlatClaw releases. In `web/`, run
+`npm run desktop:verify -- OWNER/REPO RUN_ID` against the signing repository. This compares the public assets
+with the native run before writing website metadata. Review and retain the metadata, rebuild the site, publish
+its static export, and check the live links. The signing job never deploys the website or creates a GitHub release.
 
 ## Sources
 

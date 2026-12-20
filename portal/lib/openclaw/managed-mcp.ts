@@ -33,7 +33,6 @@ import {
   managedServerName,
   registerManagedPrefix,
 } from "./agent-tool-policy";
-import type { McpServerEntry } from "./agent-roster";
 import {
   readGatewayConfig,
   storedMcpServerEntryEquals,
@@ -146,6 +145,7 @@ export type ManagedMcpAuth =
         clientId: string,
         clientSecret: string,
         redirectUri: string,
+        codeVerifier?: string,
       ) => Promise<OauthTokenBundle>;
       /**
        * Plugin-owned refresh-token flow. Returns a fresh access token (and
@@ -195,6 +195,15 @@ export interface ManagedMcpService {
     tokenEnvVar?: string;
     transport?: "streamable-http" | "sse";
   };
+  /** When set, use this user's vault token instead of a tenant-wide bearer. */
+  remoteToken?: (userId: string) => Promise<string>;
+  /** In-process connector, never registered as an unscoped OpenClaw server. */
+  crateOnly?: boolean;
+  /** Prefer browser consent when provisioned; existing personal tokens still work. */
+  browserAuth?: Extract<ManagedMcpAuth, { kind: "oauth" }>;
+  /** Raw tool and argument names that must not be reachable from a laptop. */
+  flatcodeDeniedTools?: readonly string[];
+  flatcodeDeniedArguments?: readonly string[];
   /** One-line description used in admin UI / audit. */
   description: string;
   /** How the user authenticates to this service. */
@@ -281,7 +290,7 @@ export interface ManagedMcpService {
     payload: Record<string, unknown>,
   ) => Promise<void>;
   /** Read connection status for the admin UI. Cheap; called on every page render. */
-  readStatus: (userId: string) => Promise<ManagedCredentialStatus>;
+  readStatus: (userId: string, crateId?: string) => Promise<ManagedCredentialStatus>;
   /** Tear down the vault row. Called from the disconnect button + audit. */
   deleteCredential: (userId: string) => Promise<void>;
 }
@@ -332,6 +341,52 @@ export interface ManagedMcpProvisionResult {
   capabilityToken: string | null;
 }
 
+export type ManagedMcpEntry =
+  | { command: "node"; args: [string]; env: Record<string, string> }
+  | { url: string; transport: "streamable-http" | "sse"; headers?: Record<string, string> };
+
+/** Build from the registered plugin, never from a client or a redacted config.get.
+ * Only provisioning may mint a capability. Other callers supply a read-only lookup. */
+export async function managedMcpEntry(
+  svc: ManagedMcpService,
+  userId: string,
+  agentId: string,
+  capability: typeof ensureCapabilityToken,
+): Promise<ManagedMcpEntry> {
+  if (svc.crateOnly) throw new Error("This connection requires a FlatCrate.");
+  if (svc.remote) {
+    const url = process.env[svc.remote.urlEnvVar];
+    if (!url) throw new Error(`${svc.remote.urlEnvVar} missing for ${svc.service}`);
+    const token = svc.remoteToken
+      ? await svc.remoteToken(userId)
+      : svc.remote.tokenEnvVar && process.env[svc.remote.tokenEnvVar];
+    if (svc.remoteToken && !token?.trim()) throw new Error("Missing managed MCP credential");
+    return {
+      url,
+      transport: svc.remote.transport ?? "streamable-http",
+      ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+    };
+  }
+
+  const mcpEntry = svc.entryEnvVar ? process.env[svc.entryEnvVar] : undefined;
+  if (!mcpEntry) {
+    throw new Error(
+      `${svc.entryEnvVar ?? "(entryEnvVar unset)"} missing — point it at the built ${svc.service} MCP entrypoint`,
+    );
+  }
+  return {
+    command: "node",
+    args: [mcpEntry],
+    env: {
+      ...svc.buildExtraEnv?.(),
+      CAPABILITY_TOKEN: await capability(userId, svc.capabilityScope),
+      PORTAL_BASE_URL: process.env.FLATCLAW_PORTAL_BASE_URL ?? "http://127.0.0.1:3000",
+      OPENCLAW_AGENT_ID: agentId,
+      OPENCLAW_WORKSPACE_PATH: workspacePathFor(agentId),
+    },
+  };
+}
+
 /**
  * Idempotently registers `mcp.servers.<prefix><safeAgentId>` for the given
  * (service, userId), mints (or reuses) the capability token, and recomputes
@@ -342,6 +397,7 @@ export async function provisionManagedMcpForUser(
   userId: string,
 ): Promise<ManagedMcpProvisionResult | null> {
   const svc = REGISTRY.get(service);
+  if (svc?.crateOnly) return null;
   if (!svc) {
     throw new Error(
       `unknown managed MCP service "${service}" — register it via lib/openclaw/services/<svc>.plugin.ts before calling provision`,
@@ -374,47 +430,8 @@ export async function provisionManagedMcpForUser(
     }
   }
 
-  let desired: McpServerEntry;
-  let capToken: string | null = null;
-  if (svc.remote) {
-    const url = process.env[svc.remote.urlEnvVar];
-    if (!url) {
-      throw new Error(
-        `${svc.remote.urlEnvVar} missing — set the ${svc.service} remote MCP endpoint URL`,
-      );
-    }
-    const token = svc.remote.tokenEnvVar ? process.env[svc.remote.tokenEnvVar] : undefined;
-    desired = {
-      url,
-      transport: svc.remote.transport ?? "streamable-http",
-      ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
-    };
-  } else {
-    const mcpEntry = svc.entryEnvVar ? process.env[svc.entryEnvVar] : undefined;
-    if (!mcpEntry) {
-      throw new Error(
-        `${svc.entryEnvVar ?? "(entryEnvVar unset)"} missing — point it at the built ${svc.service} MCP entrypoint`,
-      );
-    }
-    const portalBase = process.env.FLATCLAW_PORTAL_BASE_URL ?? "http://127.0.0.1:3000";
-    capToken = await ensureCapabilityToken(userId, svc.capabilityScope);
-    const extraEnv = svc.buildExtraEnv ? svc.buildExtraEnv() : {};
-    // Tools that need to write directly into the agent's workspace
-    // (e.g. cpanel download_file, drive_download) read these to derive the
-    // path without round-tripping the file content through the model.
-    const workspacePath = workspacePathFor(u.agentId!);
-    desired = {
-      command: "node",
-      args: [mcpEntry],
-      env: {
-        CAPABILITY_TOKEN: capToken,
-        PORTAL_BASE_URL: portalBase,
-        OPENCLAW_AGENT_ID: u.agentId!,
-        OPENCLAW_WORKSPACE_PATH: workspacePath,
-        ...extraEnv,
-      },
-    };
-  }
+  const desired = await managedMcpEntry(svc, userId, u.agentId!, ensureCapabilityToken);
+  const capToken = "env" in desired ? desired.env.CAPABILITY_TOKEN : null;
 
   const client = await gatewayClientFor(u.agentId!);
   const snapshot = await readGatewayConfig(client);
@@ -449,7 +466,7 @@ export async function deprovisionManagedMcpForUser(
   userId: string,
 ): Promise<void> {
   const svc = REGISTRY.get(service);
-  if (!svc) return;
+  if (!svc || svc.crateOnly) return;
   const userRows = await db
     .select()
     .from(schema.users)

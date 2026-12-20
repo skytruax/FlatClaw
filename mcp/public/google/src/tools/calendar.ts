@@ -2,8 +2,16 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { GoogleApiClient } from "../google-client.js";
 import { handleToolCall, formatData, formatSuccess } from "../tool-helpers.js";
+import { id, name, page, required, timestamp, tools } from "./workspace.js";
 
 const CAL = "https://www.googleapis.com/calendar/v3";
+const options = {
+  colorId: z.string().regex(/^(?:[1-9]|1[01])$/).optional(), visibility: z.enum(["default", "public", "private", "confidential"]).optional(),
+  transparency: z.enum(["opaque", "transparent"]).optional(), guestsCanModify: z.boolean().optional(), guestsCanInviteOthers: z.boolean().optional(),
+  guestsCanSeeOtherGuests: z.boolean().optional(), reminders: z.strictObject({ useDefault: z.boolean(), overrides: z.array(z.strictObject({
+    method: z.enum(["email", "popup"]), minutes: z.int().min(0).max(40320),
+  })).max(5).optional() }).optional(),
+};
 
 const attendeeSchema = z.object({
   email: z.string(),
@@ -15,16 +23,63 @@ const attendeeSchema = z.object({
 });
 
 export function registerCalendarTools(server: McpServer, api: GoogleApiClient): void {
+  const tool = tools(server);
+  const calendar = (key = "primary") => `${CAL}/calendars/${encodeURIComponent(key)}`;
+  tool("list_calendar_sharing", "List calendar sharing rules.", { calendar_id: id.optional(), page_token: page.page_token }, a =>
+    api.request(`${calendar(a.calendar_id)}/acl`, { query: { pageToken: a.page_token } }));
+  tool("manage_calendar", "Create a secondary calendar or grant, change or remove a sharing rule.", {
+    action: z.enum(["create", "share", "update_sharing", "unshare"]), calendar_id: id.optional(), summary: name.optional(), description: z.string().optional(), timezone: name.optional(),
+    scope_type: z.enum(["default", "user", "group", "domain"]).optional(), scope_value: name.optional(),
+    rule_id: z.string().regex(/^(default|(?:user|group|domain):[\w.+@-]+)$/).optional(), role: z.enum(["freeBusyReader", "reader", "writer", "owner", "none"]).optional(), send_notifications: z.boolean().optional(),
+  }, a => {
+    if (a.action === "create") return api.request(`${CAL}/calendars`, { method: "POST", json: { summary: required(a.summary, "summary"), description: a.description, timeZone: a.timezone } });
+    const acl = `${calendar(a.calendar_id)}/acl`, query = { sendNotifications: a.send_notifications };
+    if (a.action === "share") {
+      const type = a.scope_type ?? "user";
+      const scope = { type, value: type === "default" ? undefined : required(a.scope_value, "scope_value") };
+      return api.request(acl, { method: "POST", query, json: { scope, role: required(a.role, "role") } });
+    }
+    const url = `${acl}/${encodeURIComponent(required(a.rule_id, "rule_id"))}`;
+    return a.action === "unshare" ? api.request(url, { method: "DELETE" }) : api.request(url, { method: "PATCH", query, json: { role: required(a.role, "role") } });
+  });
+  tool("calendar_move_event", "Move a default event to another calendar, changing its organizer.", {
+    calendar_id: id.optional(), event_id: id, destination_calendar_id: id, send_updates: z.enum(["none", "all", "externalOnly"]).optional(),
+  }, a => api.request(`${calendar(a.calendar_id)}/events/${a.event_id}/move`, { method: "POST", query: { destination: a.destination_calendar_id, sendUpdates: a.send_updates ?? "none" } }));
+  for (const [key, eventType] of [["manage_focus_time", "focusTime"], ["manage_out_of_office", "outOfOffice"]] as const) {
+    tool(key, `Create, update or remove ${eventType} on the primary calendar; list with calendar_events and event_type.`, {
+      action: z.enum(["create", "update", "delete"]), event_id: id.optional(), start_time: timestamp.optional(), end_time: timestamp.optional(), timezone: name.optional(),
+      summary: name.optional(), description: z.string().optional(), recurrence: z.array(name).optional(), decline_message: z.string().optional(),
+      auto_decline_mode: z.enum(["declineAllConflictingInvitations", "declineOnlyNewConflictingInvitations", "declineNone"]).optional(),
+      ...(eventType === "focusTime" ? { chat_status: z.enum(["doNotDisturb", "available"]).optional() } : {}),
+    }, async a => {
+      const create = a.action === "create";
+      const url = `${calendar()}/events` + (create ? "" : `/${required(a.event_id, "event_id")}`);
+      if (!create) {
+        const current = await api.request<{ eventType: string }>(url);
+        if (current.eventType !== eventType) throw new Error("Unexpected event type");
+        if (a.action === "delete") return api.request(url, { method: "DELETE" });
+      }
+      if (create) { required(a.start_time, "start_time"); required(a.end_time, "end_time"); }
+      if (a.start_time && a.end_time && Date.parse(a.start_time) >= Date.parse(a.end_time)) throw new Error("Invalid time range");
+      const time = (dateTime?: string) => dateTime ? { dateTime, timeZone: a.timezone } : undefined;
+      return api.request(url, { method: create ? "POST" : "PATCH", json: {
+        eventType: create ? eventType : undefined, transparency: "opaque", summary: a.summary, description: a.description,
+        recurrence: a.recurrence, start: time(a.start_time), end: time(a.end_time), [`${eventType}Properties`]: {
+          autoDeclineMode: a.auto_decline_mode, declineMessage: a.decline_message, chatStatus: a.chat_status,
+        },
+      } });
+    });
+  }
   server.tool(
     "calendar_list_calendars",
     "List the user's calendars (calendar list entries).",
-    {},
-    async () =>
+    { page_token: page.page_token },
+    async ({ page_token }) =>
       handleToolCall(async () => {
         const r = await api.request<{ items?: unknown[] }>(
-          `${CAL}/users/me/calendarList`,
+          `${CAL}/users/me/calendarList`, { query: { pageToken: page_token } },
         );
-        return formatData(r.items ?? []);
+        return formatData(r);
       }),
   );
 
@@ -42,6 +97,7 @@ export function registerCalendarTools(server: McpServer, api: GoogleApiClient): 
         .optional()
         .describe("RFC3339 end; default now+7d."),
       q: z.string().optional().describe("Free-text search across event fields."),
+      page_token: page.page_token, event_type: z.enum(["default", "outOfOffice", "focusTime", "workingLocation", "birthday", "fromGmail"]).optional(),
       max: z.number().int().min(1).max(2500).optional(),
       single_events: z
         .boolean()
@@ -50,25 +106,25 @@ export function registerCalendarTools(server: McpServer, api: GoogleApiClient): 
           "Expand recurring events into instances. Default true (matches what humans expect from 'list events').",
         ),
     },
-    async ({ calendar_id, time_min_iso, time_max_iso, q, max, single_events }) =>
+    async ({ calendar_id, time_min_iso, time_max_iso, q, max, single_events, page_token, event_type }) =>
       handleToolCall(async () => {
-        const now = new Date();
+        const now = time_min_iso ? new Date(time_min_iso) : new Date();
+        const timeMin = time_min_iso ?? now.toISOString();
+        const timeMax = time_max_iso ?? new Date(now.getTime() + 7 * 86400_000).toISOString();
         const r = await api.request<{ items?: unknown[] }>(
           `${CAL}/calendars/${encodeURIComponent(calendar_id ?? "primary")}/events`,
           {
             query: {
-              timeMin: time_min_iso ?? now.toISOString(),
-              timeMax:
-                time_max_iso ??
-                new Date(now.getTime() + 7 * 86400_000).toISOString(),
+              timeMin, timeMax,
               q,
               maxResults: max ?? 100,
+              pageToken: page_token, eventTypes: event_type,
               singleEvents: single_events ?? true,
               orderBy: (single_events ?? true) ? "startTime" : undefined,
             },
           },
         );
-        return formatData(r.items ?? []);
+        return formatData({ ...r, timeMin, timeMax });
       }),
   );
 
@@ -94,6 +150,7 @@ export function registerCalendarTools(server: McpServer, api: GoogleApiClient): 
     {
       calendar_id: z.string().optional(),
       summary: z.string(),
+      options: z.strictObject(options).optional(),
       description: z.string().optional(),
       location: z.string().optional(),
       start_iso: z
@@ -132,6 +189,7 @@ export function registerCalendarTools(server: McpServer, api: GoogleApiClient): 
           ? { date: args.end_iso, timeZone: args.timezone }
           : { dateTime: args.end_iso, timeZone: args.timezone };
         const event: Record<string, unknown> = {
+          ...args.options,
           summary: args.summary,
           description: args.description,
           location: args.location,
@@ -177,6 +235,7 @@ export function registerCalendarTools(server: McpServer, api: GoogleApiClient): 
       calendar_id: z.string().optional(),
       event_id: z.string(),
       summary: z.string().optional(),
+      options: z.strictObject(options).optional(), recurrence: z.array(name).optional(),
       description: z.string().optional(),
       location: z.string().optional(),
       start_iso: z.string().optional(),
@@ -188,7 +247,7 @@ export function registerCalendarTools(server: McpServer, api: GoogleApiClient): 
     },
     async (args) =>
       handleToolCall(async () => {
-        const patch: Record<string, unknown> = {};
+        const patch: Record<string, unknown> = { ...args.options, recurrence: args.recurrence };
         if (args.summary !== undefined) patch.summary = args.summary;
         if (args.description !== undefined) patch.description = args.description;
         if (args.location !== undefined) patch.location = args.location;
@@ -250,8 +309,8 @@ export function registerCalendarTools(server: McpServer, api: GoogleApiClient): 
     },
     async ({ calendar_id, event_id, response, comment }) =>
       handleToolCall(async () => {
-        const myEmail = api.identityHint();
-        if (!myEmail) throw new Error("identity not yet established; call any other tool first");
+        const myEmail = await api.identity();
+        if (!myEmail) throw new Error("Reconnect your Google account in Portal");
         const cur = await api.request<{
           attendees?: Array<{ email?: string; self?: boolean; responseStatus?: string; comment?: string }>;
         }>(

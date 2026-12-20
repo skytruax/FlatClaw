@@ -9,6 +9,8 @@
 import type { ConfigBlob } from "@/lib/openclaw/agent-roster";
 
 export const INFERENCE_PROVIDER_ID = "openai";
+export const PRIVATE_PROVIDER_ID = "flatclaw-private";
+export const SYNTHETIC_URL = "https://api.synthetic.new/openai/v1";
 export const DEFAULT_MODEL_ID = "gemma-4-31b-it";
 export const DEFAULT_CONTEXT_WINDOW = 262144;
 /** The longest single answer, reasoning included. Providers refuse a request above their
@@ -39,11 +41,19 @@ export interface InferenceSettings {
   api?: InferenceApi;
   /** Where the values came from. */
   source: "portal" | "env" | "none";
+  /** Optional second OpenClaw provider, provisioned by the deployment. */
+  privateProvider?: Pick<InferenceSettings, "modelId" | "url" | "contextWindow" | "maxOutputTokens" | "apiKey">;
+  additionalModels?: { id: string; images: boolean; context: number; output: number }[];
 }
 
 export function inferenceApiOf(s: Pick<InferenceSettings, "api">): InferenceApi {
   return s.api && (INFERENCE_APIS as readonly string[]).includes(s.api) ? s.api : DEFAULT_INFERENCE_API;
 }
+
+export function syntheticReady(s: InferenceSettings): boolean {
+  return s.url === SYNTHETIC_URL && inferenceApiOf(s) === "openai-completions" && !!s.apiKey && s.apiKey !== NO_AUTH_KEY;
+}
+
 export function modelDisplayName(modelId: string): string {
   return modelId === DEFAULT_MODEL_ID ? "Gemma 4 31B (FlatClaw)" : `${modelId} (FlatClaw)`;
 }
@@ -67,12 +77,12 @@ export function modelRefFor(s: InferenceSettings): string | null {
 }
 
 /** The separate model that reads images, or null when there is none or the main model does it. */
-export function imageModelRefFor(s: InferenceSettings): string | null {
+export function imageModelRefFor(s: Pick<InferenceSettings, "url" | "modelId" | "imageModelId">): string | null {
   return s.url && s.imageModelId && s.imageModelId !== s.modelId ? `${INFERENCE_PROVIDER_ID}/${s.imageModelId}` : null;
 }
 
 /** The provider entry a gateway needs for these settings (same shape start-control.sh seeds). */
-export function inferenceProviderEntry(s: InferenceSettings): Record<string, unknown> | null {
+export function inferenceProviderEntry(s: Omit<InferenceSettings, "source">) {
   if (!s.url) return null;
   const api = inferenceApiOf(s);
   const model = (id: string, maxTokens: number, input: string[]) => ({
@@ -85,16 +95,34 @@ export function inferenceProviderEntry(s: InferenceSettings): Record<string, unk
     input,
     compat: { supportsTools: true, supportsReasoningEffort: true },
   });
+  const models = [model(s.modelId, s.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS, s.imageModelId === s.modelId ? ["text", "image"] : ["text"])];
+  if (imageModelRefFor(s)) models.push(model(s.imageModelId!, DEFAULT_MAX_OUTPUT_TOKENS, ["text", "image"]));
+  for (const other of s.additionalModels ?? []) {
+    if (models.some(m => m.id === other.id)) continue;
+    const contextWindow = Math.min(s.contextWindow, other.context);
+    const output = Math.min(s.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS, other.output, contextWindow - 1);
+    models.push({ ...model(other.id, output, other.images ? ["text", "image"] : ["text"]), contextWindow });
+  }
   return {
     baseUrl: s.url,
     apiKey: s.apiKey || NO_AUTH_KEY,
     api,
     timeoutSeconds: 600,
-    models: [
-      model(s.modelId, s.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS, s.imageModelId === s.modelId ? ["text", "image"] : ["text"]),
-      ...(imageModelRefFor(s) ? [model(s.imageModelId!, DEFAULT_MAX_OUTPUT_TOKENS, ["text", "image"])] : []),
-    ],
+    models,
   };
+}
+
+/** Catalog edits change only the app's registrations on the primary provider.
+ * Leave the chat and image defaults, native models, policy and logins alone. */
+export function applyAppModels(cfg: ConfigBlob, settings: InferenceSettings, previousIds: string[]) {
+  const desired = inferenceProviderEntry(settings);
+  const current = (cfg.models as { providers?: Record<string, typeof desired> } | undefined)?.providers?.[INFERENCE_PROVIDER_ID];
+  if (!desired || !current || current.baseUrl !== desired.baseUrl || current.api !== desired.api) {
+    throw new Error("Save the primary OpenClaw provider in Inference before publishing its models.");
+  }
+  const isDefault = (id: string) => id === settings.modelId || id === settings.imageModelId;
+  const keep = current.models.filter(m => isDefault(m.id) || !previousIds.includes(m.id));
+  current.models = [...keep, ...desired.models.filter(m => !isDefault(m.id) && !keep.some(existing => existing.id === m.id))];
 }
 
 /**
@@ -124,7 +152,7 @@ function sameProvider(current: unknown, desired: Record<string, unknown>): boole
  * a running gateway hands its key back masked, so a new key alone cannot be
  * told from the old one.
  */
-export function applyInferenceSettings(cfg: ConfigBlob, s: InferenceSettings, opts: { keyReplaced?: boolean } = {}): string[] {
+export function applyInferenceSettings(cfg: ConfigBlob, s: InferenceSettings, opts: { keyReplaced?: boolean; privateKeyReplaced?: boolean } = {}): string[] {
   const changed: string[] = [];
   const blob = cfg as ConfigBlob & { models?: { providers?: Record<string, unknown> } };
   blob.models = blob.models ?? {};
@@ -134,6 +162,18 @@ export function applyInferenceSettings(cfg: ConfigBlob, s: InferenceSettings, op
   const defaults = blob.agents.defaults as { imageModel?: unknown };
   const desired = inferenceProviderEntry(s);
   const current = blob.models.providers[INFERENCE_PROVIDER_ID];
+  // This reserved provider is independent of the chat default. Removing its
+  // deployment settings retires the route rather than sending it elsewhere.
+  const privateEntry = s.privateProvider && inferenceProviderEntry(s.privateProvider);
+  if (privateEntry) {
+    if (opts.privateKeyReplaced || !sameProvider(blob.models.providers[PRIVATE_PROVIDER_ID], privateEntry)) {
+      blob.models.providers[PRIVATE_PROVIDER_ID] = privateEntry;
+      changed.push(`models.providers.${PRIVATE_PROVIDER_ID}`);
+    }
+  } else if (blob.models.providers[PRIVATE_PROVIDER_ID] !== undefined) {
+    delete blob.models.providers[PRIVATE_PROVIDER_ID];
+    changed.push(`models.providers.${PRIVATE_PROVIDER_ID}`);
+  }
   if (desired) {
     if (opts.keyReplaced || !sameProvider(current, desired)) {
       blob.models.providers[INFERENCE_PROVIDER_ID] = desired;

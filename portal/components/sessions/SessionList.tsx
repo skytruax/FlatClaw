@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Layers, Pencil, X } from "lucide-react";
+import { Pencil, X } from "lucide-react";
 
 interface PortalSession {
   sessionKey: string;
@@ -55,7 +55,11 @@ function formatTime(ms: number | null): string {
   });
 }
 
-export function SessionList({
+export function SessionList(props: SessionListProps) {
+  return <AgentSessions key={JSON.stringify([props.agentId, props.targetUserId])} {...props} />;
+}
+
+function AgentSessions({
   agentId,
   activeKey,
   targetUserId,
@@ -67,27 +71,33 @@ export function SessionList({
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const refetch = useCallback(async () => {
+  const refetch = useCallback(async (signal?: AbortSignal) => {
     try {
       const url = new URL(
         "/api/portal/sessions",
         window.location.origin,
       );
       if (targetUserId) url.searchParams.set("agent", agentId);
-      const r = await fetch(url, { cache: "no-store" });
-      if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+      const r = await fetch(url, { cache: "no-store", signal });
+      if (!r.ok) throw new Error(`Could not refresh sessions (HTTP ${r.status}).`);
       const data = (await r.json()) as { sessions: PortalSession[] };
+      if (signal?.aborted) return;
       setSessions(data.sessions);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (!signal?.aborted) setError(err instanceof Error ? err.message : String(err));
     }
   }, [agentId, targetUserId]);
 
   useEffect(() => {
-    void refetch();
-    const t = setInterval(() => void refetch(), pollMs);
-    return () => clearInterval(t);
+    const controller = new AbortController();
+    const poll = () => void refetch(controller.signal);
+    poll();
+    const t = setInterval(poll, pollMs);
+    return () => {
+      controller.abort();
+      clearInterval(t);
+    };
   }, [refetch, pollMs]);
 
   const open = useCallback(

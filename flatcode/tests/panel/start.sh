@@ -10,7 +10,9 @@ echo '{"mcp":{"of-kilo":{"type":"remote","url":"http://127.0.0.1:4200/mcp/kilo",
 echo '{"mcpServers":{"of-old-kilo":{"command":"true","args":[]}}}' > ~/.config/Code/User/globalStorage/kilocode.kilo-code/settings/mcp_settings.json
 cd /work/project && git init -q -b main && git -c user.email=t@example.invalid -c user.name=T add -A && git -c user.email=t@example.invalid -c user.name=T commit -qm "Sample"
 for p in "$@"; do /opt/code/bin/code --no-sandbox --user-data-dir /work/user --extensions-dir /work/extensions --install-extension "$p" 2>&1 | grep -iE "success|fail|error" || { echo "could not install $p"; exit 1; }; done
-for d in /work/extensions/flatclaw.flatcode-*/flatcode; do [ -d "$d" ] && cp /panel/* "$d"/; done
+if [ "${PACKAGED:-}" != 1 ]; then
+  for d in /work/extensions/flatclaw.flatcode-*/flatcode; do [ -d "$d" ] && cp /panel/* "$d"/; done
+fi
 pgrep Xvfb >/dev/null || { Xvfb :99 -screen 0 1500x980x24 -nolisten tcp >/tmp/xvfb.log 2>&1 & sleep 1; }
 export DISPLAY=:99
 dbus-run-session -- /opt/code/code --no-sandbox --disable-gpu --user-data-dir /work/user --extensions-dir /work/extensions --remote-debugging-port=9222 --password-store=basic \

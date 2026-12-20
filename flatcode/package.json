@@ -5,6 +5,7 @@
   "license": "Apache-2.0",
   "scripts": {
     "test": "node --test tests/unit/*.test.mjs",
+    "test:managed": "node tests/managed.mjs",
     "package": "./build/from-release.sh",
     "build": "./build/from-source.sh",
     "try": "./try.sh",

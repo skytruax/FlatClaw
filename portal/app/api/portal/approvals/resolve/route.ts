@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
 import { auth } from "@/lib/auth/config";
-import { db, schema } from "@/lib/db/client";
+import { publicOrigin } from "@/lib/http/public-origin";
+import "@/lib/openclaw/services";
+import { decideApproval, isManagedApprovalId } from "@/lib/flatcode/approvals";
 import {
+  approvalViewer,
   findPending,
   resolveApproval,
   type ApprovalDecision,
@@ -11,22 +13,22 @@ import {
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-/**
- * Record a human sign-off (approve/deny) on a pending transfer. The pending
- * transfer is re-resolved server-side from the transcript (never trusts a
- * client-supplied snapshot), and a non-admin can only act on their own agent.
- */
+/** Only the decision and id come from the browser, never an action snapshot. */
 export async function POST(req: Request) {
   const session = await auth();
   if (!session?.user)
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
 
-  const body = (await req.json().catch(() => ({}))) as {
+  if (req.headers.get("origin") !== publicOrigin(req))
+    return NextResponse.json({ error: "Use the Portal to make this change." }, { status: 403 });
+  const body = (await req.json().catch(() => null)) as {
     toolCallId?: string;
     decision?: string;
     agent?: string;
-  };
-  const toolCallId = String(body.toolCallId ?? "");
+  } | null;
+  if (!body || typeof body.toolCallId !== "string" || (body.agent != null && typeof body.agent !== "string"))
+    return NextResponse.json({ error: "bad request" }, { status: 400 });
+  const toolCallId = body.toolCallId;
   const decision: ApprovalDecision | null =
     body.decision === "approved"
       ? "approved"
@@ -36,43 +38,27 @@ export async function POST(req: Request) {
   if (!toolCallId || !decision)
     return NextResponse.json({ error: "bad request" }, { status: 400 });
 
-  // Resolve the acting agent + target user with the same trust boundary as the
-  // history route: admins may target any agent, everyone else only their own.
-  let agentId: string | null = null;
-  let targetUserId: string | null = null;
-  if (session.user.role === "admin" && body.agent) {
-    agentId = body.agent;
-    const u = await db
-      .select()
-      .from(schema.users)
-      .where(eq(schema.users.agentId, body.agent))
-      .limit(1);
-    targetUserId = u[0]?.id ?? null;
-  } else {
-    const me = await db
-      .select()
-      .from(schema.users)
-      .where(eq(schema.users.id, session.user.id))
-      .limit(1);
-    agentId = me[0]?.agentId ?? null;
-    targetUserId = me[0]?.id ?? null;
-  }
-  if (!agentId)
-    return NextResponse.json({ error: "user has no agent" }, { status: 400 });
-
-  const pending = await findPending(agentId, toolCallId);
-  if (!pending)
-    return NextResponse.json(
-      { error: "no such pending transfer" },
-      { status: 404 },
-    );
-
+  const missing = () => NextResponse.json({ error: "No such approval." }, { status: 404 });
   try {
+    if (isManagedApprovalId(toolCallId)) {
+      const result = await decideApproval(session.user.id, toolCallId, decision);
+      if (!result) return missing();
+      if (result.decision === "expired")
+        return NextResponse.json({ ...result, ok: false, error: "This request expired." }, { status: 410 });
+      if (result.decision === "failed")
+        return NextResponse.json({ ...result, ok: false, error: "Execution could not be confirmed. Check the service before sending another request." }, { status: 502 });
+      return NextResponse.json({ ok: true, ...result });
+    }
+
+    const viewer = approvalViewer(session.user, body.agent);
+    if (!viewer?.agentId) return missing();
+    const pending = await findPending(viewer.agentId, toolCallId);
+    if (!pending) return missing();
     const { confirmationRef, alreadyResolved, executionSummary } = await resolveApproval({
       pending,
       decision,
       approverUserId: session.user.id,
-      targetUserId,
+      targetUserId: viewer.id,
     });
     return NextResponse.json({
       ok: true,
@@ -81,10 +67,9 @@ export async function POST(req: Request) {
       alreadyResolved,
       executionSummary,
     });
-  } catch (err) {
-    // Execution failed — the item stays pending (no decision recorded).
+  } catch {
     return NextResponse.json(
-      { ok: false, error: err instanceof Error ? err.message : String(err) },
+      { ok: false, error: "Could not confirm this decision. Check the approval queue." },
       { status: 502 },
     );
   }

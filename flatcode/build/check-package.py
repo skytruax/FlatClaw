@@ -3,6 +3,7 @@
 
     python3 -I build/check-package.py <flatcode.vsix> ...
     python3 -I build/check-package.py --links <flatcode.vsix>      also opens every address in the manifest and the README
+    python3 -I build/check-package.py --indexing-only <kilo.vsix> ...   check cached engines before applying the layer
 """
 import hashlib, json, re, struct, sys, urllib.request, zipfile
 from pathlib import Path
@@ -51,13 +52,33 @@ def mac_signature(b: bytes) -> str:
     return ""
 
 
-def check(path: str, links: bool) -> list:
+def local_indexing(b: bytes) -> bool:
+    # Bun embeds minified JavaScript. Both engines contain Ollama and Kilo's sign-in text.
+    # Look for source.py's local default and saved-provider guard together in the same block.
+    for encoding in ("utf-16le", "utf-8"):
+        at = b.find("Choose a new embedding provider in Settings > Indexing.".encode(encoding))
+        if at >= 0:
+            block = b[max(0, at - 512):at]
+            if all(part.encode(encoding) in block for part in ('{provider:"ollama",...', '.provider==="kilo"')):
+                return True
+    return False
+
+
+def check(path: str, links: bool, indexing_only: bool) -> list:
     z, bad = zipfile.ZipFile(path), []
     names = {i.filename: i for i in z.infolist()}
     text = lambda n: z.read(n).decode("utf8")
     need = lambda ok, what: None if ok else bad.append(what)
-    p, gallery, readme = json.loads(text("extension/package.json")), text("extension.vsixmanifest"), text("extension/readme.md")
+    gallery = text("extension.vsixmanifest")
     target = re.search(r'TargetPlatform="([^"]+)"', gallery)[1]
+    engine = f"extension/bin/kilo{'.exe' if target.startswith('win32') else ''}"
+    b = z.read(engine)
+    need(local_indexing(b), f"the engine lacks FlatCode's local indexing changes. Rebuild with ./build/from-source.sh {target}")
+    if indexing_only:
+        if bad:
+            print(f"STOP: {Path(path).name}: {bad[0]}", file=sys.stderr)
+        return bad
+    p, readme = json.loads(text("extension/package.json")), text("extension/readme.md")
     major, minor, patch = UP["version"].split(".")
     # 1. Identity
     need((p["publisher"], p["name"], p["displayName"]) == (US["publisher"], US["id"], US["name"]), "name or publisher")
@@ -84,8 +105,6 @@ def check(path: str, links: bool) -> list:
             hit = SECRET.search(text(n)) or SERVER.search(text(n))
             need(not hit, f"{n} holds something that looks like a secret or a server: {hit[0][:20] if hit else ''}")
     # 6. The engine is for this platform, and can start
-    engine = f"extension/bin/kilo{'.exe' if target.startswith('win32') else ''}"
-    b = z.read(engine)
     need(machine(b) == MACHINE[target], f"the engine is {machine(b)}, not {MACHINE[target]}")
     need(target.startswith("win32") or (names[engine].external_attr >> 16) & 0o111, "the engine is not marked as a program")
     if target.startswith("darwin"):
@@ -107,7 +126,8 @@ def check(path: str, links: bool) -> list:
 
 
 args = sys.argv[1:]
-files = [a for a in args if a != "--links"]
-if not files:
+indexing_only = "--indexing-only" in args
+files = [a for a in args if a not in ("--links", "--indexing-only")]
+if not files or (indexing_only and "--links" in args):
     sys.exit(__doc__)
-sys.exit(any([check(f, "--links" in args) for f in files]))
+sys.exit(any([check(f, "--links" in args, indexing_only) for f in files]))

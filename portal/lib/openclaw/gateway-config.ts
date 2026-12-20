@@ -131,6 +131,22 @@ export async function writeGatewayConfig(
   return true;
 }
 
+/** Reapply a side-effect-free edit once if OpenClaw changed the document mid-write. */
+export async function updateGatewayConfig<T extends ConfigBlob = ConfigBlob>(
+  edit: (blob: T) => void,
+  client: OpenClawClient = getGatewayClient(),
+): Promise<boolean> {
+  for (let attempt = 0; ; attempt++) {
+    const snapshot = await readGatewayConfig<T>(client);
+    edit(snapshot.blob);
+    try {
+      return await writeGatewayConfig(snapshot, client);
+    } catch (err) {
+      if (attempt !== 0 || !(err instanceof Error) || !err.message.includes("config changed since last load")) throw err;
+    }
+  }
+}
+
 /** Path of the gateway's config file on this host (portal and gateway share it). */
 export function gatewayConfigFilePath(): string {
   return process.env.PORTAL_OPENCLAW_CONFIG ?? `${homedir()}/.openclaw/openclaw.json`;

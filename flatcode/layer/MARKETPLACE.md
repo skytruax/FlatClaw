@@ -7,7 +7,7 @@ FlatCode is open source. It has no account and no cloud of its own.
 
 ![FlatCode in VS Code: at the left the agent explains what it did and shows the passing tests, at the right the changed files as a comparison](https://flatclaw.org/flatcode/work.webp)
 
-**This is a preview**, for Windows, Macs with Apple chips, and Linux.
+**Preview.** Check [available packages](https://flatclaw.org/flatcode/#download) for your operating system and processor.
 
 ## With a model provider of your own
 
@@ -20,25 +20,27 @@ FlatCode is open source. It has no account and no cloud of its own.
 FlatCode asks how you want to work: "Review first" asks before every edit and every command, "High autonomy" works inside
 the project without asking. You can change it at any time.
 
-## With your company's FlatClaw
+## With FlatClaw Gateway
 
-Choose FlatClaw as the provider and enter the address of your company's server and the key your administrator gave you.
-From then on, FlatClaw manages FlatCode for you: the models, the connections to your company's systems, and the rules.
-When you disconnect, your own settings are back as they were.
-
-This needs a FlatClaw server with FlatCode switched on. That part of FlatClaw is in development and comes with one of
-its next releases.
+FlatClaw v0.4.11 includes the Gateway preview. Ask your administrator for your Portal address and access.
+Connect your accounts in the Portal and create a separate device key for this installation. In FlatCode, choose
+**FlatClaw**, enter the HTTPS address and device key, then choose **Connect**. Select **My files (Personal)**
+or a FlatCrate assigned to you. A FlatCrate shares files with its members. Your connections and chats stay separate.
+Use **Manage connections** to review access. Revoke a lost device's key in the Portal.
 
 ## What data goes where
 
-- Your messages, the files and command results the agent reads, and its answers go to the provider you chose. With
-  FlatClaw, that is your company's server, and from there the models and connections your administrator chose. This is
-  how the agent works.
+- Your model provider receives messages and any file contents or tool results included in a request. FlatClaw Gateway
+  forwards requests to the assigned model, which may be hosted outside your company. Connected services receive the
+  inputs needed for their tools. Only actions flagged by a connector wait for review in the Portal.
+- Codebase indexing is off until you enable it for a project in Settings > Indexing. For local search, start Ollama,
+  run `ollama pull nomic-embed-text` and use LanceDB. If you select a remote embedding provider, it receives code
+  fragments and search queries, independently of your chat provider.
 - FlatCode sends nothing to its makers. It has no usage reporting.
 - Web pages the agent opens are fetched by your own computer. When your provider cannot be reached, FlatCode opens
   example.com or cloudflare.com to find out whether you are online.
-- The FlatClaw key is kept in the secret storage of VS Code. Keys for other providers are kept in a file in your home
-  folder, and your sessions on your computer.
+- VS Code keeps your FlatClaw Gateway device key in secret storage. Provider and service credentials for the Gateway
+  stay in the Portal. Keys for direct providers are kept in a file in your home folder. Sessions stay on your computer.
 
 ## Problems and wishes
 

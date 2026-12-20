@@ -1,7 +1,7 @@
 {
   "name": "google-mcp-server",
   "version": "0.1.0",
-  "description": "FlatClaw per-user Google MCP — direct REST calls against Gmail / Drive / Calendar / Docs / Sheets / People APIs, capability-token-bridged to a fresh access token per call. No CLI dependency.",
+  "description": "FlatClaw per-user Workspace MCP for Gmail, Drive, Calendar, Docs, Sheets, Slides, Forms, People, Chat and Tasks. Portal OAuth, fixed Google REST paths and human-approved writes.",
   "main": "build/index.js",
   "type": "module",
   "bin": {

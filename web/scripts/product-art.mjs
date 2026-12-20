@@ -88,7 +88,7 @@ const style = `
   .slab:after{inset:45px;border:2px dashed #c8f3ff8c}.slab:first-child{top:66px}.slab:nth-child(2){top:-5px;opacity:.94}.slab:last-child{top:-76px}
   .slab svg{transform:rotate(-45deg);position:absolute;inset:70px;color:white;width:120px;height:120px}
   .share{width:1200px;height:630px;background:linear-gradient(125deg,#14233b,#223e61);padding:68px 64px}
-  .share>.field{opacity:.18}.share .brand{width:240px}.share h1{font:700 65px/1.1 Inter;letter-spacing:-.035em;margin:96px 0 20px}
+  .share>.field{opacity:.18}.share .brand{width:462px}.share h1{font:700 65px/1.1 Inter;letter-spacing:-.035em;margin:96px 0 20px}
   .share p{font-size:33px;line-height:1.32;font-weight:500;max-width:445px;margin:0;color:#b7e3ff}
   .share address{font-size:26px;font-style:normal;position:absolute;bottom:68px;color:#aacae9}
   .share .art{position:absolute;left:547px;top:109px;transform:scale(.76);transform-origin:top left;border:2px solid #a6cffa66;box-shadow:0 30px 42px #041c3880;border-radius:28px;overflow:hidden}
@@ -134,7 +134,7 @@ const poster = `<div class="scene poster">${field()}${stack}
 
 function share(title, detail, visual) {
   return `<div class="scene share ${visual ? "" : "platform"}">${field()}
-    <div class="brand">${logo("wordmark-tagline-white")}</div>
+    <div class="brand">${logo("kirk-flatclaw-lockup-tagline-white")}</div>
     <h1>${title}</h1><p>${detail}</p><address>flatclaw.org</address>
     ${visual ? `<div class="art">${visual}</div>` : stack}</div>`;
 }

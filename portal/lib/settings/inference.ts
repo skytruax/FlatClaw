@@ -9,10 +9,12 @@
  * it into every gateway's config. The environment variables remain the
  * default while nothing has been saved, so a first boot still comes up wired.
  */
+import { z } from "zod";
 import { getSetting, setSetting } from "./store";
 import { decrypt, encrypt } from "@/lib/crypto/aes-gcm";
 import {
-  DEFAULT_CONTEXT_WINDOW, DEFAULT_INFERENCE_API, DEFAULT_MODEL_ID, INFERENCE_APIS, modelRefFor, normalizeInferenceUrl,
+  DEFAULT_CONTEXT_WINDOW, DEFAULT_INFERENCE_API, DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_MODEL_ID, INFERENCE_APIS,
+  INFERENCE_PROVIDER_ID, PRIVATE_PROVIDER_ID, SYNTHETIC_URL, modelRefFor, normalizeInferenceUrl, syntheticReady,
   type InferenceApi, type InferenceSettings,
 } from "./inference-config";
 
@@ -28,6 +30,28 @@ const KEY_API = "inference.api";
 const KEY_API_KEY = "inference.apiKey";
 const API_KEY_AAD = "portal-setting:inference.apiKey";
 
+// Keep the existing setting. OpenClaw only needs the model definitions, not
+// device grants, workspace memberships or credentials from the apps.
+export const APP_CATALOG_SETTING = "flatcode.catalog";
+export const appModel = z.strictObject({
+  id: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/).refine(s => s !== "constructor" && s !== "default"),
+  name: z.string().trim().min(1).max(80),
+  provider: z.enum([INFERENCE_PROVIDER_ID, PRIVATE_PROVIDER_ID]).optional(),
+  passthrough: z.literal("synthetic").optional(),
+  upstream: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/),
+  context: z.int().min(1024).max(16_777_216), output: z.int().positive(),
+  images: z.boolean(), places: z.int().min(1).max(256),
+}).refine(m => m.output < m.context && !(m.passthrough && m.provider === PRIVATE_PROVIDER_ID));
+
+export function openClawInferenceSettings(): InferenceSettings {
+  const value = getSetting(APP_CATALOG_SETTING);
+  const aliases = value ? z.array(appModel).max(64).parse(JSON.parse(value).models) : [];
+  const settings = readInferenceSettings();
+  const additionalModels = aliases.filter(m => m.provider !== PRIVATE_PROVIDER_ID && (!m.passthrough || syntheticReady(settings)))
+    .map(({ upstream, context, output, images }) => ({ id: upstream, context, output, images }));
+  return { ...settings, privateProvider: privateInferenceProvider(), additionalModels };
+}
+
 function apiOf(raw: string | null | undefined): InferenceApi {
   const v = (raw ?? "").trim();
   return (INFERENCE_APIS as readonly string[]).includes(v) ? (v as InferenceApi) : DEFAULT_INFERENCE_API;
@@ -38,19 +62,51 @@ function readSealedApiKey(): string | null {
   return decrypt(JSON.parse(raw), API_KEY_AAD);
 }
 
+// A saved endpoint must not inherit a different provider's deployment key.
+function environmentKey(url: string | null) {
+  const envUrl = process.env.PROD_INFERENCE_URL?.trim().replace(/\/+$/, "") || null;
+  if (url !== envUrl && (url === SYNTHETIC_URL || envUrl === SYNTHETIC_URL)) return null;
+  return process.env.PROD_INFERENCE_API_KEY?.trim() || null;
+}
+
+/** This provider is configured at deployment and never returned by the admin settings API. */
+export function privateInferenceProvider(): InferenceSettings["privateProvider"] {
+  let url;
+  try {
+    url = normalizeInferenceUrl(process.env.FLATCLAW_PRIVATE_INFERENCE_URL);
+  } catch {
+    throw new Error("Check FLATCLAW_PRIVATE_INFERENCE_URL. Expected an HTTP or HTTPS base URL.");
+  }
+  const modelId = process.env.FLATCLAW_PRIVATE_MODEL_ID?.trim();
+  if (!url && !modelId) return undefined;
+  if (!url || !modelId || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(modelId)) {
+    throw new Error("Set both FLATCLAW_PRIVATE_INFERENCE_URL and FLATCLAW_PRIVATE_MODEL_ID for private inference.");
+  }
+  const base = new URL(url);
+  if (base.username || base.password || base.search || base.hash) throw new Error("Use a private base URL without credentials, query or fragment.");
+  const contextWindow = Number(process.env.FLATCLAW_PRIVATE_CONTEXT_WINDOW || DEFAULT_CONTEXT_WINDOW);
+  const maxOutputTokens = Number(process.env.FLATCLAW_PRIVATE_MAX_OUTPUT_TOKENS || DEFAULT_MAX_OUTPUT_TOKENS);
+  if (!Number.isSafeInteger(contextWindow) || contextWindow < 1024 || contextWindow > 16_777_216 || !Number.isSafeInteger(maxOutputTokens) ||
+      maxOutputTokens < 1 || maxOutputTokens >= contextWindow) throw new Error("Invalid private inference token limits.");
+  return {
+    url, modelId, contextWindow, maxOutputTokens, apiKey: process.env.FLATCLAW_PRIVATE_INFERENCE_API_KEY?.trim() || null,
+  };
+}
+
 export function readInferenceSettings(): InferenceSettings {
   const savedUrl = getSetting(KEY_URL);
   const savedModel = getSetting(KEY_MODEL);
   const savedContext = getSetting(KEY_CONTEXT);
   if (savedUrl !== null || savedModel !== null) {
     const ctx = Number(savedContext);
+    const url = normalizeInferenceUrl(savedUrl);
     return {
-      url: normalizeInferenceUrl(savedUrl),
+      url,
       modelId: (savedModel ?? "").trim() || process.env.PROD_MODEL_ID?.trim() || DEFAULT_MODEL_ID,
       contextWindow: Number.isInteger(ctx) && ctx > 0 ? ctx : DEFAULT_CONTEXT_WINDOW,
       maxOutputTokens: Number(getSetting(KEY_MAX_OUTPUT)) || null,
       imageModelId: getSetting(KEY_IMAGE_MODEL) || null,
-      apiKey: readSealedApiKey() ?? (process.env.PROD_INFERENCE_API_KEY?.trim() || null),
+      apiKey: readSealedApiKey() ?? environmentKey(url),
       api: apiOf(getSetting(KEY_API) ?? process.env.PROD_INFERENCE_API),
       source: "portal",
     };
@@ -77,6 +133,14 @@ export function saveInferenceSettings(input: {
   api?: string | null; apiKey?: string | null;
 }): InferenceSettings {
   const url = normalizeInferenceUrl(input.url);
+  const previous = normalizeInferenceUrl(getSetting(KEY_URL) ?? process.env.PROD_INFERENCE_URL);
+  const switchProvider = url !== previous && (url === SYNTHETIC_URL || previous === SYNTHETIC_URL);
+  if (url === SYNTHETIC_URL && (!input.apiKey?.trim() && !(input.apiKey === undefined && !switchProvider && getSetting(KEY_API_KEY)) && !environmentKey(url))) {
+    throw new Error("Enter the Synthetic API key for this endpoint.");
+  }
+  if (url === SYNTHETIC_URL && apiOf(input.api) !== "openai-completions") {
+    throw new Error("Select Chat completions for Synthetic passthrough.");
+  }
   const modelId = (input.modelId ?? "").trim() || DEFAULT_MODEL_ID;
   const imageModelId = (input.imageModelId ?? "").trim() || null;
   for (const id of [modelId, imageModelId]) {
@@ -96,8 +160,8 @@ export function saveInferenceSettings(input: {
   setSetting(KEY_MAX_OUTPUT, maxOutputTokens === null ? null : String(maxOutputTokens));
   setSetting(KEY_IMAGE_MODEL, imageModelId);
   setSetting(KEY_API, apiOf(input.api));
-  if (input.apiKey === null) setSetting(KEY_API_KEY, null);
-  else if (typeof input.apiKey === "string" && input.apiKey.trim()) setSetting(KEY_API_KEY, JSON.stringify(encrypt(input.apiKey.trim(), API_KEY_AAD)));
+  if (input.apiKey?.trim()) setSetting(KEY_API_KEY, JSON.stringify(encrypt(input.apiKey.trim(), API_KEY_AAD)));
+  else if (input.apiKey === null || switchProvider) setSetting(KEY_API_KEY, null);
   return readInferenceSettings();
 }
 

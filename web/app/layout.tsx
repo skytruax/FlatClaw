@@ -14,7 +14,7 @@ const mono = JetBrains_Mono({
 });
 
 const description =
-  "Run AI agents on infrastructure you own with FlatClaw, the open-source Private AI Platform. Explore FlatCode for VS Code and the FlatCoworker desktop preview.";
+  "Run AI agents on infrastructure you own. Connect FlatCode for VS Code and the native FlatCoworker desktop app to team models and tools through FlatClaw Gateway.";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://flatclaw.org"),

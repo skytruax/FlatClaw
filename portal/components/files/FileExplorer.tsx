@@ -61,9 +61,13 @@ interface FileExplorerProps {
   className?: string;
 }
 
-export default function FileExplorer({
+export default function FileExplorer(props: FileExplorerProps) {
+  // Reset selections, previews and outstanding reads together on account change.
+  return <WorkspaceFiles key={JSON.stringify([props.agentId, props.targetUserId])} {...props} />;
+}
+
+function WorkspaceFiles({
   targetUserId,
-  agentId,
   className,
 }: FileExplorerProps) {
   const [root, setRoot] = useState<FileEntry[]>([]);
@@ -95,8 +99,8 @@ export default function FileExplorer({
   );
 
   const loadDir = useCallback(
-    async (path: string): Promise<FileEntry[]> => {
-      const r = await fetch(`/api/portal/workspace/list?${buildQuery({ path })}`);
+    async (path: string, signal?: AbortSignal): Promise<FileEntry[]> => {
+      const r = await fetch(`/api/portal/workspace/list?${buildQuery({ path })}`, { signal, cache: "no-store" });
       const json = await r.json();
       if (!r.ok) throw new Error(json.error ?? "list failed");
       // openclaw scaffolds these into the workspace root; they're runtime
@@ -108,82 +112,70 @@ export default function FileExplorer({
     [buildQuery],
   );
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    setMissing(false);
-    try {
-      setRoot(await loadDir(""));
-      // refresh open dirs in place
-      const reopened = new Map<string, FileEntry[]>();
-      for (const dir of expanded.keys()) {
-        try {
-          reopened.set(dir, await loadDir(dir));
-        } catch {
-          /* skip */
-        }
-      }
-      setExpanded(reopened);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes("missing") || msg.includes("no agent")) setMissing(true);
-      else setError(msg);
-    } finally {
-      setLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadDir]);
-
-  useEffect(() => {
-    refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agentId, targetUserId]);
-
-  // Quiet variant of `refresh` for background auto-reload: re-fetches root and
-  // any open dirs WITHOUT toggling `loading`, so the tree doesn't flicker a
-  // spinner every few seconds. Errors stay silent — the visible `refresh`
-  // (mount / user actions) is what surfaces them.
   const expandedRef = useRef(expanded);
   useEffect(() => {
     expandedRef.current = expanded;
   }, [expanded]);
-  const backgroundRefresh = useCallback(async () => {
-    try {
-      setRoot(await loadDir(""));
-      const reopened = new Map<string, FileEntry[]>();
+
+  const pendingRead = useRef<AbortController | null>(null);
+  const load = useCallback((quiet: boolean) => {
+    // Polls must not supersede a user-initiated refresh or the first load.
+    if (quiet && pendingRead.current) return;
+    pendingRead.current?.abort();
+    const controller = new AbortController();
+    pendingRead.current = controller;
+    const { signal } = controller;
+    return loadDir("", signal).then(async entries => {
+      if (signal.aborted) return;
+      setRoot(entries);
       for (const dir of expandedRef.current.keys()) {
-        try {
-          reopened.set(dir, await loadDir(dir));
-        } catch {
-          /* skip a dir that vanished */
-        }
+        const children = await loadDir(dir, signal);
+        if (signal.aborted) return;
+        setExpanded(prev => prev.has(dir) ? new Map(prev).set(dir, children) : prev);
       }
-      setExpanded(reopened);
-    } catch {
-      /* silent — background poll, don't clobber the visible error state */
-    }
+      setError(null);
+      setMissing(false);
+    }).catch((err: unknown) => {
+      if (signal.aborted) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("missing") || msg.includes("no agent")) setMissing(true);
+      else setError(msg);
+    }).finally(() => {
+      if (pendingRead.current !== controller) return;
+      pendingRead.current = null;
+      if (!quiet && !signal.aborted) setLoading(false);
+    });
   }, [loadDir]);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    setMissing(false);
+    await load(false);
+  }, [load]);
 
   // Auto-reload the workspace: the agent writes files mid-turn (reports,
   // exports, downloads). Primary trigger is the `flatclaw:files-refresh`
   // event the chat panel fires when a turn finishes; a gentle poll and a
   // focus/visibility refresh back it up.
   useEffect(() => {
-    const t = setInterval(() => void backgroundRefresh(), 8_000);
-    const onSignal = () => void backgroundRefresh();
+    void load(false);
+    const onSignal = () => void load(true);
+    const t = setInterval(onSignal, 8_000);
     const onVisible = () => {
-      if (document.visibilityState === "visible") void backgroundRefresh();
+      if (document.visibilityState === "visible") onSignal();
     };
     window.addEventListener("flatclaw:files-refresh", onSignal);
     window.addEventListener("focus", onSignal);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
+      pendingRead.current?.abort();
       clearInterval(t);
       window.removeEventListener("flatclaw:files-refresh", onSignal);
       window.removeEventListener("focus", onSignal);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [backgroundRefresh]);
+  }, [load]);
 
   const toggle = useCallback(
     async (entry: FileEntry) => {

@@ -57,6 +57,7 @@ In the source (`build/source.py`):
 | Folders of our own in the user's home (`flatcode`, `flatcode-uts`, `.flatcode`) and for a whole computer (`/etc/flatcode`). The storage of Kilo's older extension is not read | Settings, logins, connections with their tokens and a Kilo account on the same computer stay apart. Kilo 8 will also move and change its folder |
 | A settings file that exists before the first start does not get "run commands without asking" written into it | Kilo does that for its older users, and we have none |
 | The engine's help on itself names our folders and says where things are (`layer/WHERE.md`) | The agent reads it when a person asks about FlatCode. With Kilo's folders in it, it would change the settings of a Kilo Code beside it |
+| With project consent, use local Ollama when no embedding provider is configured. Stop for a new choice if the saved provider is Kilo | Keep existing independent providers and avoid sending code to a different provider without a decision |
 
 In the package (`layer/apply.py`):
 
@@ -65,12 +66,17 @@ In the package (`layer/apply.py`):
 | Name, description, version, icon, links and keywords in the two manifests | Our identity on the Marketplace |
 | "Kilo" and "Kilo Code" in all texts for people, in every language | White label |
 | The welcome sentence in the chat points to FlatClaw or a provider of the person's choice | Explains both ways to use FlatCode |
+| Show Project Memory offers to enable a disabled project through the existing memory handler, or explains how to save the first note | An empty store can mean memory is off. Chat alone will never turn it on. The choice stays per project. |
 | Ids of commands, settings and views: `kilo-code.new.…` becomes `flatcode.…` | Two extensions cannot register the same ones, and people see them in VS Code's settings |
 | The entry file is ours | It starts first, then starts Kilo's extension |
-| One call in Kilo's code asks `panel/engine.js` for the engine's settings | The only place where our code is called from Kilo's |
+| One call in Kilo's code asks `panel/engine.js` for the engine's settings | Supplies the engine environment each time it starts |
+| Add Switch FlatClaw Workspace and Browse FlatClaw Files. Scope Agent Manager's recovery file and both prompt history keys in chat and Agent Manager | Keep private sessions, drafts and tool state separate for each Gateway account and workspace. Switching profiles reloads the window before a new engine starts. Standalone paths stay unchanged. |
+| Add Set FlatClaw Reasoning to the command palette when the Gateway advertises a reasoning policy | The panel remembers an eligible effort per model and profile. The relay omits the field for defaults and locks so the Gateway sets it. Standalone providers keep their own controls. |
+| Connect `panel/model-timer.js` to the shared SDK client. In chat and Agent Manager, bind the session picker and add timer search terms to Models | A one-time timer can select a model for just one session. The optional continuation uses the normal background prompt queue, not an abort or a change to the default model |
 | Five addresses of Kilo's services lead nowhere, links to Kilo's site lead to ours | Nothing contacts Kilo, even when something is overlooked |
 | Both prompt bundles skip a full text diff and list replacement when no collapsed pastes exist. Modern Chromium uses `field-sizing: content` for nonempty input, capped at Kilo's 200 px, instead of forcing height layout on each key; empty input and older engines keep Kilo's native sizing | Reduce avoidable input highlighting and synchronous layout work without changing the prompt protocol or how visible text is painted |
 | `/remote`, and the buttons for Kilo's profile and marketplace, are gone. "Browse Marketplace" shows a sentence instead | They need a Kilo account |
+| Remove account commands, provider fallbacks, hosted embedding catalog requests and sign-in prompts in the host, sidebar, Settings editor and Agent Manager. Point account errors to provider settings. Remove Share Mode and Continue in Cloud. | The webviews otherwise add the gateway back and offer hosted actions even though the engine disables them. Check the standalone Settings modules as well as the inline copies. |
 | `layer/hide.css` hides seven pieces: account switcher, notices, feedback, cloud history (two), the gateway link, remote control, and the About page | Same. They are spread over 50 to 70 of Kilo's files, so cutting them out would break with nearly every release. Hidden, they cost one line each |
 | ffmpeg, Kilo's logos, change log, tests and notes are left out | License (PUBLISHING.md section 3), identity, size |
 | `CLAUDE.md` files are read by default | Many projects have one |
@@ -92,7 +98,8 @@ tab or changes the 120 px reasoning rule, rather than silently losing these addi
    checksums as `kilo-vscode-SHA256SUMS`.
 2. `./build/from-release.sh linux-x64`. If it stops, find where Kilo moved the piece it names, and correct the pattern.
    Do not loosen it.
-3. Run the panel tests (section 6).
+3. Run the panel tests (section 6). Also run `npm test` and `npm run build` in `flatcoworker/`, followed by
+   `xvfb-run -a npm run test:desktop` and `npm run test:project` on Linux. Run the [managed test](README.md#build-it-yourself) with the local connector.
 4. Read what changed in the places that matter: `git diff <old tag> <new tag> --` followed by the paths in section 5.
 5. `./build/from-source.sh`, the panel tests again on the result, and `tests/panel/native.mjs` on Windows and a Mac.
 6. Open a pull request with the test results, the list from step 4 and one sentence on each point that matters to us.
@@ -100,10 +107,65 @@ tab or changes the 120 px reasoning rule, rather than silently losing these addi
 
 Look at every new release of Kilo once a week, and at once when it mentions security.
 
+FlatCoworker uses the same `upstream.json` commit. Its [builder](../flatcoworker/build-kilo.mjs) reads only the
+reviewed engine sources from Git objects. The [adapter](../flatcoworker/main/kilo.mjs) converts turns and calls the
+upstream dispatcher. Changes to those modules arrive on rebuild. A new provider, tool, permission or UI feature
+requires explicit integration and tests. Do not import a desktop application or enable new tools just to pass an
+upgrade. Keep the Gateway wire version separate from the engine version. Run `npm run verify:core -- PATH` in
+`flatcoworker/` to check an extracted executable against the pin and generated engine. This is not code signing.
+The desktop compatibility job builds and tests the adapter on pull requests
+and pushes to `dev` that change the pin or integration. It does not sign, upload or publish installers.
+
+### Weekly intake plan
+
+**Proposal, not an active schedule.** Review once a week, not necessarily release once a week. The maintainer
+owns a single queue for FlatCode and FlatCoworker. Review a security advisory immediately, using the same checks.
+
+1. **Separate testing from publishing.** The FlatCode workflow tests
+   pushes to `dev`. Only a manual run on `dev` with `publish` selected can release a new version. Require
+   protected release approval tied to the tested commit before enabling automatic intake.
+2. **Monday, 13:17 UTC:** run a GitHub Actions check on the default branch, with a manual rerun option.
+   Read the pin from `dev`, not a potentially older default branch. List every release since the pin, including
+   intervening fixes. Select the newest stable 7.x by version, skip drafts and prereleases, and report 8.x
+   separately under section 7. If there is no newer stable release, skip the upgrade PR but still run the feature watch.
+   **Feature watch:** compare `v2` with the last successfully reviewed `v2` commit, not with the 7.x pin.
+   Record that commit in the weekly report. For each useful feature, identify the affected client, the owning
+   module, any provider or permission changes and a test that would prove it works. Recommend adopting it through
+   a stable release, implementing it in our own adapter or UI, or waiting for 8.x. Never merge `v2` wholesale.
+3. **Verify and compare.** Resolve the tag to its commit, reject moved tags, and verify the release checksums
+   against all eight packages. Compare the two Git trees, not just the release notes or a truncated API response.
+   Check section 5, dependencies and license notices. A new endpoint, weaker policy, changed license, missing
+   checksum or broken layer blocks adoption. Report the reason and keep the known-good pin.
+4. **One draft PR targeting `dev`.** Open or update a bot-owned candidate branch only. Never overwrite human
+   edits. Include the proposed pin from step 1 of the upgrade procedure, preserving the platform list. Report
+   each change as **FlatCode**, **shared core**, **manual integration**, or **excluded**, with an owner for
+   follow-up work. List the previous and proposed commits, skipped releases and any blockers. Keep one weekly
+   report even when there is no PR: `versions checked | feature | affected client | automatic or manual | risk |
+   test result | owner | decision`. Link the candidate PR and the last known-good build. If the pin or
+   candidate changes, invalidate old results and rerun. Keep branch-writing permissions separate from builds
+   that execute upstream code. No production credentials, signing keys or publishing permissions in those builds.
+5. **Prove both clients.** Run sections 4 and 6 against the proposed commit in isolation. Explicitly start the
+   checks on that commit if a bot-created PR does not trigger CI. Test assigned models, budget rejection,
+   pending and denied tools, revocation, direct provider isolation, streaming, and edit conflicts with local
+   fixtures. Check package identity and notices. Report native launches separately from cross-compilation.
+   A failed or missing required check keeps the PR in draft. No live tenant tests on a schedule.
+6. **Review and release.** A maintainer reads the diff, tries the candidate and records adopt, defer or reject.
+   Release each client separately only after its own approval, platform checks and signing requirements.
+   Retain the last working pin, lockfiles, layer, adapter, verified packages and hashes. If a regression ships,
+   stop promotion, restore that source set in a reviewed revert and issue a higher product version where needed.
+   Recheck Gateway behavior before resuming. Never move an existing release tag.
+
+**First dry run:** compare `v7.9.0` with [`v7.10.0`](https://github.com/Kilo-Org/kilocode/releases/tag/v7.10.0).
+The complete tree comparison found 406 changed paths with rename detection off. The root `LICENSE`,
+`packages/llm/src/` and the two schema files consumed by FlatCoworker had identical Git object IDs. Both package
+manifests and `packages/schema/src/model.ts` changed, so check dependencies before rebuilding. Account,
+permission and MCP changes still need FlatCode review. This is a comparison, not an approved upgrade.
+
 ## 5. What to look at in a new release
 
 | Place in Kilo's repository | Why |
 |---|---|
+| `packages/llm/src/`, `packages/schema/src/llm.ts`, `packages/schema/src/schema.ts` | FlatCoworker request and tool formats, dependencies and license notices |
 | `packages/kilo-vscode/src/services/cli-backend/server-manager.ts` | How the engine is started and what it is told |
 | `packages/opencode/src/config/config.ts`, `paths.ts` | The order in which settings win. Ours must stay last |
 | `packages/opencode/src/permission/`, `src/kilocode/permission/` | What is asked, what is forbidden |
@@ -117,6 +179,11 @@ Look at every new release of Kilo once a week, and at once when it mentions secu
 Three kinds of finding stop an upgrade: a new address that is contacted, a setting of ours that no longer wins, and a
 change of license.
 
+`build/check-package.py` checks the bundled engine for the local Ollama default and the guard against a saved
+Kilo embedding provider. A current panel alone cannot guarantee local indexing. `update.sh` and
+`./build/from-source.sh layer` run this check on cached engines before reuse. If it fails, rebuild the affected
+targets from source. Packages made with `from-release.sh` are only for development and lack these engine changes.
+
 ## 6. The panel tests
 
 They run a real VS Code in a container, with the stand-in server and without internet. Every name that anything asks
@@ -128,8 +195,18 @@ SCENARIO=own ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix             
 SCENARIO=provider ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix        # FlatClaw as a provider, and nothing of Kilo Code's taken over, 9 checks
 SCENARIO=beside ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix <Kilo's own package>    # side by side, 7 checks
 SCENARIO=display ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix          # Display additions, 9 checks
+SCENARIO=memory ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix           # Settings, chat and palette across reloads. Add NEW=1 for direct mode.
+SCENARIO=timer ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix            # Models: schedule, cancel and hand off in one session
+SCENARIO=workspaces ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix       # personal and FlatCrate profiles, files and session history
+SCENARIO=inventory ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix        # source build: six MCPs, 275+ tools, two crates and direct stdio
+SCENARIO=reasoning ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix        # managed reasoning picker, defaults and locks
+SCENARIO=indexing ./tests/panel/run.sh .work/local/flatcode-linux-x64.vsix      # source build: consent, local embedding fixture, LanceDB and semantic search
 SCENARIO=latency ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix <Kilo's own package> # typed input against stock Kilo
 ```
+
+Set `OFFLINE=1` to require the cached `flatcode-panel-test` image and offline dependencies, and `PACKAGED=1`
+to use the panel files in the VSIX instead of the working copy. Use a source-built package for direct mode:
+the development build from a published release still uses Kilo's folders.
 
 On Windows and macOS, and on a Linux that is not in a container, the same tests run in a VS Code that is fetched for them
 and has empty folders of its own. They need internet, and nobody writes down the names that are asked for:

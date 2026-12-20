@@ -18,13 +18,15 @@ export default async function MeLayout({
   return (
     <div className="flex h-full flex-col">
       <AppHeader
-        homeHref="/me/chat"
+        homeHref="/me/flatcrates"
         email={me.email}
         logout={logout}
         links={[
-          { href: "/me/chat", label: "Chat" },
+          { href: "/me/flatcrates", label: "FlatCrates" },
+          { href: "/me/approvals", label: "Approvals" },
+          { href: "/me/files", label: "My files" },
           { href: "/me/scheduled", label: "Scheduled" },
-          { href: "/me/files", label: "Files" },
+          { href: "/me/chat", label: "Browser chat" },
           ...(me.role === "admin" ? [{ href: "/admin/users", label: "Admin" }] : []),
         ]}
       />

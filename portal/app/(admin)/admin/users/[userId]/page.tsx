@@ -1,4 +1,5 @@
 import { db, schema } from "@/lib/db/client";
+import { requireAdmin } from "@/lib/auth/guards";
 import { eq } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -17,6 +18,7 @@ import { syncSkillsForUser } from "@/lib/openclaw/sync-skills";
 import ConnectionsTabs from "@/components/services/ConnectionsTabs";
 import ScheduledTasksPanel from "@/components/scheduler/ScheduledTasksPanel";
 import ToolAccessPanel from "@/components/users/ToolAccessPanel";
+import AccessCard from "@/components/flatcode/AccessCard";
 
 export const dynamic = "force-dynamic";
 
@@ -71,6 +73,7 @@ async function withActionResult(
 
 async function repairAgent(formData: FormData) {
   "use server";
+  await requireAdmin();
   const userId = String(formData.get("userId") ?? "");
   if (!userId) return;
   await withActionResult(userId, "repair", async () => {
@@ -95,6 +98,7 @@ async function repairAgent(formData: FormData) {
  */
 async function syncAgent(formData: FormData) {
   "use server";
+  await requireAdmin();
   const userId = String(formData.get("userId") ?? "");
   if (!userId) return;
   await withActionResult(userId, "sync", async () => {
@@ -149,6 +153,7 @@ const OP_LABELS: Record<string, string> = {
 /** Start / stop / restart this user's gateway (per-user mode). */
 async function gatewayAction(formData: FormData) {
   "use server";
+  await requireAdmin();
   const agentId = String(formData.get("agentId") ?? "");
   const action = String(formData.get("action") ?? "");
   const rows = await db
@@ -242,6 +247,7 @@ export default async function UserDetailPage({
   params: Promise<{ userId: string }>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  await requireAdmin();
   const { userId } = await params;
   const sp = await searchParams;
   const op = typeof sp.op === "string" ? sp.op : undefined;
@@ -276,6 +282,7 @@ export default async function UserDetailPage({
           </>
         }
         description={user.email}
+        actions={<a className="fc-btn fc-btn-on-dark" href="#gateway-access">FlatClaw Gateway</a>}
       />
       <div className="mx-auto max-w-6xl p-6 space-y-4">
       <ActionBanner op={op} status={status} msg={msg} />
@@ -327,10 +334,12 @@ export default async function UserDetailPage({
         )}
       </div>
 
+      <AccessCard userId={user.id} hasTools={agentLive} />
+
       {gatewayCard && (
         <div className="fc-card p-4">
           <div className="flex items-center justify-between mb-2">
-            <h2 className="fc-card-title">Gateway</h2>
+            <h2 className="fc-card-title">OpenClaw agent gateway</h2>
             <span className="text-[10px] text-[hsl(var(--fc-fg-muted))]">
               this user&apos;s own OpenClaw process
             </span>
@@ -365,7 +374,7 @@ export default async function UserDetailPage({
         </div>
       )}
 
-      <div className="fc-card p-4">
+      <div id="service-connections" className="fc-card p-4">
         <div className="flex items-center justify-between mb-3">
           <h2 className="fc-card-title">Service connections</h2>
           <span className="text-[10px] text-[hsl(var(--fc-fg-muted))]">
@@ -375,7 +384,9 @@ export default async function UserDetailPage({
         <ConnectionsTabs userId={user.id} />
       </div>
 
-      {user.agentId && agentLive && <ToolAccessPanel userId={user.id} />}
+      {user.agentId && agentLive && (
+        <div id="tool-access"><ToolAccessPanel userId={user.id} /></div>
+      )}
 
       {user.agentId && agentLive && (
         <div className="fc-card p-4">
@@ -418,7 +429,7 @@ export default async function UserDetailPage({
             );
           })()
         ) : (
-          <div className="fc-card p-4 text-sm text-[hsl(var(--fc-fg-secondary))] flex items-center justify-between">
+          <div id="agent-setup" className="fc-card p-4 text-sm text-[hsl(var(--fc-fg-secondary))] flex items-center justify-between">
             <span>
               {user.agentId
                 ? "Agent record exists on portal but is missing on the gateway. Repair will re-create it."

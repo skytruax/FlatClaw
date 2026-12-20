@@ -10,18 +10,20 @@ builds without fetching it, and changed to fit the platform.
 | Copied | July 15, 2026 |
 | License | ISC. Upstream declares it in `package.json` and ships no license file, so the ISC text is in `LICENSE` here with the upstream project named as the copyright holder. |
 
-The rest of FlatClaw is under Apache 2.0. This folder stays under ISC, and the
-changes made here are offered under the same terms.
+This folder stays under ISC, and the changes made here are offered under the
+same terms. For other components, see the [repository license notes](../../../README.md#license).
 
 ## What was changed
 
 - **Credentials come from the Portal.** `src/cpanel-api.ts` can fetch the
   account's user name, API token and server address through the Portal's
-  capability-token bridge (`CAPABILITY_TOKEN` and `PORTAL_BASE_URL`), so the
-  token stays in the Portal's vault. The upstream way, three `CPANEL_*`
-  environment variables, still works and wins when set.
-- **A smaller tool set on request.** `CPANEL_MCP_TOOLSET=core` registers about
-  a dozen tools instead of all of them, for models with a small context window.
+  capability-token bridge (`CAPABILITY_TOKEN` and `PORTAL_BASE_URL`). The
+  Portal stores the credential and the server can cache it in memory. The
+  three direct `CPANEL_*` credential variables still take precedence together;
+  leave them unset in managed deployments.
+- **A smaller tool set on request.** `CPANEL_MCP_TOOLSET=core` reduces the
+  tool list for smaller contexts. It still includes write operations. See the
+  [Gateway access limits](README.md#flatclaw-gateway-preview).
 - **Shorter tool descriptions for the model.** `src/tool-compress.ts` trims
   descriptions and parameter text at registration. The source keeps the full
   wording.

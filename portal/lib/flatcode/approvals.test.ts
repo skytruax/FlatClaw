@@ -1,0 +1,249 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { test } from "node:test";
+import { eq } from "drizzle-orm";
+import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import type { ManagedMcpService } from "@/lib/openclaw/managed-mcp";
+
+test("managed approvals", async (t) => {
+  // The Portal opens its database at import time. No tenant files, gateway or
+  // MCP server are needed: exercise the real migrations and policy reader.
+  process.env.PORTAL_DB_PATH = ":memory:";
+  process.env.PORTAL_SECRETS_KEY = randomBytes(32).toString("hex");
+  process.env.FLATCLAW_GATEWAY_MODE = "shared";
+  process.env.PORTAL_GATEWAY_TOKEN = "test-only";
+  process.env.PORTAL_GATEWAY_URL = "ws://127.0.0.1:1";
+  process.env.PORTAL_PUBLIC_URL = "https://portal.example/path?private=discard";
+  process.env.TEST_APPROVAL_SERVICE_URL = "https://service.example/mcp";
+  const { db, schema } = await import("@/lib/db/client");
+  migrate(db, { migrationsFolder: "./lib/db/migrations" });
+  const { flatcodeApprovals: table, users, serviceCredentials, auditLog } = schema;
+  const { deviceUser } = await import("./access");
+  const { queueApproval, listManagedApprovals, decideApproval, isManagedApprovalId } = await import("./approvals");
+  const { registerManagedMcpService, managedMcpServerName } = await import("@/lib/openclaw/managed-mcp");
+  const { gatewayToolName } = await import("@/lib/openclaw/agent-tool-policy");
+  const { getGatewayClient } = await import("@/lib/openclaw/adapter");
+  const service = "approval-test";
+  const tool = "hold_send";
+  const marker = "private-composed-content";
+  const calls: Parameters<NonNullable<ManagedMcpService["executeApproval"]>>[0][] = [];
+  let fail = false;
+  const plugin: ManagedMcpService = {
+    service, prefix: "approval-test-", label: "Test", description: "Approval test",
+    auth: { kind: "form", fields: [] }, capabilityScope: "approval-test.token",
+    remote: { urlEnvVar: "TEST_APPROVAL_SERVICE_URL" },
+    readStatus: async (id) => ({ connected: id === "owner" }),
+    deleteCredential: async () => {},
+    executeApproval: async (input) => {
+      calls.push(input);
+      if (fail) throw new Error(marker);
+      return { summary: marker };
+    },
+  };
+  registerManagedMcpService(plugin);
+  registerManagedMcpService({ ...plugin, service: "other", prefix: "other-" });
+  const server = managedMcpServerName(plugin, "owner-agent");
+  const toolName = gatewayToolName(server, tool);
+  const deny: string[] = [];
+  const envelope = {
+    status: "PENDING_HUMAN_APPROVAL", executed: false,
+    approval: {
+      service, kind: "send", title: marker, requestedByAgentId: "wrong-agent",
+      approverPolicy: { mode: "self" },
+    },
+    composedRequest: { tool, args: { body: marker } }, whyNotAutomatic: [marker],
+    notice: "do not keep this notice",
+  };
+  t.mock.method(getGatewayClient(), "call", async (method: string, params: { agentId: string }) => {
+    if (method === "config.get") return { parsed: {
+      agents: { entries: { "owner-agent": { tools: { deny } } } },
+      mcp: { servers: { [server]: { url: process.env.TEST_APPROVAL_SERVICE_URL } } },
+    } };
+    if (method === "sessions.list") return {
+      sessions: params.agentId === "owner-agent" ? [{ key: "agent:owner-agent:main" }] : [],
+    };
+    if (method === "chat.history") return { messages: [{
+      role: "toolResult", toolCallId: "from-agent", toolName,
+      content: JSON.stringify({ ...envelope, approval: { ...envelope.approval, requestedByAgentId: "owner-agent" } }),
+    }] };
+    throw new Error("Unexpected gateway call");
+  });
+
+  db.insert(users).values(["owner", "reviewer", "wrong"].map((id) => ({
+    id, email: `${id}@example.invalid`, passwordHash: "unused", agentId: `${id}-agent`,
+  }))).run();
+  db.insert(schema.serviceSettings).values({ service, enabled: true }).run();
+  db.insert(serviceCredentials).values([
+    { id: "a", service, userId: "reviewer", data: { role: "manager" } },
+    { id: "b", service: "other", userId: "wrong", data: { role: "manager" } },
+  ]).run();
+  db.insert(schema.flatcodeAccess).values({
+    userId: "owner", enabled: true, services: [service], instructions: "", modelIds: ["test"],
+    defaultModelId: "test", workspaceIds: [], updatedAt: new Date(),
+  }).run();
+  db.insert(schema.flatcodeKeys).values({
+    id: "device", label: "test", userId: "owner", secretHash: "unused", createdAt: new Date(),
+  }).run();
+  const user = deviceUser("device")!;
+  function row(id: string) {
+    return db.select().from(table).where(eq(table.id, id)).get()!;
+  }
+  async function queue(payload: unknown = envelope) {
+    const instruction = await queueApproval(user, service, tool, payload);
+    assert.match(instruction, /Not done yet.*https:\/\/portal\.example\/me\/approvals.*do not try again/);
+    assert.doesNotMatch(instruction, /private|discard|wrong-agent|device/);
+    const id = instruction.match(/\((FC-[A-Z0-9]+)\)/)?.[1];
+    assert.ok(id && isManagedApprovalId(id));
+    return id;
+  }
+
+  await t.test("sealed at rest; concurrent approves and a deny execute once as the requester", async () => {
+    const id = await queue();
+    const stored = row(id);
+    assert.ok(stored.sealed);
+    assert.equal(JSON.stringify(stored).includes(marker), false);
+    assert.equal(stored.expiresAt.getTime() - stored.createdAt.getTime(), 7 * 86_400_000);
+    const item = listManagedApprovals("owner").pending[0];
+    assert.equal(item.requestedByAgentId, "owner-agent");
+    assert.deepEqual(item.composedRequest, envelope.composedRequest);
+    assert.equal(listManagedApprovals("reviewer").pending.length, 0);
+    assert.equal(await decideApproval("reviewer", id, "approved"), null);
+    assert.equal(calls.length, 0);
+    const [winner, duplicate, denied] = await Promise.all([
+      decideApproval("owner", id, "approved"), decideApproval("owner", id, "approved"),
+      decideApproval("owner", id, "denied"),
+    ]);
+    assert.equal(winner?.decision, "done");
+    assert.equal(duplicate?.alreadyResolved, true);
+    assert.equal(denied?.decision, "approved");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].requestedByAgentId, "owner-agent");
+    assert.deepEqual(calls[0].composedRequest, envelope.composedRequest);
+    assert.ok(winner?.confirmationRef);
+    assert.equal(row(id).confirmationRef, winner.confirmationRef);
+    assert.equal((await decideApproval("owner", id, "approved"))?.confirmationRef, winner.confirmationRef);
+    const audit = db.select().from(auditLog).all();
+    assert.equal(audit.length, 1);
+    assert.equal(audit[0].action, "approval.approved");
+    assert.equal((audit[0].metadata as { confirmationRef: string }).confirmationRef, winner.confirmationRef);
+    assert.equal(JSON.stringify([winner, audit]).includes(marker), false);
+    assert.equal(listManagedApprovals("owner").resolved[0].composedRequest, undefined);
+  });
+
+  await t.test("only a current role on this service can decide a routed action", async () => {
+    const id = await queue({ ...envelope, approval: {
+      ...envelope.approval, approverPolicy: { mode: "role", role: "manager" },
+    } });
+    assert.equal(listManagedApprovals("reviewer").pending[0].routedToYou, "role");
+    assert.equal(listManagedApprovals("owner").pending.length, 0);
+    assert.equal(listManagedApprovals("wrong").pending.length, 0);
+    assert.equal(await decideApproval("wrong", id, "approved"), null);
+    assert.equal(await decideApproval("owner", id, "approved"), null);
+    const role = (value: string) => db.update(serviceCredentials).set({ data: { role: value } })
+      .where(eq(serviceCredentials.id, "a")).run();
+    role("staff");
+    assert.equal(await decideApproval("reviewer", id, "denied"), null);
+    assert.equal(row(id).status, "pending");
+    role("manager");
+    assert.equal((await decideApproval("reviewer", id, "approved"))?.decision, "done");
+    assert.equal(row(id).decidedBy, "reviewer");
+    assert.equal(calls.at(-1)?.requestedByAgentId, "owner-agent");
+    assert.equal(calls.at(-1)?.approverUserId, "reviewer");
+    assert.equal(calls.at(-1)?.targetUserId, "owner");
+  });
+
+  await t.test("denials and expired requests never run; contents clear after 30 days", async () => {
+    const before = calls.length;
+    const denied = await queue();
+    await decideApproval("owner", denied, "denied");
+    assert.equal((await decideApproval("owner", denied, "approved"))?.decision, "denied");
+    const expired = await queue();
+    const past = new Date(Date.now() - 1000);
+    db.update(table).set({ expiresAt: past }).where(eq(table.id, expired)).run();
+    assert.equal((await decideApproval("owner", expired, "approved"))?.decision, "expired");
+    assert.deepEqual(row(expired).decidedAt, past);
+    assert.equal(calls.length, before);
+    db.update(table).set({ decidedAt: new Date(Date.now() - 30 * 86_400_000) }).where(eq(table.id, denied)).run();
+    listManagedApprovals("owner");
+    assert.equal(row(denied).sealed, null);
+    assert.ok(row(expired).sealed);
+  });
+
+  await t.test("service failure is terminal and redacted from responses, audit and logs", async (sub) => {
+    const logs: unknown[] = [];
+    for (const key of ["error", "warn", "log", "info"] as const) {
+      sub.mock.method(console, key, (...args: unknown[]) => logs.push(args.map(String)));
+    }
+    const id = await queue();
+    const before = calls.length;
+    fail = true;
+    const result = await decideApproval("owner", id, "approved");
+    fail = false;
+    assert.equal(result?.decision, "failed");
+    assert.equal(row(id).confirmationRef, null);
+    assert.equal((await decideApproval("owner", id, "approved"))?.alreadyResolved, true);
+    assert.equal(calls.length, before + 1);
+    assert.equal(JSON.stringify([result, logs, db.select().from(auditLog).all()]).includes(marker), false);
+  });
+
+  await t.test("changed tool policy, revoked device and disabled access stop dispatch", async () => {
+    const before = calls.length;
+    const blocked = await queue();
+    deny.push(toolName);
+    assert.equal((await decideApproval("owner", blocked, "approved"))?.decision, "failed");
+    deny.length = 0;
+    const revoked = await queue();
+    db.update(schema.flatcodeKeys).set({ revokedAt: new Date() }).run();
+    assert.equal((await decideApproval("owner", revoked, "approved"))?.decision, "failed");
+    db.update(schema.flatcodeKeys).set({ revokedAt: null }).run();
+    const disabled = await queue();
+    db.update(schema.flatcodeAccess).set({ enabled: false }).run();
+    assert.equal((await decideApproval("owner", disabled, "approved"))?.decision, "failed");
+    db.update(schema.flatcodeAccess).set({ enabled: true }).run();
+    assert.equal(calls.length, before);
+  });
+
+  await t.test("malformed envelopes and transplanted ciphertext fail closed", async () => {
+    for (const payload of [null, { ...envelope, executed: true }, { ...envelope, composedRequest: null },
+      { ...envelope, approval: { ...envelope.approval, approverPolicy: { mode: "role" } } },
+      { ...envelope, approval: { ...envelope.approval, service: "other" } },
+      { ...envelope, composedRequest: { tool: "another_tool" } }]) {
+      await assert.rejects(queueApproval(user, service, tool, payload), /approval/);
+    }
+    const a = await queue();
+    const b = await queue();
+    db.update(table).set({ sealed: row(a).sealed }).where(eq(table.id, b)).run();
+    const list = listManagedApprovals("owner");
+    assert.equal(list.incomplete, true);
+    assert.deepEqual(list.pending.map((item) => item.toolCallId), [a]);
+    await assert.rejects(decideApproval("owner", b, "approved"));
+    assert.equal(row(b).status, "pending");
+  });
+
+  await t.test("the agent queue still reads transcripts and resolves through its original audit flow", async () => {
+    const { findPending, resolveApproval, listApprovals } = await import("@/lib/openclaw/approvals");
+    const pending = await findPending("owner-agent", "from-agent");
+    assert.ok(pending);
+    const result = await resolveApproval({ pending, decision: "approved", approverUserId: "owner", targetUserId: "owner" });
+    const list = await listApprovals("owner-agent");
+    assert.equal(list.pending.length, 0);
+    assert.equal(list.resolved.length, 1);
+    assert.equal(list.resolved[0].confirmationRef, result.confirmationRef);
+  });
+
+  await t.test("turning off a FlatCrate service invalidates a pending action", async () => {
+    const { saveCrate } = await import("./crates");
+    const id = `crate-${"f".repeat(32)}`;
+    db.insert(schema.flatCrates).values({ id, name: "Finance" }).run();
+    db.insert(schema.flatCrateMembers).values({ crateId: id, userId: "owner" }).run();
+    db.insert(schema.flatCrateServices).values({ crateId: id, service, mode: "write" }).run();
+    const before = calls.length;
+    const instruction = await queueApproval({ ...user, crateId: id }, service, tool, envelope);
+    const pending = instruction.match(/\((FC-[A-Z0-9]+)\)/)![1];
+    saveCrate("owner", { name: "Finance", members: ["owner"], services: [] }, { id, revision: 1 });
+    assert.equal(row(pending).sealed, null);
+    assert.equal(row(pending).status, "expired");
+    assert.equal(await decideApproval("owner", pending, "approved"), null);
+    assert.equal(calls.length, before);
+  });
+});

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useCallback, useEffect, useState, useTransition } from "react";
 import Switch from "./Switch";
 
 /**
@@ -156,6 +156,10 @@ function pickInstallHint(
 type Filter = "all" | "tenant-on" | "ready" | "needs-setup";
 
 export default function SkillsPanel({ userId }: { userId: string }) {
+  return <AccountSkills key={userId} userId={userId} />;
+}
+
+function AccountSkills({ userId }: { userId: string }) {
   const [skills, setSkills] = useState<OpenclawSkill[] | null>(null);
   const [canAdmin, setCanAdmin] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -164,29 +168,30 @@ export default function SkillsPanel({ userId }: { userId: string }) {
   const [filter, setFilter] = useState<Filter>("tenant-on");
   const [search, setSearch] = useState("");
 
-  const refresh = async () => {
-    const res = await fetch(`/api/portal/users/${userId}/skills`, {
-      cache: "no-store",
+  const refresh = useCallback((signal?: AbortSignal) => {
+    return fetch(`/api/portal/users/${encodeURIComponent(userId)}/skills`, {
+      cache: "no-store", signal,
+    }).then(async res => {
+      const data = (await res.json()) as
+        | { ok: true; canAdmin: boolean; skills: OpenclawSkill[] }
+        | { error: string };
+      if (signal?.aborted) return;
+      if ("error" in data) setError(data.error);
+      else {
+        setSkills(data.skills);
+        setCanAdmin(data.canAdmin);
+        setError(null);
+      }
+    }).catch(() => {
+      if (!signal?.aborted) setError("Could not load skills. Reload to try again.");
     });
-    const data = (await res.json()) as
-      | {
-          ok: true;
-          canAdmin: boolean;
-          tenantAllowlist: string[];
-          skills: OpenclawSkill[];
-        }
-      | { error: string };
-    if ("error" in data) setError(data.error);
-    else {
-      setSkills(data.skills);
-      setCanAdmin(data.canAdmin);
-    }
-  };
+  }, [userId]);
 
   useEffect(() => {
-    void refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId]);
+    const controller = new AbortController();
+    void refresh(controller.signal);
+    return () => controller.abort();
+  }, [refresh]);
 
   if (error) {
     return (

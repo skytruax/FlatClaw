@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { db, schema } from "@/lib/db/client";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, like, or } from "drizzle-orm";
+import { groupedServices, serviceModeFor } from "@/lib/flatcode/crates";
 
 /**
  * Capability scope namespace. One per managed service. Allowing arbitrary
@@ -78,7 +79,7 @@ export async function revokeCapabilityToken(
     .where(
       and(
         eq(schema.agentCapabilities.userId, userId),
-        eq(schema.agentCapabilities.scope, scope),
+        or(eq(schema.agentCapabilities.scope, scope), like(schema.agentCapabilities.scope, `flatcrate:%:${scope}`)),
         isNull(schema.agentCapabilities.revokedAt),
       ),
     );
@@ -109,5 +110,19 @@ export async function resolveCapabilityToken(
   const a = Buffer.from(stored, "utf8");
   const b = Buffer.from(token, "utf8");
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
-  return { userId: rows[0].userId, scope: rows[0].scope };
+  const { userId, scope } = rows[0];
+  const scoped = /^flatcrate:(crate-[a-f0-9]{32}):(google|jira)\.token$/.exec(scope);
+  if (scoped) {
+    const [, id, service] = scoped;
+    if (!serviceModeFor(userId, id, service)) return null;
+    const { agentCapabilities: caps, serviceSettings: flags } = schema;
+    const active = db.select({ id: caps.id }).from(caps).where(and(eq(caps.userId, userId),
+      eq(caps.scope, `${service}.token`), isNull(caps.revokedAt))).get();
+    if (!active || !db.select().from(flags).where(eq(flags.service, service)).get()?.enabled) return null;
+    return { userId, scope: `${service}.token` };
+  }
+  // A credential provisioned for ordinary agent chat must not bypass the
+  // selected team's tool policy. Only the managed bridge gets the scoped key.
+  if ((scope === "google.token" || scope === "jira.token") && groupedServices().has(scope.split(".")[0])) return null;
+  return { userId, scope };
 }

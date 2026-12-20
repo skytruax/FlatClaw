@@ -28,6 +28,7 @@ try {
   await page.locator('.activitybar [aria-label^="FlatCode"]').first().click({ timeout: 60_000 });
   let frame = await ui.frame("#address"); await frame.fill("#address", SERVER); await frame.fill("#key", "flatcode_wrong"); await frame.click("#go");
   await ui.until(/key is not valid/); await frame.fill("#key", KEY); await frame.click("#go");
+  await ui.choosePersonal();
   const chat = await ui.frame("textarea.prompt-input", 90_000); await ui.until(/scripted/); await sleep(2500);
   const say = async (text, answer) => {
     await chat.locator("textarea.prompt-input").first().click(); await page.keyboard.type(text, { delay: 4 }); await page.keyboard.press("Enter");

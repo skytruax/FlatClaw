@@ -1,12 +1,108 @@
+/* Keep the theme local to the landing surfaces. The editor and Kilo's theme picker
+   continue to own their colors, including custom and high-contrast themes. */
+:root {
+  --fc-logo: url("./evaluation-flatclaw-navy.svg");
+  --fc-tint: #0099ff0f;
+  --fc-action: #006bb2;
+  --fc-on-action: white;
+}
+
+:root[data-theme="dark"] {
+  --fc-logo: url("./evaluation-brand.svg");
+  --fc-tint: #0099ff17;
+  --fc-action: #51c5ff;
+  --fc-on-action: #22314a;
+}
+
+.flatclaw-welcome, .flatclaw-home {
+  display: block;
+  content: var(--fc-logo) / "FlatClaw";
+  width: min(206px, 48vw);
+  height: 62px;
+  object-fit: contain;
+}
+
+.flatclaw-home {
+  width: min(162px, 42vw);
+  height: 48px;
+  margin-bottom: 16px;
+}
+
+[data-qa-id="onboarding-welcome"], [data-qa-id="workbench-launcher"] {
+  background: linear-gradient(145deg, var(--fc-tint), transparent 42%);
+  isolation: isolate;
+}
+
+/* Mirror the Portal header's traces at the edges. Keep Kilo's interactive dot
+   grid on the welcome screen and leave the center clear for the native controls. */
+@media (min-width: 720px) and (min-height: 540px) and (forced-colors: none) {
+  :is([data-qa-id="onboarding-welcome"], [data-qa-id="workbench-launcher"])::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: url("./evaluation-traces.svg") right -36px top / min(35%, 410px) auto no-repeat,
+                url("./evaluation-traces.svg") left -72px bottom / min(30%, 340px) auto no-repeat;
+    opacity: .44;
+    pointer-events: none;
+  }
+  [data-qa-id="workbench-launcher"]::before {
+    background-image: url("./evaluation-traces.svg"), url("./evaluation-traces.svg"),
+      radial-gradient(circle, #0099ff55 1px, transparent 1.3px);
+    background-repeat: no-repeat, no-repeat, repeat;
+    background-size: min(35%, 410px) auto, min(30%, 340px) auto, 22px 22px;
+    mask-image: radial-gradient(ellipse, transparent 42%, black 85%);
+  }
+}
+
+[data-qa-id="onboarding-welcome"] h1, [data-qa-id="launcher-headline"] {
+  font-family: "Inter Variable", Inter, system-ui, sans-serif;
+  font-weight: 600;
+  letter-spacing: -.02em;
+}
+
+[data-qa-id="onboarding-get-started"]:enabled,
+[data-qa-id="onboarding-accept-terms"][data-checked] {
+  background-color: var(--fc-action);
+  border-color: var(--fc-action);
+  color: var(--fc-on-action);
+}
+
+[data-qa-id="onboarding-get-started"]:enabled:hover {
+  background-color: color-mix(in srgb, var(--fc-action) 90%, var(--fc-on-action));
+}
+
+[data-qa-id="launcher-headline"] span { color: var(--fc-action); }
+
 /* Decorate the unused part of Kilo's drag strip without resizing it or adding controls. */
 [data-qa-id="sidebar-titlebar"] > .drag-region::after {
   content: "";
   position: absolute;
   inset: 50% 8px auto 4px;
   transform: translateY(-50%);
-  max-width: 190px;
-  height: 24px;
-  border-radius: 5px;
-  background: #22314a url("./evaluation-brand.svg") center / 88% auto no-repeat;
+  max-width: 146px;
+  height: 32px;
+  background: var(--fc-logo) left center / min(100%, 108px) auto no-repeat;
+  pointer-events: none;
+}
+
+[data-qa-id="sidebar-titlebar"] > .drag-region { container-type: inline-size; }
+
+@container (min-width: 162px) {
+  [data-qa-id="sidebar-titlebar"] > .drag-region::after {
+    background: var(--fc-logo) left center / 108px auto no-repeat,
+      url("./evaluation-flatcoworker.svg") right center / 22px no-repeat;
+  }
+}
+
+/* Reserve a small flex item after Kilo's controls, never an overlay on the editor. */
+[data-qa-id="shell-status-bar-end"]::after {
+  content: "";
+  flex: 0 1 56px;
+  height: 16px;
+  margin-left: 8px;
+  border-radius: 3px;
+  background: #22314a url("./evaluation-partner.svg") center / 85% auto no-repeat;
+  opacity: .75;
   pointer-events: none;
 }

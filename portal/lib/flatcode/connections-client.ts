@@ -1,0 +1,146 @@
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { dirname, isAbsolute } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import type { FetchLike, Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { gatewayChildEnv } from "@/lib/gateways/env";
+import type { GatewayRecord } from "@/lib/gateways/registry";
+import type { ManagedMcpEntry } from "@/lib/openclaw/managed-mcp";
+
+type Account = Pick<GatewayRecord, "stateDir" | "uid" | "gid">;
+
+export function asUser(account: Account | null) {
+  if (account) {
+    const { uid, gid } = account;
+    if (uid !== null && gid !== null && Number.isInteger(uid) && uid > 0 && Number.isInteger(gid) && gid > 0) {
+      return { uid, gid };
+    }
+    // Never fall back to root for a per-user gateway with a missing account.
+    if (uid !== null || gid !== null || !process.geteuid?.()) throw new Error("Invalid gateway account");
+  }
+  // The shared control image runs as root and has no per-user accounts.
+  return process.geteuid?.() ? {} : { uid: 65534, gid: 65534 };
+}
+
+function transportFor(entry: ManagedMcpEntry, account: Account | null): Transport {
+  if ("url" in entry) {
+    const url = new URL(entry.url);
+    const local = url.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname);
+    if ((!local && url.protocol !== "https:") || url.username || url.password || url.hash) {
+      throw new Error("Invalid managed endpoint");
+    }
+    // Legacy SSE negotiates a POST path; it may not change the origin. The
+    // Streamable HTTP endpoint is fixed. Neither transport may follow redirects.
+    const pinned: FetchLike = (input, init) => {
+      const to = new URL(input);
+      if (to.origin !== url.origin || (entry.transport !== "sse" && to.href !== url.href)) {
+        throw new Error("Unexpected managed endpoint");
+      }
+      return fetch(to, { ...init, redirect: "error", cache: "no-store", credentials: "omit" });
+    };
+    const options = { requestInit: { headers: entry.headers }, fetch: pinned };
+    return entry.transport === "sse"
+      ? new SSEClientTransport(url, options)
+      : new StreamableHTTPClientTransport(url, options);
+  }
+
+  // The SDK's StdioClientTransport cannot set uid/gid and inherits some
+  // environment variables. Spawn ourselves and use the SDK's stream codec.
+  const [file] = entry.args;
+  if (!isAbsolute(file)) throw new Error("Expected an absolute managed entrypoint");
+  const env = gatewayChildEnv({ PATH: "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8", HOME: "/" }, account);
+  const child = spawn(process.execPath, [file], {
+    ...asUser(account), cwd: dirname(file), env: { ...env, ...entry.env }, stdio: ["pipe", "pipe", "ignore"],
+  });
+  const transport = new StdioServerTransport(child.stdout, child.stdin);
+  let closed = false;
+  transport.onclose = () => {
+    closed = true;
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  };
+  const close = () => { if (!closed) void transport.close(); };
+  child.once("close", close);
+  child.on("error", close);
+  child.stdin.on("error", close);
+  transport.onerror = close;
+  return transport;
+}
+
+type Slot = { client: Client; revision: string; idle?: NodeJS.Timeout };
+const poolKey = Symbol.for("flatclaw.flatcode.managed-mcp");
+const globalPool = globalThis as typeof globalThis & { [poolKey]?: Map<string, Slot> };
+const pool = globalPool[poolKey] ??= new Map<string, Slot>();
+const MAX_CLIENTS = 32;
+const IDLE_MS = 10 * 60_000;
+
+export class ConnectionBusy extends Error {}
+
+export function disconnect(userId: string, service: string) {
+  const slot = pool.get(JSON.stringify([userId, service]));
+  if (slot) void slot.client.close();
+}
+
+/** One in-flight operation per connector. Google and Jira's approval capture
+ * state belongs to the process, so overlapping calls could bypass sign-off. */
+export async function withConnection<T>(
+  target: {
+    userId: string; service: string; account: Account | null; entry: ManagedMcpEntry | null;
+    crateId?: string | null; mode: "read" | "write" | null; updatedAt?: number | null;
+  },
+  run: (client: Client) => Promise<T>,
+): Promise<T> {
+  const key = JSON.stringify([target.userId, target.service]);
+  const revision = createHash("sha256").update(JSON.stringify(target)).digest("hex");
+  let previous = pool.get(key);
+  if (previous && !previous.idle) throw new ConnectionBusy();
+  if (previous && previous.revision !== revision) {
+    void previous.client.close();
+    previous = undefined;
+  }
+  if (!previous && pool.size >= MAX_CLIENTS) {
+    const idle = Array.from(pool.values()).find((s) => s.idle);
+    if (!idle) throw new ConnectionBusy();
+    void idle.client.close();
+  }
+  const slot: Slot = previous ?? { client: new Client({ name: "flatclaw", version: "1" }), revision };
+  const { client } = slot;
+  clearTimeout(slot.idle);
+  slot.idle = undefined;
+  try {
+    if (!previous) {
+      pool.set(key, slot);
+      client.onclose = () => {
+        clearTimeout(slot.idle);
+        if (pool.get(key) === slot) pool.delete(key);
+      };
+      // SSE startup and the initialized notification are outside the SDK's
+      // request timeout. Bound the whole handshake, including those steps.
+      let timeout: NodeJS.Timeout | undefined;
+      try {
+        let transport: Transport;
+        if (target.entry) transport = transportFor(target.entry, target.account);
+        else {
+          if (!target.crateId) throw new Error("FlatCrate required");
+          const { crateTransport } = await import("@/lib/openclaw/services/crate-adapters");
+          transport = await crateTransport(target.userId, target.service, target.crateId, target.updatedAt);
+        }
+        await Promise.race([
+          client.connect(transport),
+          new Promise<never>((_, reject) => { timeout = setTimeout(() => reject(new Error("MCP startup timeout")), 15_000); }),
+        ]);
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+    return await run(client);
+  } catch (error) {
+    if (pool.get(key) === slot) pool.delete(key);
+    await client.close();
+    throw error;
+  } finally {
+    if (pool.get(key) === slot) slot.idle = setTimeout(() => void client.close(), IDLE_MS).unref();
+  }
+}

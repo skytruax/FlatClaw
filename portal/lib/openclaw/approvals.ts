@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { unwrapToolCall, unwrapToolResult } from "./tool-call-wrapper";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { gatewayClientFor } from "@/lib/gateways/registry";
-import { listManagedMcpServices } from "./managed-mcp";
+import { getManagedMcpService, listManagedMcpServices } from "./managed-mcp";
 import { db, schema } from "@/lib/db/client";
+import { groupedServices } from "@/lib/flatcode/crates";
 
 /**
  * Cross-service human-approval queue.
@@ -24,9 +25,9 @@ import { db, schema } from "@/lib/db/client";
  * EFX submit behind this same gate.
  */
 
-const PENDING_STATUS = "PENDING_HUMAN_APPROVAL";
-const APPROVE_ACTION = "approval.approved";
-const DENY_ACTION = "approval.denied";
+export const PENDING_STATUS = "PENDING_HUMAN_APPROVAL";
+export const APPROVE_ACTION = "approval.approved";
+export const DENY_ACTION = "approval.denied";
 
 export type ApproverMode = "self" | "role";
 export interface ApproverPolicy {
@@ -36,7 +37,9 @@ export interface ApproverPolicy {
 
 export interface PendingApproval {
   toolCallId: string;
-  sessionKey: string;
+  sessionKey?: string;
+  origin?: "flatcode";
+  expiresAt?: number;
   service: string;
   kind: string;
   title: string;
@@ -57,8 +60,8 @@ export interface PendingApproval {
 export type ApprovalDecision = "approved" | "denied";
 
 export interface ResolvedApproval extends PendingApproval {
-  decision: ApprovalDecision;
-  approverUserId: string;
+  decision: ApprovalDecision | "done" | "failed" | "expired";
+  approverUserId?: string;
   approverName?: string;
   decidedAt: number;
   confirmationRef?: string;
@@ -90,26 +93,24 @@ interface RoleAgent {
 }
 
 /** Every persona connected to an approval-bearing demo service, with role + name. */
-async function roleAgents(): Promise<RoleAgent[]> {
-  const creds = await db
-    .select()
-    .from(schema.serviceCredentials)
-    .where(inArray(schema.serviceCredentials.service, approvalServices()));
+export function roleAgents(userId?: string): RoleAgent[] {
+  const { users, serviceCredentials: credentials } = schema;
+  const creds = db
+    .select({ userId: users.id, agentId: users.agentId, name: users.identityName,
+      email: users.email, service: credentials.service, data: credentials.data })
+    .from(credentials)
+    .innerJoin(users, eq(users.id, credentials.userId))
+    .where(and(inArray(credentials.service, approvalServices()), userId === undefined ? undefined : eq(users.id, userId)))
+    .all();
   const out: RoleAgent[] = [];
   for (const c of creds) {
-    const u = await db
-      .select()
-      .from(schema.users)
-      .where(eq(schema.users.id, c.userId))
-      .limit(1);
-    const user = u[0];
-    if (!user?.agentId) continue;
+    if (!c.agentId) continue;
     const role = (c.data as { role?: string } | null)?.role ?? "";
     out.push({
-      agentId: user.agentId,
-      userId: user.id,
+      agentId: c.agentId,
+      userId: c.userId,
       role,
-      name: user.identityName ?? user.email ?? user.agentId,
+      name: c.name ?? c.email,
       service: c.service,
     });
   }
@@ -161,15 +162,8 @@ function agentIdFromSessionKey(sessionKey: string): string {
 /** Scan one session's transcript for any action awaiting approval. */
 async function scanSession(sessionKey: string): Promise<PendingApproval[]> {
   const client = await gatewayClientFor(agentIdFromSessionKey(sessionKey));
-  let messages: RawMsg[] = [];
-  try {
-    const r = (await client.call("chat.history", { sessionKey })) as {
-      messages?: RawMsg[];
-    };
-    messages = Array.isArray(r.messages) ? r.messages : [];
-  } catch {
-    return [];
-  }
+  const r = (await client.call("chat.history", { sessionKey })) as { messages?: RawMsg[] };
+  const messages = Array.isArray(r.messages) ? r.messages : [];
 
   // Arguments by tool-call id. Under Tool Search the block is
   // `dispatch_action {id, args}`; unwrapToolCall gives the target's name and args.
@@ -258,15 +252,8 @@ interface SessionRow {
 
 async function recentSessionKeys(agentId: string, cap = 8): Promise<string[]> {
   const client = await gatewayClientFor(agentId);
-  let sessions: SessionRow[] = [];
-  try {
-    const r = (await client.call("sessions.list", { agentId, limit: 30 })) as {
-      sessions?: SessionRow[];
-    };
-    sessions = Array.isArray(r.sessions) ? r.sessions : [];
-  } catch {
-    return [];
-  }
+  const r = (await client.call("sessions.list", { agentId, limit: 30 })) as { sessions?: SessionRow[] };
+  const sessions = Array.isArray(r.sessions) ? r.sessions : [];
   return sessions
     .map((s) => s.key ?? s.sessionKey)
     .filter(
@@ -280,11 +267,24 @@ async function recentSessionKeys(agentId: string, cap = 8): Promise<string[]> {
 
 // ── routing + audit ──────────────────────────────────────────────────────
 
+/** Chat-as applies only to transcript queues, and only for a current admin. */
+export function approvalViewer(user: { id: string; role: string }, agent?: string | null) {
+  const { users } = schema;
+  const columns = { id: users.id, agentId: users.agentId, role: users.role };
+  const me = db.select(columns).from(users).where(eq(users.id, user.id)).get();
+  if (agent && user.role === "admin" && me?.role === "admin") {
+    return db.select(columns).from(users).where(eq(users.agentId, agent)).get();
+  }
+  return me;
+}
+
 function decisionRows() {
   return db
     .select()
     .from(schema.auditLog)
-    .where(inArray(schema.auditLog.action, [APPROVE_ACTION, DENY_ACTION]));
+    .where(inArray(schema.auditLog.action, [APPROVE_ACTION, DENY_ACTION]))
+    .all()
+    .filter((row) => (row.metadata as { origin?: string } | null)?.origin !== "flatcode");
 }
 
 function tsMs(v: unknown): number {
@@ -294,7 +294,7 @@ function tsMs(v: unknown): number {
 }
 
 /** Is this approval routed to the given viewer (self as requester, or by role)? */
-function routeFor(
+export function routeFor(
   a: PendingApproval,
   viewerAgentId: string,
   viewerRole: string | undefined,
@@ -313,10 +313,8 @@ function routeFor(
  * role-holder's sessions (so an approver sees actions a requester composed),
  * then filters to the ones this viewer is the designated approver for.
  */
-export async function listApprovals(
-  viewerAgentId: string,
-): Promise<{ pending: PendingApproval[]; resolved: ResolvedApproval[] }> {
-  const agents = await roleAgents();
+export async function listApprovals(viewerAgentId: string) {
+  const agents = roleAgents();
   const nameByAgent = new Map(agents.map((a) => [a.agentId, a.name]));
   const nameByUser = new Map(agents.map((a) => [a.userId, a.name]));
   // Viewer's role is resolved PER SERVICE (a user may hold a different role
@@ -330,11 +328,14 @@ export async function listApprovals(
   // approval routes to holders of that role IN THAT SERVICE.
   const scanTargets = Array.from(new Set(agents.map((a) => a.agentId)));
   if (!scanTargets.includes(viewerAgentId)) scanTargets.push(viewerAgentId);
-  const keyLists = await Promise.all(scanTargets.map((a) => recentSessionKeys(a)));
-  const allKeys = keyLists.flat();
-  const scanned = (await Promise.all(allKeys.map(scanSession))).flat();
+  // A missing or offline gateway must not hide other queues from the viewer.
+  const keyLists = await Promise.allSettled(scanTargets.map((a) => recentSessionKeys(a)));
+  const allKeys = keyLists.flatMap((r) => r.status === "fulfilled" ? r.value : []);
+  const sessions = await Promise.allSettled(allKeys.map(scanSession));
+  const scanned = sessions.flatMap((r) => r.status === "fulfilled" ? r.value : []);
+  const incomplete = [...keyLists, ...sessions].some((r) => r.status === "rejected");
 
-  const rows = await decisionRows();
+  const rows = decisionRows();
   const decided = new Map<
     string,
     {
@@ -383,7 +384,7 @@ export async function listApprovals(
   }
   pending.sort((x, y) => y.composedAt - x.composedAt);
   resolved.sort((x, y) => y.decidedAt - x.decidedAt);
-  return { pending, resolved };
+  return { pending, resolved, incomplete };
 }
 
 export async function findPending(
@@ -394,11 +395,32 @@ export async function findPending(
   return pending.find((p) => p.toolCallId === toolCallId) ?? null;
 }
 
-function makeConfirmationRef(kind: string): string {
+export function makeConfirmationRef(kind: string): string {
   // Prefix derived from the kind — no per-service hardcoding in shared code.
   const prefix =
     "FC-" + (kind.replace(/[^a-z0-9]+/gi, "").slice(0, 6).toUpperCase() || "ACT");
   return `${prefix}-${randomUUID().slice(0, 8).toUpperCase()}`;
+}
+
+/** Both queues execute as the requester, never as an identity from the browser. */
+export function executeApprovedRequest(
+  pending: PendingApproval,
+  approverUserId: string,
+  targetUserId?: string | null,
+) {
+  const service = getManagedMcpService(pending.service);
+  if (!service?.executeApproval) return null;
+  const { users } = schema;
+  const approver = db.select({ name: users.identityName, email: users.email })
+    .from(users).where(eq(users.id, approverUserId)).get();
+  return service.executeApproval({
+    kind: pending.kind,
+    composedRequest: pending.composedRequest,
+    requestedByAgentId: agentIdFromSessionKey(pending.sessionKey ?? "") || pending.requestedByAgentId,
+    approverName: approver?.name ?? approver?.email,
+    approverUserId,
+    targetUserId: targetUserId ?? undefined,
+  });
 }
 
 /**
@@ -410,8 +432,8 @@ export async function resolveApproval(opts: {
   approverUserId: string;
   targetUserId?: string | null;
 }): Promise<{ confirmationRef?: string; alreadyResolved: boolean; executionSummary?: string }> {
-  const rows = await decisionRows();
-  const prior = rows.find(
+  if (opts.pending.origin === "flatcode") throw new Error("Managed decisions require a database claim.");
+  const prior = decisionRows().find(
     (r) => (r.metadata as { toolCallId?: string })?.toolCallId === opts.pending.toolCallId,
   );
   if (prior) {
@@ -428,31 +450,9 @@ export async function resolveApproval(opts: {
   // stays pending for a retry. Deny records the rejection without executing.
   let executionSummary: string | undefined;
   if (opts.decision === "approved") {
-    const svc = listManagedMcpServices().find((s) => s.service === opts.pending.service);
-    if (svc?.executeApproval) {
-      // Who clicked Approve, for executors that write the sign-off back into
-      // the service's own record (e.g. the review note on a Dynamics case).
-      const approver = await db
-        .select()
-        .from(schema.users)
-        .where(eq(schema.users.id, opts.approverUserId))
-        .limit(1);
-      const approverName = approver[0]?.identityName ?? approver[0]?.email ?? undefined;
-      const res = await svc.executeApproval({
-        kind: opts.pending.kind,
-        composedRequest: opts.pending.composedRequest,
-        // Session-derived requester — per-user-credential executors act as
-        // this user. Falls back to the envelope only if the session key is
-        // somehow unparseable.
-        requestedByAgentId:
-          agentIdFromSessionKey(opts.pending.sessionKey) ||
-          opts.pending.requestedByAgentId,
-        approverName,
-        approverUserId: opts.approverUserId,
-        targetUserId: opts.targetUserId ?? undefined,
-      });
-      executionSummary = res?.summary;
-    }
+    if (groupedServices().has(opts.pending.service)) throw new Error("This action requires a new request in its FlatCrate.");
+    const res = await executeApprovedRequest(opts.pending, opts.approverUserId, opts.targetUserId);
+    executionSummary = res?.summary;
   }
 
   const confirmationRef =

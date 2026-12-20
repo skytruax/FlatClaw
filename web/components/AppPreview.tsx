@@ -9,9 +9,9 @@ const illustrations = {
     link: "View the change in VS Code",
   },
   coworker: {
-    src: "/flatcoworker/blank.webp",
-    alt: "A blank chat with Use Synthetic and Other providers buttons.",
-    link: "View the provider options",
+    src: "/branding/flatcoworker.webp",
+    alt: "Bid A is $8,400 lower, but only Bid B includes cleanup and equipment rental.",
+    link: "See the sample FlatCrate in the app",
   },
   gateway: {
     src: "/branding/gateway.webp",
@@ -34,6 +34,12 @@ const screens = {
     height: 1800,
     alt: "FlatCode provider settings with FlatClaw first, followed by other model providers and a custom provider option.",
   },
+  indexing: {
+    src: "/flatcode/indexing.webp",
+    width: 1440,
+    height: 900,
+    alt: "FlatCode project indexing settings with local Ollama embeddings and LanceDB storage.",
+  },
   asks: {
     src: "/flatcode/asks.webp",
     width: 1600,
@@ -47,16 +53,10 @@ const screens = {
     alt: "The Agent Manager shows three jobs, lines changed by each and the result of one job.",
   },
   coworker: {
-    src: "/flatcoworker/blank.webp",
+    src: "/flatcoworker/flatcrates.webp",
     width: 2160,
     height: 1520,
-    alt: "FlatCoworker ready to start a new chat with your chosen provider.",
-  },
-  gateway: {
-    src: "/gateway/access.webp",
-    width: 2208,
-    height: 1772,
-    alt: "Portal gateway settings for one person: models, OpenClaw services, shared workspaces, a weekly token limit, instructions and device keys.",
+    alt: "FlatCoworker compares two CSVs in the Estimating FlatCrate and flags missing costs.",
   },
 };
 
@@ -89,7 +89,7 @@ export function ProductArt({ screen, thumbnail = false }: {
 
   if (thumbnail) return image;
   return (
-    <a href={screens[screen].src} className="group block rounded-2xl cursor-zoom-in">
+    <a href={screen === "gateway" ? "/gateway/access.webp" : screens[screen].src} className="group block rounded-2xl cursor-zoom-in">
       {image}
       <span className="mt-4 flex items-center justify-center gap-2 text-sm font-medium text-sky-100 group-hover:underline underline-offset-4">
         <Maximize2 size={15} aria-hidden="true" />{link}

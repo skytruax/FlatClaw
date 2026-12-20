@@ -62,7 +62,6 @@ export function wrapServerForCatalog(
   },
 ): McpServer {
   const mode = (opts.mode || "verbose").toLowerCase();
-  if (mode === "off") return baseServer;
 
   const captured = new Map<string, CapturedTool>();
   const baseTool = baseServer.tool.bind(baseServer);
@@ -84,13 +83,13 @@ export function wrapServerForCatalog(
       handler,
     });
     if (!isCatalog) {
-      return baseTool(name, description, paramsSchema as never, handler as never);
+      return baseServer.registerTool(name, { description, inputSchema: zod.strictObject(paramsSchema as z.ZodRawShape) }, handler as never);
     }
     return undefined;
   }) as unknown as McpServer["tool"];
 
   // Register the 3 meta-tools directly via baseTool — these ARE exposed.
-  baseTool(
+  if (mode !== "off") baseTool(
     `${opts.prefix}_help`,
     HELP_DESC,
     {
@@ -121,7 +120,7 @@ export function wrapServerForCatalog(
     },
   );
 
-  baseTool(
+  if (mode !== "off") baseTool(
     `${opts.prefix}_describe`,
     DESCRIBE_DESC,
     {
@@ -187,7 +186,7 @@ export function wrapServerForCatalog(
       }
       let parsed: unknown = args;
       if (t.paramsSchema) {
-        const obj = zod.object(t.paramsSchema);
+        const obj = zod.strictObject(t.paramsSchema);
         const result = obj.safeParse(args);
         if (!result.success) {
           return {

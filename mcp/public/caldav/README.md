@@ -1,25 +1,26 @@
 # Mailbox MCP server (CalDAV, CardDAV, IMAP, SMTP)
 
 One server for an ordinary mailbox account: calendars and invitations over
-CalDAV, contacts over CardDAV, reading mail over IMAP and sending over SMTP.
-It works with any provider that offers those protocols.
+CalDAV, contacts over CardDAV, mail over IMAP and sending over SMTP. The
+provider must support the protocols and password authentication you use.
 
-In the Portal it is the service "Mailbox (CalDav, IMAP, SMTP)"
-(`portal/lib/openclaw/services/caldav.plugin.ts`). A user connects it with an
-email address, the mailbox password, and the server addresses, and chooses
-which of its four parts an agent may use: calendar, contacts, mail read, mail
-send.
+## FlatClaw Gateway preview
+
+In v0.4.11 this is an **administrator-configured** [Mailbox service](../../../portal/lib/openclaw/services/caldav.plugin.ts), not a member OAuth connection. Configure the user's email address, mailbox password (not a cPanel token), DAV URL and mail hosts under **Service connections** in the Portal. Use trusted servers with TLS. Do not put mailbox credentials into FlatCode or FlatCoworker.
+
+Review **Tool access** before granting access. This connector has **no FlatCrate read-only mode and no Portal approval gate**. Calendar and contact tools can change records, SMTP can send mail and even the IMAP group includes moving, deleting and expunging messages. Leave it off unless the permitted operations are appropriate for that account. See [service boundaries](../README.md#direct-action-connectors).
 
 ## How it gets the password
 
-Under the Portal the server holds no password in its configuration. At start
-it calls the Portal's internal route `/api/internal/caldav-token` with the
-capability token the Portal gave it (`CAPABILITY_TOKEN`, `PORTAL_BASE_URL`),
-and receives that user's account settings from the Portal's vault.
+Under the Portal the server uses `CAPABILITY_TOKEN` and `PORTAL_BASE_URL`
+to request the user's credentials from the internal bridge. It caches the
+result in memory. Rotate a compromised password with the provider as well
+as updating or disconnecting the Portal connection.
 
-Run by itself, without a Portal, it reads `MAILBOX_EMAIL`, `MAILBOX_PASSWORD`
-and `MAILBOX_DAV_URL` from the environment instead. `src/auth.ts` is the whole
-of both.
+For standalone testing only, `MAILBOX_EMAIL`, `MAILBOX_PASSWORD` and
+`MAILBOX_DAV_URL` together take priority over the bridge. Set
+`MAILBOX_IMAP_HOST` and `MAILBOX_SMTP_HOST` for mail. Keep these direct
+credentials out of a managed deployment. See [credential resolution](src/auth.ts).
 
 ## Layout
 
