@@ -13,7 +13,7 @@ const features = [
   {
     Icon: MessageSquare,
     title: "FlatClaw Portal",
-    body: "Next.js 16 + React 19 product surface. Chat, agent fleet, approvals, cron, MCP services, workspace files, Memory, Admin (RBAC). SSE-streamed tool use.",
+    body: "Chat in your browser with an assigned model. Keep files in browser storage or upload them to a server workspace. Review proposed actions, schedule tasks on your agent and check run history.",
   },
   {
     Icon: Workflow,
@@ -38,7 +38,7 @@ const features = [
   {
     Icon: ShieldCheck,
     title: "FlatClaw Gateway",
-    body: "Administrators assign models, reasoning options and tool access. Members connect accounts once in the Portal and revoke individual device keys without affecting other installations.",
+    body: "Administrators assign models, reasoning options and tool access. Built-in tools for browser chat and FlatCoworker can count text, summarize numbers, run isolated Python calculations and create PDFs without a separate service login.",
   },
   {
     Icon: Container,

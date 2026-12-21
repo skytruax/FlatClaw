@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gets the packages ready for a release of FlatClaw, and tells the website about them.
 
-    python3 -I build/release.py v0.4.7 "December 16, 2026"
+    python3 -I build/release.py v0.4.7 "December 16, 2026" [package-directory]
 
 Copies .work/out/flatcode-<platform>.vsix to .work/release-<version>/flatcode-<version>-<platform>.vsix, writes their
 checksums beside them, and writes web/data/flatcode.json, from which the website makes its download links. A package
@@ -16,12 +16,25 @@ PLATFORMS = {  # platform: the system, the text on the button, is it the usual o
     "darwin-arm64": ("macos", "Apple chip (M1 or newer)", True), "darwin-x64": ("macos", "Intel chip", False),
     "linux-x64": ("linux", "Intel or AMD (x64)", True), "linux-arm64": ("linux", "ARM (arm64)", False),
 }  # The packages for Alpine Linux are built too. Nobody has tried one yet, so they are not offered
-if len(sys.argv) != 3:
+if len(sys.argv) not in (3, 4):
     sys.exit(__doc__)
-release, released = sys.argv[1:]
+release, released = sys.argv[1:3]
+source = Path(sys.argv[3]) if len(sys.argv) == 4 else ROOT / ".work/out"
+pin = json.loads((ROOT / "upstream.json").read_text())
+expected = f"{pin['version'].rsplit('.', 1)[0]}.{pin['layer']}"
+for platform in PLATFORMS:
+    package = source / f"flatcode-{platform}.vsix"
+    if package.exists():
+        with zipfile.ZipFile(package) as archive:
+            actual = json.loads(archive.read("extension/package.json"))["version"]
+        if actual != expected:
+            sys.exit(f"{package.name}: expected {expected}, got {actual}; select a clean package directory")
 files, version, vscode = [], None, None
 for platform, (system, label, main) in PLATFORMS.items():
-    package = ROOT / f".work/out/flatcode-{platform}.vsix"
+    package = source / f"flatcode-{platform}.vsix"
+    if not package.exists():
+        print(f"       left out: {platform} (not built)")
+        continue
     checked = subprocess.run([sys.executable, "-I", str(ROOT / "build/check-package.py"), str(package)], capture_output=True, text=True)
     print(checked.stdout.strip() or checked.stderr.strip())
     if checked.returncode:

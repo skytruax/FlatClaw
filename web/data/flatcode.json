@@ -1,9 +1,22 @@
 {
-  "version": "7.9.5",
-  "released": "December 20, 2026",
-  "release": "v0.4.11",
+  "version": "7.9.6",
+  "released": "December 21, 2026",
+  "release": "v0.4.13",
   "vscode": "1.105.1",
   "files": [
+    {
+      "system": "linux",
+      "label": "Intel or AMD (x64)",
+      "main": true,
+      "file": "flatcode-7.9.6-linux-x64.vsix",
+      "bytes": 124456603,
+      "sha256": "4ac5f1aff483f31312ca1b3576a18f6cc6228cd95a9aca847bc336a2ca363935"
+    }
+  ],
+  "previous": {
+    "release": "v0.4.11",
+    "version": "7.9.5",
+    "files": [
     {
       "system": "windows",
       "label": "Intel or AMD (x64)",
@@ -30,19 +43,12 @@
     },
     {
       "system": "linux",
-      "label": "Intel or AMD (x64)",
-      "main": true,
-      "file": "flatcode-7.9.5-linux-x64.vsix",
-      "bytes": 124452508,
-      "sha256": "320fe848f90bb3463e517250f85f6a13e63354ad4d4d90fc845c55a499bee87d"
-    },
-    {
-      "system": "linux",
       "label": "ARM (arm64)",
       "main": false,
       "file": "flatcode-7.9.5-linux-arm64.vsix",
       "bytes": 123923631,
-      "sha256": "6af168783acb1c3e169f0bc1cd3ba67430b48016942aff3de94021a16ab12904"
+      "sha256": "6af168783acb1c3e169f0bc1dc3ba67430b48016942aff3de94021a16ab12904"
     }
-  ]
+    ]
+  }
 }

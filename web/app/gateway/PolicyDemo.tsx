@@ -30,7 +30,7 @@ const requests = [
     question: "Show the files in the Contracts FlatCrate.",
     permission: "Contracts membership", enabled: false,
     blocked: "Membership in Estimating does not include Contracts. The Portal returns no file names or contents.",
-    result: "Membership allows browsing. In chat, approving a listing shares file names with the model. Reading a file needs separate approval.",
+    result: "Membership allows browsing. In chat, a listing shares file names with the model. By default the app asks separately before reading a file.",
   },
 ];
 

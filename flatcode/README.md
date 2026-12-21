@@ -3,8 +3,9 @@
 The coding agent of FlatClaw, as an extension for VS Code. It reads and changes the files of a project, runs commands,
 and shows every step.
 
-**[Download FlatCode 7.9.6 and verify its checksum](https://flatclaw.org/flatcode/#download)**. Use VS Code 1.105.1 or later.
-FlatClaw v0.4.13 includes [VSIX packages](https://github.com/skytruax/FlatClaw/releases/tag/v0.4.13) and
+**[Download FlatCode and verify its checksum](https://flatclaw.org/flatcode/#download)**. Use VS Code 1.105.1 or later.
+FlatClaw v0.4.13 includes the [7.9.6 Linux x64 preview](https://github.com/skytruax/FlatClaw/releases/tag/v0.4.13).
+Windows, Apple silicon and Linux ARM64 remain on [7.9.5](https://github.com/skytruax/FlatClaw/releases/tag/v0.4.11). See
 [checksums](../web/data/flatcode.json). Install the matching VSIX over your current extension and reload the window.
 
 ![FlatCode in VS Code: at the left the agent explains what it did and shows the passing tests, at the right the changed files as a comparison](../web/public/flatcode/work.webp)
@@ -13,7 +14,7 @@ FlatClaw v0.4.13 includes [VSIX packages](https://github.com/skytruax/FlatClaw/r
 
 **With a provider of your own.** Choose a supported provider or a compatible endpoint, including one on your own hardware.
 
-**With [FlatClaw Gateway](#flatclaw-gateway-setup) (preview).** Use the v0.4.12 Portal for per-member permissions.
+**With [FlatClaw Gateway](#flatclaw-gateway-setup) (preview).** Use the v0.4.13 Portal for the current tools and per-member permissions.
 Your administrator assigns models, service permissions and limits. Open **Your apps and teams** in the Portal,
 connect your accounts and [create a key for this installation](#connect-an-app).
 

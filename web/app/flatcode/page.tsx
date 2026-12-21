@@ -20,7 +20,7 @@ import { extension as flatcode, fileSize, pycharm } from "@/lib/downloads";
 const SOURCE = `${GITHUB_URL}/tree/${flatcode.release}/flatcode`;
 const docs = `${GITHUB_URL}/blob/${flatcode.release}/flatcode`;
 const title = `FlatCode ${flatcode.version} for VS Code`;
-const description = "Install FlatCode, review edits, opt in to local code search and use your own model or FlatClaw Gateway. The separate PyCharm plugin is for Apple silicon Macs.";
+const description = "Download the VSIX, verify its checksum and install FlatCode. Review edits, follow up on unfinished to-dos and use your own provider or FlatClaw Gateway.";
 
 export const metadata: Metadata = {
   title,
@@ -43,8 +43,8 @@ const DOES = [
   },
   {
     icon: ShieldCheck,
-    title: "Asks as often as you want",
-    body: "Review first asks before every edit and every command. High autonomy works inside the project without asking. Rules for single commands and files refine either one.",
+    title: "Controls local permissions",
+    body: "Use Review first for local edit and command prompts, or adjust individual rules. High autonomy can work inside your project without asking. It cannot grant access to team files or approve a managed service change.",
   },
   {
     icon: Server,
@@ -59,7 +59,7 @@ const DOES = [
   {
     icon: Plug,
     title: "Reaches your systems",
-    body: "Add MCP servers for the tools your team works with, and commands, agents and skills of your own.",
+    body: "With your own provider, add MCP servers, commands, agents and skills. With Gateway, use Manage connections to authorize the accounts your administrator has enabled.",
   },
 ];
 
@@ -68,8 +68,7 @@ const STEPS = [
     title: "Install the file",
     body: (
       <>
-        In VS Code, open the Extensions view, choose <b>Install from VSIX…</b> in its menu (the three dots) and pick the
-        file you downloaded. A double click on the file itself does not work.
+        Compare the file’s SHA-256 checksum first. In VS Code, open <b>Extensions → … → Install from VSIX…</b> and pick the verified file. Reload if prompted.
       </>
     ),
   },
@@ -116,7 +115,7 @@ export default function FlatCodePage() {
       <AppHero
         eyebrow={`FlatCode ${flatcode.version} · Open source`}
         title={<>FlatCode for VS&nbsp;Code.</>}
-        lede="Ask about your project, review edits and run tests. Use your own provider or FlatClaw Gateway. Switch assigned models in the same chat and choose whether to index code locally."
+        lede="Ask about your project, review edits and run tests. Choose whether to index code locally or follow up on unfinished to-dos. Use your own provider or FlatClaw Gateway."
         screen="work"
       >
         <div className="mt-8 flex flex-wrap gap-3 text-sm sm:text-base">
@@ -125,7 +124,7 @@ export default function FlatCodePage() {
             className="inline-flex items-center gap-2 rounded-md bg-[hsl(var(--brand-accent))] px-4 sm:px-5 py-2.5 font-semibold hover:brightness-110 transition"
           >
             <Download className="w-4 h-4" aria-hidden="true" />
-            VS Code · VSIX {flatcode.version}
+            Download VSIX {flatcode.version}
           </a>
           <a
             href="#flatclaw"
@@ -148,7 +147,7 @@ export default function FlatCodePage() {
         lede={
           <>
             Version {flatcode.version}, released {flatcode.released}, for VS Code {flatcode.vscode} or newer.
-            No FlatClaw server is required when using your own provider.
+            Choose the operating system and processor where the extension runs. No FlatClaw server is required when using your own provider.
           </>
         }
       >
@@ -267,6 +266,21 @@ export default function FlatCodePage() {
           </span>
           <ArrowRight className="h-5 w-5 shrink-0" aria-hidden="true" />
         </Link>
+      </Section>
+
+      <Section id="follow-ups" eyebrow="VS Code · Optional" title="Follow up on unfinished work"
+        lede="Open FlatCode Settings → Models → Session model timer and select an open chat. You can schedule a model switch, watch unfinished to-dos, or use both.">
+        <div className="grid gap-8 leading-relaxed text-slate-700 md:grid-cols-2 lg:gap-12">
+          <div>
+            <h3 className="mb-2 text-xl font-semibold">Continue unfinished to-dos (Linux x64 preview)</h3>
+            <p>Enable this option for a connected model with tools. No timer is required. After a normal reply leaves checklist items open, FlatCode can send up to three reminders in an hour. It stops if a reminder doesn’t reduce the open count. Uncheck the option or use <strong>Stop</strong> to cancel.</p>
+          </div>
+          <div>
+            <h3 className="mb-2 text-xl font-semibold">Switch the model for the next turn</h3>
+            <p>Choose a connected model and a delay or local time. The timer won’t interrupt a request. <strong>Continue a running task</strong> can queue one follow-up if the chat is busy. It won’t start work in an idle chat. Closing or reloading the window cancels timers.</p>
+          </div>
+        </div>
+        <p className="mt-6 max-w-3xl border-l-2 border-sky-700 pl-4 text-sm leading-relaxed">Follow-ups can send chat context to the selected provider, use credits and run tools under existing permissions. They don’t approve actions. Neither automatic continuation option applies to the optional local Claude Code integration.</p>
       </Section>
 
       <Section id="indexing" eyebrow="VS Code · Optional" title="Search your project by meaning"

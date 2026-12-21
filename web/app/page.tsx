@@ -18,7 +18,7 @@ const apps = [
     screen: "work",
     status: "VS Code extension · VSIX",
     name: `FlatCode ${extension.version}`,
-    body: "Find a failing test, review the proposed diff and run the fix in your project. Opt in to local code search with Ollama and LanceDB, independently of your chat model.",
+    body: "Find a failing test, review the proposed changes and run the fix. Opt in to local code search or let FlatCode follow up on unfinished to-dos in the current chat.",
     action: "Get the VSIX and installation guide",
   },
   {
@@ -26,8 +26,8 @@ const apps = [
     screen: "coworker",
     status: "Native desktop preview · Source only",
     name: `FlatCoworker ${nativeDesktop.version}`,
-    body: "Compare a team bid with a local quote. In chat, a model marked Tools can list and read files with your approval. Linking a folder doesn’t sync it.",
-    action: "Tour the desktop app and see the source",
+    body: "Compare a team bid with a local quote. Review file edits in chat, save a PDF locally or share a new document with your team. Linking a folder doesn’t sync it.",
+    action: "Explore FlatCoworker and get the source ZIP",
   },
 ] as const;
 
@@ -39,8 +39,8 @@ export default function HomePage() {
       <Section
         id="apps"
         eyebrow={`FlatClaw ${SITE_VERSION}`}
-        title="In VS Code or on your desktop"
-        lede="Use your own provider in either app. For managed access, connect your accounts in the Portal and create a key for each device. You can change assigned models without starting a new conversation."
+        title="In VS Code, on your desktop or in the browser"
+        lede="Use your own provider in either app. For managed access, sign in to your organization’s Portal. Chat there without installing anything, or create a device key for each app installation."
         variant="soft"
       >
         <div className="grid gap-6 md:grid-cols-2">
@@ -66,11 +66,12 @@ export default function HomePage() {
         <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-[hsl(var(--brand-primary))] p-5 text-white sm:p-7">
           <div className="max-w-2xl">
             <h3 className="text-xl font-bold"><Link href="/gateway/" className="hover:underline">FlatClaw Gateway</Link></h3>
-            <p className="mt-2 text-sm leading-relaxed text-sky-100">Choose Personal or a team FlatCrate. Each member has separate permissions for shared files and each service. Teammates don’t share sign-ins or chat history.</p>
+            <p className="mt-2 text-sm leading-relaxed text-sky-100">A FlatCrate gives your team a shared folder. Each member has separate permissions for files and connected services. Teammates don’t share sign-ins or chat history.</p>
           </div>
           <div className="flex flex-wrap gap-4 text-sm font-semibold underline underline-offset-4">
+            <Link href="/gateway/#browser">Browser chat</Link>
             <Link href="/gateway/#setup">Connect a device</Link>
-            <Link href="/gateway/#services">Six services</Link>
+            <Link href="/gateway/#services">Services</Link>
           </div>
         </div>
       </Section>

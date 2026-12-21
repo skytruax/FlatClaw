@@ -4,14 +4,14 @@ The [FlatClaw website](https://flatclaw.org/) is a static export. It explains se
 
 ## Release information
 
-**v0.4.12 | December 21, 2026**
+**v0.4.13 | December 21, 2026**
 
 | Page | Source of truth |
 |---|---|
 | [Downloads](https://flatclaw.org/downloads/) | [Site constants](lib/site.ts) identify the public repository and site tag. [Download helpers](lib/downloads.ts) build links from the corresponding product release, not necessarily the newest tag. |
-| [FlatCode](https://flatclaw.org/flatcode/#download) | [VSIX manifest](data/flatcode.json): 7.9.5 remains on v0.4.11. Keep its download links, checksums and VS Code requirements tied to that tag. The [PyCharm manifest](data/flatcode-pycharm.json) is separate. |
-| [FlatCoworker](https://flatclaw.org/flatcoworker/) | [Native 0.3.4 preview](../flatcoworker/README.md): source only, no public installers. The build guide covers Poppler for local PDF text extraction. |
-| [FlatClaw Gateway](https://flatclaw.org/gateway/) | [Portal v0.4.12 setup and migration](../portal/README.md#flatclaw-gateway) and [service capabilities](../mcp/public/README.md). FlatCrates set shared file and service access per member. Google Workspace is off by default and requires tenant web OAuth setup and individual authorization in the Portal. |
+| [FlatCode](https://flatclaw.org/flatcode/#download) | Generate the [VSIX manifest](data/flatcode.json) for 7.9.6 before exporting the site. The package links, `SHA256SUMS` and VS Code requirements follow the manifest’s release tag. The [PyCharm manifest](data/flatcode-pycharm.json) is separate. |
+| [FlatCoworker](https://flatclaw.org/flatcoworker/) | [Native 0.3.5 preview](../flatcoworker/README.md#build-from-source): source only, no public installers. The single GitHub source ZIP includes the complete tagged tree needed to build on Windows x64/ARM64, macOS ARM64/Intel and Linux x64. |
+| [FlatClaw Gateway](https://flatclaw.org/gateway/) | [Portal setup and migration](../portal/README.md#flatclaw-gateway) and [service capabilities](../mcp/public/README.md). Browser chat uses the signed-in Portal session. Installed apps use individual device keys. FlatCrates set shared file and service access per member. |
 
 The [FlatCode release script](../flatcode/build/release.py) prepares eligible VSIX files, `SHA256SUMS` and the website manifest. It does not upload packages. Check that every asset on the tagged public release matches the manifest before publishing links. Do not advertise a platform just because a build script supports it.
 

@@ -4,10 +4,10 @@ import { useState } from "react";
 
 const workspaces = [
   {
-    label: "Personal",
+    label: "Local project",
     files: ["My invoice", "My receipt"],
     caption: "Was delivery charged twice?",
-    detail: "Personal doesn’t share these files with a team. The model can still receive attachments and the results of file requests you approve.",
+    detail: "A local folder doesn’t sync to the team. The model can still receive attachments and the results of file requests you approve.",
     prompt: "Compare the delivery lines. Which amount should I ask the supplier to check?",
   },
   {

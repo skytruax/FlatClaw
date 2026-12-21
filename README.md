@@ -28,7 +28,7 @@
 |---|---|
 | **Portal 0.4.13 and FlatClaw Gateway** | [Upgrade the control service](portal/README.md#upgrade-and-migration), check [member permissions](portal/README.md#flatcrate-permissions) and review [service setup](portal/README.md#service-setup) and [built-in tools](portal/README.md#built-in-tools). |
 | **FlatCoworker 0.3.5** | [Build the native desktop preview from source](flatcoworker/README.md#build-from-source). Unsigned installers remain private. |
-| **FlatCode 7.9.6** | See the [VS Code guide](flatcode/README.md). Check the [VSIX version and SHA-256](https://flatclaw.org/flatcode/#download) before installing. Use VS Code 1.105.1 or later. |
+| **FlatCode for VS Code** | 7.9.6 preview on Linux x64, 7.9.5 on other listed platforms. See the [VS Code guide](flatcode/README.md). Check the [VSIX version and SHA-256](https://flatclaw.org/flatcode/#download) before installing. Use VS Code 1.105.1 or later. |
 
 **First use:** start with a non-sensitive project and a read-only task. Check the model provider and workspace before sending files. Direct connections use the provider's own credentials, terms and billing, outside Gateway policies. Never paste a key into chat or disable operating system protections to run a preview.
 

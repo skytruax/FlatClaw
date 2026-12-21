@@ -6,10 +6,10 @@ const milestones = [
     version: `${SITE_VERSION} · ${SITE_RELEASE_DATE}`,
     status: "Current",
     points: [
-      `FlatCoworker ${nativeDesktop.version} is a source-only native preview. With a Tools model, approve file listings and reads in chat, including PDF text with Poppler.`,
-      "Create or open a local project alongside a team FlatCrate without syncing files. Administrators set shared file access and each service separately for every member.",
-      "Google Workspace is off by default. After tenant web OAuth setup, members authorize their own accounts in the Portal. Managed writes need Portal approval first.",
-      `FlatCode ${extension.version} for VS Code remains available from ${extension.release}. Both apps can switch assigned models in the same conversation.`,
+      `FlatCoworker ${nativeDesktop.version} is a source-only preview for Windows x64 and ARM64, Apple silicon and Intel Macs, and Linux x64. Queue follow-ups, review local edits and save new team documents with write access.`,
+      "Gateway members can chat in the Portal without a device key. Browser-local files stay separate from server workspaces. Each FlatCrate sets file and service permissions per member.",
+      "Browser chat and FlatCoworker can create PDFs, run isolated calculations and manage scheduled tasks. Eligible lookups can run automatically. Changes to the six managed services still need Portal approval.",
+      `FlatCode ${extension.version} for VS Code previews optional follow-ups for unfinished to-dos on Linux x64. Download the VSIX for your system and compare its SHA-256 checksum before installation.`,
     ],
   },
   {
@@ -56,8 +56,8 @@ export function Roadmap() {
       </ol>
       <details className="mt-6 border-t border-slate-300 pt-5 text-sm leading-relaxed text-slate-600">
         <summary className="cursor-pointer font-semibold text-sky-800">Earlier releases</summary>
-        <p className="mt-3"><a className="text-sky-800 underline" href={`${GITHUB_URL}/releases/tag/v0.4.10`}>v0.4.10</a> included a separate source evaluation of Kilo Desktop.</p>
-        <p className="mt-2"><a className="text-sky-800 underline" href={`${GITHUB_URL}/releases/tag/v0.4.9`}>v0.4.9</a> included the historical unsigned FlatCoworker 0.2.0 ZIPs and standalone FlatCode preview. Neither release included the current Gateway API.</p>
+        <p className="mt-3"><a className="text-sky-800 underline" href={`${GITHUB_URL}/releases/tag/v0.4.11`}>v0.4.11</a> introduced managed Gateway access for desktop and VS Code.</p>
+        <p className="mt-2"><a className="text-sky-800 underline" href={`${GITHUB_URL}/releases/tag/v0.4.10`}>v0.4.10</a> included a separate source evaluation of Kilo Desktop.</p>
       </details>
     </>
   );

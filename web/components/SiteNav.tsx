@@ -11,7 +11,6 @@ const links = [
   { href: "/flatcode", label: "FlatCode" },
   { href: "/flatcoworker", label: "FlatCoworker" },
   { href: "/gateway", label: "Gateway" },
-  { href: "/downloads", label: "Downloads" },
   { href: "/use-cases", label: "Use Cases" },
   { href: "/services", label: "Services" },
   { href: "/#roadmap", label: "Roadmap" },
@@ -37,7 +36,7 @@ export function SiteNav() {
 
   return (
     <header className="sticky top-0 z-50 bg-[hsl(var(--brand-primary))] text-[hsl(var(--brand-accent-fg))] shadow-md">
-      <div className="mx-auto max-w-7xl px-5 h-[72px] flex items-center gap-4">
+      <div className="mx-auto max-w-7xl px-5 h-[72px] flex items-center gap-2 sm:gap-4">
         <Link
           href="/"
           className="flex items-center gap-2.5 shrink-0"
@@ -49,7 +48,7 @@ export function SiteNav() {
             width={187}
             height={56}
             preload
-            className="h-12 w-auto"
+            className="h-9 w-auto sm:h-12"
           />
         </Link>
 
@@ -81,6 +80,14 @@ export function SiteNav() {
           </a>
         </nav>
 
+        <Link
+          href="/downloads"
+          onClick={() => setOpen(false)}
+          className="ml-auto rounded-md bg-white px-3 py-2 text-sm font-semibold text-sky-950 hover:bg-sky-100 xl:ml-0"
+        >
+          Downloads
+        </Link>
+
         {/* Hamburger — shown below xl */}
         <button
           type="button"
@@ -88,7 +95,7 @@ export function SiteNav() {
           aria-expanded={open}
           aria-controls="mobile-nav"
           onClick={() => setOpen((o) => !o)}
-          className="xl:hidden ml-auto inline-flex items-center justify-center rounded p-2 hover:bg-[hsl(var(--brand-accent))/0.18] transition"
+          className="xl:hidden inline-flex items-center justify-center rounded p-2 hover:bg-[hsl(var(--brand-accent))/0.18] transition"
         >
           {open ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
         </button>
