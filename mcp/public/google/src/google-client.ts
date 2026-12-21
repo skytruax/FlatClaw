@@ -1,13 +1,10 @@
 /**
- * GoogleApiClient — single REST surface for the Google MCP.
+ * Per-invocation credential bridge and approval-gated Google REST operations.
  *
  * Each call goes straight to the relevant Google REST API
  * (gmail.googleapis.com, www.googleapis.com/drive/v3, etc) using a
  * fresh access token from the FlatClaw portal's cap-token bridge at
  * `${PORTAL_BASE_URL}/api/internal/oauth/google/token`.
- *
- * No CLI. No `gog` binary. The deployed install does not need anything
- * Google-related on the host beyond Node + this MCP.
  *
  * Share one token promise within a tool invocation only. The next call
  * must recheck the bridge even if a previous token is unexpired.
@@ -47,6 +44,7 @@ interface BridgeResponse {
 interface CachedToken {
   accessToken: string;
   identity: string | null;
+  scope: string | null;
 }
 
 export class GoogleApiError extends Error {
@@ -108,6 +106,12 @@ export class GoogleApiClient {
     return (await this.getToken()).identity;
   }
 
+  async workspaceGrant() {
+    const { accessToken, identity, scope } = await this.getToken();
+    if (!identity || !scope) throw new GoogleApiError("Reconnect Google Workspace in the Portal.");
+    return { accessToken, identity, scope };
+  }
+
   private getToken() {
     const ctx = this.invocation.getStore();
     return ctx ? ctx.token ??= this.fetchToken() : this.fetchToken();
@@ -129,6 +133,7 @@ export class GoogleApiClient {
     return {
       accessToken: body.access_token,
       identity: body.identity ?? null,
+      scope: body.scope ?? null,
     };
   }
 

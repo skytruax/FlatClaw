@@ -1,7 +1,10 @@
 {
   "name": "google-mcp-server",
   "version": "0.1.0",
-  "description": "FlatClaw per-user Workspace MCP for Gmail, Drive, Calendar, Docs, Sheets, Slides, Forms, People, Chat and Tasks. Portal OAuth, fixed Google REST paths and human-approved writes.",
+  "description": "Google Workspace MCP with Portal-managed account access and approval-gated writes.",
+  "flatclaw": {
+    "env": { "FLATCLAW_GOOGLE_WORKSPACE_PYTHON": "/opt/flatclaw/workspace-mcp/bin/python" }
+  },
   "main": "build/index.js",
   "type": "module",
   "bin": {

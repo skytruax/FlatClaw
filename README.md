@@ -20,15 +20,15 @@
 
 **FlatClaw is an open-source Private AI Platform.** Run the Portal, OpenClaw agents and inference in your own cloud account or on your own hardware. Give people access to models, tools and shared files from the browser, VS Code or a native desktop app. You choose which services can receive data, including whether to use hosted inference.
 
-## v0.4.11 release scope
+## v0.4.12 release scope
 
-**December 20, 2026.** This release brings the managed Gateway preview to the public Portal source. Choose a client below. Both can also connect directly to a provider without FlatClaw Gateway.
+**December 21, 2026.** Two members of the same FlatCrate can now have different permissions. One can upload shared files while the other can only read them. Access to each connected service is a separate choice for each person.
 
 | Component | Get started |
 |---|---|
-| **FlatCode 7.9.5** | [Download the VSIX and check its SHA-256](https://flatclaw.org/flatcode/#download). Requires VS Code 1.105.1 or later. Choose the listed build for your system and processor. |
-| **FlatCoworker 0.3.3** | [Build the native app from source](flatcoworker/README.md). No new installers: signing is unavailable for this release. The unsigned v0.4.9 ZIPs are historical builds of 0.2.0. |
-| **FlatClaw Gateway** | [Connect an app](portal/README.md#flatclaw-gateway) or [upgrade the control service](portal/README.md#upgrade-and-migration). Use the v0.4.11 Portal for the preview, not an older public server. |
+| **FlatClaw Gateway** | [Upgrade the Portal and connectors](portal/README.md#upgrade-and-migration), review [member permissions](portal/README.md#flatcrate-permissions) and set up [Google Workspace sign-in](portal/README.md#google-workspace). |
+| **FlatCoworker 0.3.4** | [Build the native desktop preview from source](flatcoworker/README.md#build-from-source). No new installers. The unsigned v0.4.9 ZIPs are historical builds of 0.2.0. |
+| **FlatCode 7.9.5** | [Download the VSIX and check its SHA-256](https://flatclaw.org/flatcode/#download). The packages remain on [v0.4.11](https://github.com/skytruax/FlatClaw/releases/tag/v0.4.11). No new extension is required. Use VS Code 1.105.1 or later. |
 
 **First use:** start with a non-sensitive project and a read-only task. Check the model provider and workspace before sending files. Direct connections use the provider's own credentials, terms and billing, outside Gateway policies. Never paste a key into chat or disable operating system protections to run a preview.
 
@@ -38,7 +38,7 @@ FlatClaw Gateway is the **Portal API for managed apps**, not a model, a separate
 
 1. **Connect accounts once.** Sign in to your organization's Portal and open **Your apps and teams** (`/me/flatcrates`). Authorize the services you need under **Personal connections**. Both managed apps use your own account wherever allowed. There is no local MCP setup.
 2. **Create one device key per installation.** Choose **Device keys > New key**. Use the Portal's HTTPS origin and the key shown once in the app's connection form. Revoke a lost key in the Portal to block its next request. Disconnecting a service instead affects both apps and every team using that connection.
-3. **Choose Personal or a FlatCrate.** A FlatCrate is a team workspace with shared files and its own service permissions. Members share uploads, not chats or credentials. It does not isolate local files or limit a connected account to records about that team. Use provider-side access controls too.
+3. **Choose Personal or a FlatCrate.** Check your permissions under **My FlatCrates**. Members share uploads, not chats or credentials. A team does not isolate local files or limit a connected account to records about that team. Use provider-side access controls too.
 4. **Check the starting model.** An administrator assigns models and stars one default per person. Switch among allowed models in the same project and chat. The next request may send earlier context, attachments and tool results to the new provider. To avoid carrying over the conversation, start a new chat and check project memory and attachments. There is no automatic provider failover.
 
 The [service guide](mcp/public/README.md) covers Google Workspace, Jira and Confluence Cloud, Slack, Fireflies, Figma and the separate Figma Canvas pairing. Supported changes through those connections require review in **Approvals**. Mailbox, cPanel and custom connectors can act directly. Check which tools are enabled before allowing access.
@@ -51,7 +51,7 @@ FlatCode reads and changes project files, runs commands and tests, and shows cha
 
 ![FlatCode in VS Code: at the left the agent explains what it did and shows the passing tests, at the right the changed files as a comparison](./web/public/flatcode/work.webp)
 
-In VS Code, open **Extensions > Install from VSIX...** and select the [7.9.5 package](https://flatclaw.org/flatcode/#download) for your platform. Open FlatCode and choose **Connect to FlatClaw** or **Use my own provider**. For a managed project, switch teams from **FlatClaw Gateway** in the status bar. Save your work first: changing workspaces reloads the window, not the local project files.
+In VS Code, open **Extensions > Install from VSIX...** and select the package for your platform. Open FlatCode and choose **Connect to FlatClaw** or **Use my own provider**. For a managed project, switch teams from **FlatClaw Gateway** in the status bar. Save your work first: changing workspaces reloads the window, not the local project files.
 
 | | |
 |---|---|
@@ -64,9 +64,9 @@ FlatCode is a preview built from [Kilo Code](https://github.com/Kilo-Org/kilocod
 
 ## FlatCoworker: shared files and company tools
 
-The [native desktop preview](flatcoworker/README.md) works with documents and projects without a terminal. Open a local folder to edit files offline. Choose **Use another provider** for direct chat, or **FlatClaw Gateway** for assigned models, shared workspaces and company tools. Managed sessions stay in memory by workspace during the connection. Select which files to attach to a question. Uploading to a team shares the file even if you never attach it.
+In the [native desktop preview](flatcoworker/README.md), choose **New** to name a local project and pick its parent folder, or **Open** to use an existing folder. You can edit offline, connect directly to a provider or work on a local project alongside a Gateway workspace. Opening or saving a local file does not upload it to the team.
 
-![FlatCoworker with a team workspace and example files](web/public/flatcoworker/flatcrates.webp)
+With a tool-capable model, ask in normal chat, for example, *Which deadlines in the team PDF are missing from my local notes?* Review each folder listing and file read before sending the results to the model. No attachment is needed. [PDF text extraction](flatcoworker/README.md#build-from-source) requires Poppler's `pdftotext` installed on **your computer**. It does not perform OCR. For a model without tools, attach a supported file or paste an excerpt.
 
 ### FlatCoworker Eval
 
@@ -121,7 +121,7 @@ The [control image](infra/control/README.md) bundles the Portal, OpenClaw **2026
 
 The Portal owns SQLite records for users, credentials, settings, managed access and audit. The Linux control service stores this state and workspace files on a persistent volume. OpenClaw owns browser transcripts, scheduled jobs and per-agent memory. For private inference, SGLang can fetch the model at boot from the internal `weights-server` backed by a tenant-local volume.
 
-**Existing operators:** stop writes and back up the control volume and matching secrets before deploying. Portal startup applies migrations `0011` through `0013` for managed access, FlatCrates and policy. Review existing grants and OAuth scopes before issuing keys. See [upgrade and migration](portal/README.md#upgrade-and-migration).
+**Existing operators:** stop writes and back up the control volume and matching secrets before deploying. Migration `0014` preserves each existing member's upload rights and prior team service grants. New members added in the Portal start with **Read only** shared files and all services **Off**. [Review grants after upgrading](portal/README.md#upgrade-and-migration).
 
 ---
 
@@ -195,7 +195,7 @@ OpenClaw uses the agent's native `tools.deny` to filter the roster before the mo
 1. **Cross-user isolation (always on).** The portal computes per-agent deny-globs so each agent only ever sees its own per-user MCP servers; another user's `google-…__*` / `jira-…__*` tools are stripped from the roster before the model sees them.
 2. **Per-user Tool Access (admin).** In **Admin > Users > Tool access**, an administrator can restrict built-in and connected MCP tools. Unchecking a tool adds it to that agent's deny list. FlatCrate service modes are configured separately.
 
-**Managed apps** have additional Gateway checks at discovery and use. The selected FlatCrate grants service operations, not a new provider identity. A local prompt is not a server approval. See [service capabilities and exceptions](mcp/public/README.md).
+**Managed apps** have additional Gateway checks at discovery and use. The Gateway applies the member's grants in the selected FlatCrate, not the combined permissions of all their teams. A local prompt is not a server approval. See [service capabilities and exceptions](mcp/public/README.md).
 
 **Shared mode vs. per-user mode.** By default all OpenClaw agents share an OS account. A shell command can reach other users' files. Use shared mode only for mutually trusted users. For OS separation, [migrate to per-user gateways](portal/README.md#upgrade-and-migration) and verify that they actually run as distinct Unix users. FlatCrates are not OS sandboxes.
 
@@ -230,7 +230,7 @@ It is the SGLang base plus a single `entrypoint.sh` layer, built registry-to-reg
 
 ## Verification
 
-For v0.4.11, follow the [Portal checks](portal/README.md#local-development), [FlatCode instructions](flatcode/README.md) and [native desktop guide](flatcoworker/README.md). Use disposable test accounts, synthetic data and a non-production Portal. Check the default model, switching, read-only restrictions, approval denial, membership changes and device revocation. A local fixture is not evidence of live provider or cross-platform support.
+For v0.4.12, follow the [Portal checks](portal/README.md#local-development), [FlatCode instructions](flatcode/README.md#build-it-yourself) and [native desktop guide](flatcoworker/README.md). Use disposable accounts and synthetic files. Try two members with different file and service grants in one team. Check a refused upload, a declined file read, a denied service change and loss of access after removal or key revocation. A local fixture is not evidence of live provider or cross-platform support.
 
 ### Historical checks
 
@@ -306,11 +306,15 @@ These notes describe the indicated versions only, not the current release.
 - **Four model classes, and a build for each.** Small, mid, flagship and frontier, as the Managed Service Subscription has them. The builds page carries a machine to buy and a cloud node for each class, hardware prices with the date they were read, and estimates at the on-demand list prices of Azure and AWS read from the providers' own price lists.
 - **Amazon Ergo is the frontier model.** It replaces GLM-5.2. Its weights as released are 626 GB, so the frontier footprint is eight H200-class or B200-class GPUs.
 
-### v0.4.11 (this release)
+### v0.4.12 (this release)
+
+- The Portal adds [per-member permissions](portal/README.md#flatcrate-permissions) and [Google Workspace setup](portal/README.md#google-workspace). Selected Google reads use [workspace-mcp 2.10.2](mcp/public/README.md#google-workspace-reader). The [desktop source preview](#flatcoworker-shared-files-and-company-tools) adds local projects alongside teams and approved file reads in chat.
+
+### v0.4.11 (Gateway preview)
 
 - **FlatClaw Gateway preview.** The public Portal now includes managed app access, named models, a per-user default and reasoning policy, device keys, shared usage limits, FlatCrate workspaces and server-side approval checks. [Upgrade instructions](portal/README.md#upgrade-and-migration).
 - **Personal connections.** Members connect once for both apps. Google Workspace and Atlassian Cloud gain more operations. Slack, Fireflies, Figma and the separately paired Canvas plugin have different authorization and tool requirements. [Service guide](mcp/public/README.md).
-- **FlatCode 7.9.5** brings team selection and local code indexing to the [VS Code preview](https://flatclaw.org/flatcode/#download). **FlatCoworker 0.3.3** is the [native source preview](flatcoworker/README.md), not a new installer release.
+- **FlatCode 7.9.5** brought team selection and local code indexing to the VS Code preview. FlatCoworker 0.3.3 shipped as source only.
 
 ### v0.4.10 (source-only evaluation)
 

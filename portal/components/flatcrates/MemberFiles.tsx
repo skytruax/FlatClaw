@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Download, FolderClosed, RefreshCw } from "lucide-react";
+import { ChevronRight, Download, FolderClosed, RefreshCw } from "lucide-react";
 import { ErrorMessage } from "@/components/flatcode/GatewayUI";
+import { AccessBadge } from "./AccessBadge";
 
 interface Entry {
   path: string;
@@ -18,7 +19,7 @@ async function filesRequest(url: string, init: RequestInit) {
   return data;
 }
 
-export default function MemberFiles({ id, name }: { id: string; name: string }) {
+export default function MemberFiles({ id, name, access }: { id: string; name: string; access: "read" | "write" }) {
   const [open, setOpen] = useState(false);
   const [path, setPath] = useState("");
   const [files, setFiles] = useState<Entry[]>();
@@ -47,6 +48,7 @@ export default function MemberFiles({ id, name }: { id: string; name: string }) 
 
   async function upload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (access !== "write") return;
     const form = event.currentTarget;
     const file = new FormData(form).get("file");
     if (!(file instanceof File) || !file.name) return;
@@ -67,9 +69,13 @@ export default function MemberFiles({ id, name }: { id: string; name: string }) 
   }
 
   return (
-    <details className="border-t border-[hsl(var(--fc-bg-tertiary))] pt-3 text-sm"
+    <details className="group border-t border-[hsl(var(--fc-bg-tertiary))] pt-3 text-sm"
       onToggle={event => { setOpen(event.currentTarget.open); browse(path); }}>
-      <summary className="cursor-pointer font-medium" aria-label={`Shared files in ${name}`}>Shared files</summary>
+      <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2 font-medium"
+        aria-label={`Shared files in ${name}`} aria-describedby={`${id}-file-access`}>
+        <span className="flex items-center gap-1"><ChevronRight size={16} aria-hidden className="group-open:rotate-90" />Shared files</span>
+        <span id={`${id}-file-access`}><AccessBadge mode={access} /></span>
+      </summary>
       {open && <fieldset disabled={uploading} className="mt-3 min-w-0 space-y-3">
         <div className="flex items-center gap-2">
           {path && <button type="button" className="fc-btn fc-btn-sm fc-btn-secondary"
@@ -91,7 +97,7 @@ export default function MemberFiles({ id, name }: { id: string; name: string }) 
               </a>}
           </li>)}
         </ul> : <p>This folder is empty.</p>)}
-        {files && <form key={path} onSubmit={upload} className="space-y-2">
+        {access === "write" && files && <form key={path} onSubmit={upload} className="space-y-2">
           <label className="block text-xs">Uploads are shared with everyone in this FlatCrate. Up to 50 MB per file.
             <input type="file" required name="file" className="fc-input mt-2" />
           </label>

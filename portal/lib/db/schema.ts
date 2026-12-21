@@ -3,6 +3,7 @@ import {
   sqliteTable,
   text,
   integer,
+  foreignKey,
   primaryKey,
   index,
   unique,
@@ -494,13 +495,18 @@ export const flatCrates = sqliteTable("flat_crates", {
 export const flatCrateMembers = sqliteTable("flat_crate_members", {
   crateId: text("crate_id").notNull().references(() => flatCrates.id, { onDelete: "cascade" }),
   userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  files: text("files", { enum: ["read", "write"] }).notNull().default("read"),
 }, t => [primaryKey({ columns: [t.crateId, t.userId] }), index("flat_crate_user").on(t.userId)]);
 
-export const flatCrateServices = sqliteTable("flat_crate_services", {
-  crateId: text("crate_id").notNull().references(() => flatCrates.id, { onDelete: "cascade" }),
+export const flatCrateServices = sqliteTable("flat_crate_member_services", {
+  crateId: text("crate_id").notNull(),
+  userId: text("user_id").notNull(),
   service: text("service").notNull(),
   mode: text("mode", { enum: ["read", "write"] }).notNull(),
-}, t => [primaryKey({ columns: [t.crateId, t.service] })]);
+}, t => [
+  primaryKey({ columns: [t.crateId, t.userId, t.service] }),
+  foreignKey({ columns: [t.crateId, t.userId], foreignColumns: [flatCrateMembers.crateId, flatCrateMembers.userId] }).onDelete("cascade"),
+]);
 
 export const flatcodeApprovals = sqliteTable("flatcode_approvals", {
   crateId: text("crate_id").references(() => flatCrates.id),

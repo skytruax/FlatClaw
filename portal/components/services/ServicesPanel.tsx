@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import Switch from "./Switch";
 
 /**
@@ -59,6 +61,21 @@ interface ServiceDescriptor {
 
 type ServiceList = { ok: true; isAdmin: boolean; services: ServiceDescriptor[] } | { error: string };
 
+// Only display local copy, never provider error text, URLs or credentials.
+function googleSignInHelp(reason: string | null) {
+  switch (reason) {
+    case "denied": return "Google access was declined. Start again if you want to connect.";
+    case "permissions": return "Some required Google permissions were missing. Review and allow all requested permissions to connect.";
+    case "offline": return "Google did not grant offline access. Remove this app from your Google Account connections and sign in again.";
+    case "identity": return "Google could not verify your email. Sign in with a verified Google account.";
+    case "expired": return "The Google sign-in expired. Start again in the same browser with cookies enabled.";
+    case "changed": return "Your connection or team access changed during sign-in. Reload and check your FlatCrate access.";
+    case "policy": return "Your organization restricted this Google app. Ask your Workspace administrator to review access.";
+    case "setup": return "Ask your administrator to check the Google Web client, redirect URI, audience and enabled APIs.";
+    default: return "Could not finish Google sign-in. Retry, or ask your administrator to check the OAuth app and client secret.";
+  }
+}
+
 async function loadServices(endpoint: string, signal?: AbortSignal): Promise<ServiceList> {
   const res = await fetch(endpoint, { cache: "no-store", signal, redirect: "error" });
   return res.json();
@@ -66,6 +83,7 @@ async function loadServices(endpoint: string, signal?: AbortSignal): Promise<Ser
 
 export default function ServicesPanel({ userId, memberTeams }: { userId: string; memberTeams?: Record<string, string[]> }) {
   const member = memberTeams !== undefined;
+  const query = useSearchParams();
   const endpoint = `/api/portal/users/${encodeURIComponent(userId)}/services${member ? "?member=1" : ""}`;
   const [data, setData] = useState<ServiceList | null>(null);
   const failed = () => setData({ error: "Could not reach the Portal. Reload to try again." });
@@ -94,18 +112,27 @@ export default function ServicesPanel({ userId, memberTeams }: { userId: string;
     );
   }
   const services = data.services.filter((s) => !memberTeams || Object.hasOwn(memberTeams, s.service));
-  if (services.length === 0) {
-    return (
-      <div className="text-xs text-[hsl(var(--fc-fg-muted))]">
-        {member ? "Your administrator manages these connections. No sign-in is available here." : "No services are available here."}
-      </div>
-    );
-  }
+  const googleMissing = !services.some(s => s.service === "google");
 
   return (
     <div className="space-y-3">
-      {member && <p className="text-xs font-semibold text-[hsl(var(--fc-fg-secondary))]" role="status">
-        {services.filter(s => s.status.connected && s.tenantEnabled).length} of {services.length} services connected
+      {query.get("oauth_error") === "google" && <p className="fc-card p-3 text-xs text-red-700" role="alert">
+        {googleSignInHelp(query.get("oauth_reason"))}
+      </p>}
+      {query.get("oauth_saved") === "google" && <p className="fc-card p-3 text-xs" role="status">
+        Google authorization saved. An administrator must check the tenant switch and your agent setup before tools are available.
+      </p>}
+      {googleMissing && memberTeams?.google && <p className="fc-card p-3 text-xs">
+        Google sign-in is unavailable. Ask your administrator to check service visibility and your FlatCrate access.
+      </p>}
+      {googleMissing && data.isAdmin && !member && <Link className="text-xs underline" href="/admin/settings/oauth-apps#oauth-google">
+        Check Google Workspace visibility and OAuth setup
+      </Link>}
+      {!services.length && !memberTeams?.google && <p className="text-xs text-[hsl(var(--fc-fg-muted))]">
+        {member ? "Your administrator manages these connections. No sign-in is available here." : "No services are available here."}
+      </p>}
+      {member && !!services.length && <p className="text-xs font-semibold text-[hsl(var(--fc-fg-secondary))]" role="status">
+        {services.filter(s => s.status.connected && s.tenantEnabled && !s.status.meta?.reconnectRequired).length} of {services.length} services connected
       </p>}
       {services.map((s) => (
         <ServiceCard
@@ -144,6 +171,7 @@ function ServiceCard({
   const usingBrowser = descriptor.auth.kind === "oauth" || descriptor.status.meta?.auth === "oauth";
   const connected = descriptor.status.connected;
   const unavailable = !descriptor.tenantEnabled && (!isAdmin || descriptor.crateOnly);
+  const google = descriptor.service === "google";
 
   const submitConnect = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -251,6 +279,18 @@ function ServiceCard({
             <summary className="cursor-pointer">What this connection can do</summary>
             <p className="mt-1 leading-relaxed">{descriptor.description}</p>
           </details> : <p className="text-xs text-[hsl(var(--fc-fg-muted))] mt-0.5">{descriptor.description}</p>}
+          {google && <div className="mt-2 space-y-1 text-xs leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
+            {isAdmin && <Link className="underline" href="/admin/settings/oauth-apps#oauth-google">Google OAuth setup and callback</Link>}
+            {!browser?.appConfigured && <p>{isAdmin ? "Check the Google Web client and redirect URI."
+              : "Ask your administrator to configure Google Workspace in OAuth apps."}</p>}
+            {!descriptor.tenantEnabled && <p>{isAdmin ? "The tenant switch is off. Members cannot sign in."
+              : "Ask your administrator to turn on Google Workspace for this Portal."}</p>}
+            {!descriptor.ownerOnly && !unavailable && browser?.appConfigured && <p>
+              {descriptor.status.meta?.reconnectRequired ? "Reconnect to grant the current permissions. " : ""}
+              {connected ? "Signing in again replaces the Google account for all your teams."
+                : "Choose your Google account and review all requested permissions. Portal uses offline access for your approved tools across teams."}
+            </p>}
+          </div>}
           {descriptor.status.connected ? (
             <div className="text-xs mt-1.5">
               <span
@@ -271,7 +311,7 @@ function ServiceCard({
                   as <span className="font-mono">{descriptor.status.identity}</span>
                 </span>
               )}
-              {credentialsSavedNotProvisioned && (
+              {!google && credentialsSavedNotProvisioned && (
                 <div className="text-[10px] text-amber-600 mt-0.5">
                   This service is disabled. Ask an administrator to enable it.
                 </div>
@@ -319,7 +359,7 @@ function ServiceCard({
                   aria-disabled={pending}
                   className="fc-btn fc-btn-sm fc-btn-primary whitespace-normal"
                 >
-                  {connected && usingBrowser ? "Re-authorize" : `Connect with ${browser.providerLabel}`}
+                  {connected && usingBrowser ? google ? "Reconnect with Google" : "Re-authorize" : `Connect with ${browser.providerLabel}`}
                 </a>
               )}
               {!unavailable && descriptor.auth.kind === "form" && (
@@ -338,7 +378,7 @@ function ServiceCard({
                     : descriptor.auth.fields.some((f) => f.type === "secret") ? "Rotate" : "Edit"}
                 </button>
               )}
-              {!unavailable && descriptor.auth.kind === "oauth" && !browser?.appConfigured && (
+              {!google && !unavailable && descriptor.auth.kind === "oauth" && !browser?.appConfigured && (
                 <span className="max-w-48 text-xs text-amber-800 sm:text-right">
                   {isAdmin ? `${descriptor.auth.providerLabel} OAuth app not configured` : `Your administrator needs to enable ${descriptor.auth.providerLabel} sign-in.`}
                 </span>

@@ -18,7 +18,7 @@ test("managed approvals", async (t) => {
   const { db, schema } = await import("@/lib/db/client");
   migrate(db, { migrationsFolder: "./lib/db/migrations" });
   const { flatcodeApprovals: table, users, serviceCredentials, auditLog } = schema;
-  const { deviceUser } = await import("./access");
+  const { deviceUser, scopedUser } = await import("./access");
   const { queueApproval, listManagedApprovals, decideApproval, isManagedApprovalId } = await import("./approvals");
   const { registerManagedMcpService, managedMcpServerName } = await import("@/lib/openclaw/managed-mcp");
   const { gatewayToolName } = await import("@/lib/openclaw/agent-tool-policy");
@@ -231,19 +231,31 @@ test("managed approvals", async (t) => {
     assert.equal(list.resolved[0].confirmationRef, result.confirmationRef);
   });
 
-  await t.test("turning off a FlatCrate service invalidates a pending action", async () => {
+  await t.test("FlatCrate actions require a write grant for requester and reviewer and expire on edits", async () => {
     const { saveCrate } = await import("./crates");
     const id = `crate-${"f".repeat(32)}`;
     db.insert(schema.flatCrates).values({ id, name: "Finance" }).run();
-    db.insert(schema.flatCrateMembers).values({ crateId: id, userId: "owner" }).run();
-    db.insert(schema.flatCrateServices).values({ crateId: id, service, mode: "write" }).run();
+    const owner = { userId: "owner", files: "read" as const, services: [{ id: service, mode: "write" as const }] };
+    const reviewer = { userId: "reviewer", files: "write" as const, services: [{ id: service, mode: "read" as const }] };
+    saveCrate("owner", { name: "Finance", members: [owner, reviewer] }, { id, revision: 1 });
     const before = calls.length;
-    const instruction = await queueApproval({ ...user, crateId: id }, service, tool, envelope);
+    const scoped = scopedUser(user, id)!;
+    const instruction = await queueApproval(scoped, service, tool, { ...envelope, approval: {
+      ...envelope.approval, approverPolicy: { mode: "role", role: "manager" },
+    } });
     const pending = instruction.match(/\((FC-[A-Z0-9]+)\)/)![1];
-    saveCrate("owner", { name: "Finance", members: ["owner"], services: [] }, { id, revision: 1 });
+    assert.equal(listManagedApprovals("reviewer").pending.some(p => p.toolCallId === pending), false);
+    assert.equal(await decideApproval("reviewer", pending, "approved"), null);
+    assert.equal(row(pending).status, "pending");
+    saveCrate("owner", { name: "Finance", members: [
+      { ...owner, services: [] }, { ...reviewer, services: owner.services },
+    ] }, { id, revision: 2 });
     assert.equal(row(pending).sealed, null);
     assert.equal(row(pending).status, "expired");
-    assert.equal(await decideApproval("owner", pending, "approved"), null);
+    assert.equal(await decideApproval("reviewer", pending, "approved"), null);
+    await assert.rejects(queueApproval(scoped, service, tool, envelope), /no longer available/);
+    saveCrate("owner", { name: "Finance", members: [owner] }, { id, revision: 3 });
+    await assert.rejects(queueApproval(scoped, service, tool, envelope), /no longer available/);
     assert.equal(calls.length, before);
   });
 });

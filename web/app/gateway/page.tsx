@@ -10,7 +10,7 @@ import { PolicyDemo } from "./PolicyDemo";
 const title = "FlatClaw Gateway for models and company tools";
 const description = "Connect FlatCoworker and FlatCode to the Portal. Create device keys, authorize accounts, switch models in one chat and manage shared files and tools in FlatCrates.";
 const docs = `${GITHUB_URL}/blob/${SITE_VERSION}`;
-const image = { url: "/gateway/access.webp", width: 2208, height: 1920, alt: "Gateway access settings for a sample user with Amazon Ergo locked to Max reasoning." };
+const image = { url: "/gateway/access.webp", width: 2208, height: 1626, alt: "Gateway settings for a sample user with Amazon Ergo as the starting model." };
 
 export const metadata: Metadata = {
   title,
@@ -23,14 +23,14 @@ export const metadata: Metadata = {
 const controls = [
   { icon: KeyRound, label: "Device keys", body: "Issue a key for each installation. Name it, give it an expiry date and revoke it independently. A revoked key stops working on the next request." },
   { icon: Cpu, label: "Model selection", body: "Assign models to each person and choose a default. For supported models, set a starting reasoning level or lock it." },
-  { icon: Network, label: "Company connections", body: "Set each MCP connection separately for each FlatCrate. Members use their own service accounts, not a shared team login." },
-  { icon: FolderOpen, label: "Shared files", body: "Choose who belongs to each FlatCrate. Members can see files uploaded there, not another member’s personal files or chat sessions." },
+  { icon: Network, label: "Company connections", body: "Set access to each service for each member of a FlatCrate. Members connect their own accounts, not a shared team login." },
+  { icon: FolderOpen, label: "Shared files", body: "Give a member read-only access or let them upload files too. Their service permissions don’t change their file access." },
   { icon: Gauge, label: "Weekly limits", body: "Set a token allowance per person across devices. The Portal counts uncached input and output tokens. A full budget stops new model requests until the Monday UTC reset." },
   { icon: ListChecks, label: "Review and audit", body: "Review a proposed change in the Portal’s Approvals inbox. A pending action hasn’t run. The Portal records the decision and checks access again before dispatch." },
 ];
 
 const services = [
-  ["Google Workspace", "Browser OAuth", "Read Gmail, inspect Drive files or propose a calendar event, email or spreadsheet edit. The administrator must enable the relevant Google APIs. Directory and form responses are read-only."],
+  ["Google Workspace", "Web OAuth · Off by default", "Configure Google APIs and consent. Register a Web application OAuth client with the Portal’s exact redirect URI, save it in OAuth apps, then make Google visible and enable it for the tenant. Grant access per member. Each person selects Connect with Google under Personal connections in the Portal."],
   ["Atlassian Cloud", "Site and API token", "Search Jira issues and Confluence pages or propose a comment or update. Use your account email and a token for one Cloud site. Server, Data Center and tokens requiring a cloud ID are not supported."],
   ["Slack", "Hosted OAuth or user token", "A personal user token permits limited reads, including search. Hosted tools may also propose messages, reactions and list changes. Search can include private conversations visible to your account."],
   ["Fireflies", "Hosted OAuth or API key", "An API key permits limited reads of meetings, transcripts and summaries. Hosted tools may also propose sharing or title changes, subject to meeting permissions and plan."],
@@ -49,7 +49,7 @@ const roadmap = [
 
 const questions = [
   ["Do I need a team to start?", "No. With Gateway enabled and a starting model assigned, you can begin in Personal without connecting any services. For direct model access outside Gateway, use your own provider in either app."],
-  ["What would an administrator set up first?", "Configure inference, provision an agent, enable Gateway access and assign at least one eligible model to the member. Add them to a FlatCrate and set the access level for each service. Use a separate key for each device."],
+  ["What would an administrator set up first?", "Configure inference, provision an agent, enable Gateway access and assign at least one eligible model to the member. In a FlatCrate, select the member and set access to shared files and each service. Use a separate key for each device."],
   ["Can two people use different models on Synthetic?", "Yes. Each person can have a different list and default. Importing a model does not grant access or verify a subscription. Synthetic receives the prompts, attachments and tool results included in requests to its models."],
   ["How does this work with OpenClaw?", "OpenClaw manages the agent’s models and tool permissions. FlatClaw Gateway is part of the Portal. It checks the device and can narrow those permissions, never expand them. A shared OpenClaw runtime does not isolate mutually untrusted users. Those workloads need per-user gateways."],
   ["What if someone loses a laptop?", "Revoke that installation’s key in the Portal. The next managed request is refused. This does not erase downloaded files or local session history, and it does not revoke another device’s key."],
@@ -64,7 +64,7 @@ export default function GatewayPage() {
           <div>
             <p className="flex items-center gap-2 text-sm font-semibold text-sky-200"><Network size={19} aria-hidden="true" />Portal {SITE_VERSION} · Managed access preview</p>
             <h1 className="mt-5 text-5xl font-bold leading-[1.02] tracking-tight sm:text-6xl lg:text-7xl">FlatClaw <span className="text-sky-300">Gateway</span></h1>
-            <p className="mt-5 max-w-xl text-lg leading-relaxed text-slate-100">Connect your accounts once in the Portal. Use them in FlatCoworker or FlatCode wherever your team allows. Administrators choose the models each person can use and the tools available in each FlatCrate.</p>
+            <p className="mt-5 max-w-xl text-lg leading-relaxed text-slate-100">Connect your accounts in the Portal for FlatCoworker or FlatCode. Administrators assign models to each person and set each member’s access to files and services in a FlatCrate.</p>
             <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-4 text-sm font-semibold">
               <a href="#setup" className="inline-flex items-center gap-2 rounded-lg bg-white px-5 py-3 text-sky-950 hover:bg-sky-100">Connect a device <ArrowDown size={16} aria-hidden="true" /></a>
               <a href="#simulator" className="inline-flex items-center gap-2 hover:underline">Try the policy simulator <ArrowRight size={16} aria-hidden="true" /></a>
@@ -73,7 +73,7 @@ export default function GatewayPage() {
           </div>
           <figure className="mx-auto w-full max-w-2xl">
             <Screenshot src={image.url} width={image.width} height={image.height} alt={image.alt} preload caption="Gateway access for one user" />
-            <figcaption className="mt-4 text-sm text-sky-100">Sample Portal settings. Shared folders are file shares, not FlatCrates. Select any screenshot to enlarge it.</figcaption>
+            <figcaption className="mt-4 text-sm text-sky-100">Sample model settings. Manage shared files and services under FlatCrates. Select any screenshot to enlarge it.</figcaption>
           </figure>
         </div>
       </div>
@@ -133,34 +133,21 @@ export default function GatewayPage() {
         </figure>
       </Section>
 
-      <Section id="flatcrates" variant="soft" eyebrow="FlatCrates" title="One team workspace, separate permissions for each service"
-        lede="A FlatCrate brings together team files and tools connected through the Model Context Protocol (MCP). An administrator chooses the members and sets each MCP connection independently inside that FlatCrate.">
+      <Section id="flatcrates" variant="soft" eyebrow="FlatCrates" title="One team workspace, separate permissions for each member"
+        lede="In FlatCrates, select a member to set their shared file access and each Model Context Protocol (MCP) service independently. New members start with read-only files and all services off.">
         <div className="grid items-center gap-9 lg:grid-cols-[1fr_1.3fr] lg:gap-14">
           <div className="space-y-5 leading-relaxed text-slate-600">
             <h3 className="text-xl font-bold text-slate-900">Example: Estimating</h3>
-            <p><strong>Off:</strong> Keep Slack unavailable in this FlatCrate.</p>
-            <p><strong>Read only:</strong> Let members look up a Jira issue but not post a comment.</p>
-            <p><strong>Read and write:</strong> Allow supported changes in Google Workspace. Each member’s account permissions, tool restrictions and required approvals still apply. This setting cannot add write tools to a read-only connector.</p>
+            <p><strong>Read only:</strong> The editor can download the team’s estimates and look up a Jira issue. They can’t upload a new estimate or post a comment.</p>
+            <p><strong>Read and write:</strong> The office member can upload a revised estimate and propose a Jira comment. The comment waits for Portal approval.</p>
+            <p><strong>Off:</strong> Neither member can use Slack in this FlatCrate. A personal connection doesn’t override that setting.</p>
           </div>
-          <figure className="overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-slate-200">
-            <figcaption className="flex flex-wrap items-center justify-between gap-2 bg-slate-800 px-5 py-4 font-semibold text-white">Estimating <span className="text-sm font-normal text-sky-200">Sample team policy</span></figcaption>
-            <dl className="divide-y divide-slate-200 px-5 text-sm">
-              {[
-                ["Google Workspace", "Read and write"], ["Atlassian Cloud", "Read only"],
-                ["Slack", "Off"], ["Fireflies", "Read only"], ["Figma", "Read only"], ["Figma Canvas", "Off"],
-              ].map(([service, mode]) => (
-                <div key={service} className="flex flex-wrap items-center justify-between gap-2 py-3">
-                  <dt className="font-medium">{service}</dt>
-                  <dd className={`rounded px-2 py-1 text-xs font-semibold ${mode === "Off" ? "bg-slate-100 text-slate-600" : mode === "Read only" ? "bg-sky-100 text-sky-900" : "bg-amber-100 text-amber-900"}`}>{mode}</dd>
-                </div>
-              ))}
-            </dl>
-          </figure>
+          <Screenshot src="/gateway/flatcrates.webp" width={2208} height={1758} caption="Edit a member’s permissions" alt="Estimating FlatCrate showing read-only access for the editor and read and write access for the office member." />
         </div>
         <div className="mt-10 grid gap-6 border-t border-slate-200 pt-8 md:grid-cols-2 lg:gap-16">
           <div>
             <h3 className="text-xl font-bold">What the team shares</h3>
-            <p className="mt-2 leading-relaxed text-slate-600">Upload a file to a FlatCrate to share it with current and future members. The service settings above don’t change who can upload files. Opening a local folder does not upload it. Attaching a document to a model request is a separate step.</p>
+            <p className="mt-2 leading-relaxed text-slate-600">Current and future members can read uploaded files. Only members with <strong>Read and write</strong> for shared files can upload. Linking a local project in FlatCoworker doesn’t upload or sync that folder.</p>
           </div>
           <div>
             <h3 className="text-xl font-bold">What stays private</h3>
@@ -181,13 +168,16 @@ export default function GatewayPage() {
         </dl>
         <div className="mt-7 grid gap-6 text-sm leading-relaxed text-slate-700 md:grid-cols-2">
           <p><strong>Review the account scope.</strong> A FlatCrate controls which operations are allowed, not which records the account can see. Restrict access at the provider too. Tool results can become model context.</p>
-          <p><strong>Review each change.</strong> Supported writes for these six services need separate approval in the Portal. A local app prompt is not that approval. Permitted reads can run immediately. Other connectors, including mailbox and company MCP servers, can act directly.</p>
+          <p><strong>Review each change.</strong> Writes to these six services need Portal approval before they run. An app prompt is not that approval. Reads don’t need Portal approval. Other connectors, including mailbox and company MCP servers, can act directly.</p>
         </div>
-        <a href={`${docs}/mcp/public/README.md#managed-service-capabilities`} className="mt-6 inline-flex items-center gap-1 text-sm font-semibold text-sky-800 underline underline-offset-4">Service capabilities and exceptions <ArrowUpRight size={16} aria-hidden="true" /></a>
+        <div className="mt-6 flex flex-wrap gap-x-6 gap-y-3 text-sm font-semibold text-sky-800 underline underline-offset-4">
+          <a href={`${docs}/mcp/public/README.md#managed-service-capabilities`} className="inline-flex items-center gap-1">Service capabilities and exceptions <ArrowUpRight size={16} aria-hidden="true" /></a>
+          <a href={`${docs}/portal/README.md#google-workspace`} className="inline-flex items-center gap-1">Google Workspace setup <ArrowUpRight size={16} aria-hidden="true" /></a>
+        </div>
       </Section>
 
       <Section id="simulator" variant="soft" eyebrow="Interactive example" title="Can I read an issue without changing it?"
-        lede="Try reading a Jira issue and posting a comment with the same FlatCrate settings. Then disconnect the member’s account. This example runs in your browser without contacting a service or changing real permissions.">
+        lede="Try reading a Jira issue and posting a comment with the same member’s permissions. Then disconnect their account. This example runs in your browser without contacting a service or changing real permissions.">
         <PolicyDemo />
         <h3 className="mt-12 text-2xl font-bold tracking-tight">Controls in the Portal</h3>
         <div className="mt-6 grid gap-x-9 gap-y-8 md:grid-cols-2 lg:grid-cols-3">
@@ -205,8 +195,8 @@ export default function GatewayPage() {
         <div className="divide-y divide-white/20 border-y border-white/20">
           {[
             ["Model request", "Selected inference endpoint", "The Portal checks the app assignment, OpenClaw model policy, token allowance and capacity. It streams the answer from the approved provider without starting another agent session. If a private SGLang endpoint is unavailable, the request stops. It does not switch to a hosted provider."],
-            ["Tool request", "Assigned company service", "The Portal checks the selected FlatCrate, service mode and member’s access. For supported changes to the six services above, it holds the proposal until approval and rechecks access before dispatch."],
-            ["File request", "Personal or shared workspace", "The Portal checks workspace membership before listing or retrieving files. Uploads to a FlatCrate are visible to its members. Attaching a file in FlatCoworker adds its content to the model request."],
+            ["Tool request", "Assigned company service", "The Portal checks the member’s service access in the selected FlatCrate. For supported changes to the six services above, it holds the proposal until approval and rechecks access before dispatch."],
+            ["File request", "Personal or shared workspace", "The Portal checks workspace access and requires write permission for team uploads. In FlatCoworker chat, a Tools model can request file listings or reads without attachments. Approved results go to the model, not to teammates."],
           ].map(([route, target, body]) => (
             <div key={route} className="grid gap-3 py-6 lg:grid-cols-[1fr_1.2fr] lg:gap-10">
               <h3 className="flex flex-wrap items-center gap-2 self-start font-semibold"><span className="text-sky-200">{route}</span><ArrowRight size={16} aria-hidden="true" />{target}</h3>

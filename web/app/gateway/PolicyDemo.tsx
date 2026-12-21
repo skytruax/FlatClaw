@@ -15,14 +15,14 @@ const requests = [
     icon: ListChecks, label: "Read a Jira issue", client: "FlatCode", route: "MCP tool",
     question: "What are the acceptance criteria for the sample issue?",
     permission: "Jira reads allowed", enabled: true,
-    blocked: "Jira is off in Estimating. No request goes to Jira.",
+    blocked: "Jira is off for this member in Estimating. No request goes to Jira.",
     result: "The member’s Jira connection can look up the issue. The extension gets the result, not the Jira token.",
   },
   {
     icon: MessageSquare, label: "Post a Jira comment", client: "FlatCode", route: "MCP tool",
     question: "Add a comment asking for the missing rental price.",
     permission: "Jira writes allowed", enabled: true, review: true,
-    blocked: "Posting a comment needs Read and write in Estimating. Read only permits a lookup, not a change.",
+    blocked: "This member needs Read and write for Atlassian Cloud in Estimating. Read only permits a lookup, not a change.",
     result: "Posting requires a separate Portal approval. Review the destination and comment in Approvals. Nothing has been sent to Jira.",
   },
   {
@@ -30,7 +30,7 @@ const requests = [
     question: "Show the files in the Contracts FlatCrate.",
     permission: "Contracts membership", enabled: false,
     blocked: "Membership in Estimating does not include Contracts. The Portal returns no file names or contents.",
-    result: "The user can browse Contracts. Listing a folder does not attach its documents to a model request.",
+    result: "Membership allows browsing. In chat, approving a listing shares file names with the model. Reading a file needs separate approval.",
   },
 ];
 
@@ -89,7 +89,7 @@ export function PolicyDemo() {
               <input type="checkbox" className="size-4 accent-sky-700" checked={active} onChange={event => setActive(event.target.checked)} />Device key active
             </label>
             {isJira ? <label className="grid gap-2">
-              Atlassian Cloud in Estimating
+              Member’s Atlassian access in Estimating
               <select className="rounded-lg border border-slate-300 bg-white p-2" value={jira} onChange={event => setJira(event.target.value)}>
                 <option>Off</option>
                 <option>Read only</option>
@@ -133,7 +133,7 @@ export function PolicyDemo() {
           </ol>
           <div className={`rounded-xl border-l-4 p-4 ${!allowed ? "border-rose-600 bg-rose-50 text-rose-950" : review ? "border-amber-500 bg-amber-50 text-amber-950" : "border-emerald-600 bg-emerald-50 text-emerald-950"}`}>
             <strong className="flex items-center gap-2"><Icon size={19} aria-hidden="true" />{status}</strong>
-            <p className="mt-1.5 text-sm leading-relaxed">{!active ? "The Portal rejects this device before it can reach a model, a tool or a workspace. Other devices keep their own keys." : !permitted ? request.blocked : isJira && !connected ? "Team permission alone is not enough. Connect your own Atlassian account under Personal connections in the Portal." : failedCheck >= 0 ? modelChecks[failedCheck].blocked : request.result}</p>
+            <p className="mt-1.5 text-sm leading-relaxed">{!active ? "The Portal rejects this device before it can reach a model, a tool or a workspace. Other devices keep their own keys." : !permitted ? request.blocked : isJira && !connected ? "A member grant alone is not enough. Connect your own Atlassian account under Personal connections in the Portal." : failedCheck >= 0 ? modelChecks[failedCheck].blocked : request.result}</p>
           </div>
         </div>
       </div>

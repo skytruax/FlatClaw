@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ArrowRight, BookOpen, Download } from "lucide-react";
 import { VsixDownloads } from "@/components/VsixDownloads";
 import { extension, fileSize, nativeDesktop, pycharm } from "@/lib/downloads";
-import { GITHUB_URL, SITE_VERSION } from "@/lib/site";
+import { GITHUB_URL, SITE_RELEASE_DATE, SITE_VERSION } from "@/lib/site";
 
 const title = "FlatCode downloads and FlatCoworker source";
 const description = `Get FlatCode ${extension.version} for VS Code, build FlatCoworker ${nativeDesktop.version} from source or install the separate PyCharm preview. Learn how to connect to FlatClaw Gateway.`;
@@ -22,7 +22,7 @@ const panel = "min-w-0 scroll-mt-24 rounded-2xl bg-white p-5 shadow-sm ring-1 ri
 export default function DownloadsPage() {
   return (
     <div className="mx-auto max-w-6xl px-5 py-10 md:py-14">
-      <p className="text-xs font-semibold uppercase tracking-widest text-sky-800">FlatClaw {SITE_VERSION}</p>
+      <p className="text-xs font-semibold uppercase tracking-widest text-sky-800">FlatClaw {SITE_VERSION} · {SITE_RELEASE_DATE}</p>
       <h1 className="mt-3 text-4xl font-bold tracking-tight md:text-5xl">Downloads and source</h1>
       <p className="mt-3 max-w-3xl text-lg leading-relaxed text-slate-600">Install the VS Code extension or build the native desktop app. Both can use your own model provider or connect to your organization’s FlatClaw Gateway.</p>
       <nav aria-label="Downloads" className="mt-5 flex flex-wrap gap-x-6 gap-y-2 text-sm">
@@ -34,16 +34,16 @@ export default function DownloadsPage() {
       </nav>
       <div className="mt-8 grid gap-6 md:grid-cols-2">
         <section id="flatcode" className={panel}>
-          <p className="text-xs font-semibold uppercase tracking-widest text-sky-800">VS Code extension</p>
+          <p className="text-xs font-semibold uppercase tracking-widest text-sky-800">VS Code extension · {extension.release}</p>
           <h2 className="mt-2 text-2xl font-bold tracking-tight">FlatCode {extension.version}</h2>
           <p className="mt-3 text-sm leading-relaxed">For VS Code {extension.vscode} or newer. Review edits, run tests and opt in to local code indexing.</p>
           <VsixDownloads />
           <p className="mt-5 text-sm leading-relaxed">In VS Code, open the Extensions menu and select <Link className={textLink} href="/flatcode/#install">Install from VSIX</Link>. Choose the file you downloaded.</p>
         </section>
         <section id="flatcoworker" className={panel}>
-          <p className="text-xs font-semibold uppercase tracking-widest text-sky-800">Native desktop · Source only</p>
+          <p className="text-xs font-semibold uppercase tracking-widest text-sky-800">Native desktop preview · Source only</p>
           <h2 className="mt-2 text-2xl font-bold tracking-tight">FlatCoworker {nativeDesktop.version}</h2>
-          <p className="mt-3 text-sm leading-relaxed">Compare files in a personal chat or use your team’s FlatCrates. This release has no desktop installers. Signing and native verification are still pending.</p>
+          <p className="mt-3 text-sm leading-relaxed">Choose a model marked Tools to ask about files in chat. Approve each listing or read. PDF text requires Poppler. This preview has no public desktop installers.</p>
           <div className="mt-5 flex flex-wrap items-center gap-4 text-sm">
             <a className="inline-flex items-center gap-2 rounded-lg bg-sky-800 px-4 py-3 font-semibold text-white hover:bg-sky-900" href={nativeDesktop.readme}><BookOpen size={18} aria-hidden="true" />Build instructions</a>
             <a className={textLink} href={nativeDesktop.source}>Source on GitHub</a>
@@ -65,7 +65,7 @@ export default function DownloadsPage() {
         <section id="gateway" className={`${panel} bg-linear-to-br from-sky-50 to-white`}>
           <p className="text-xs font-semibold uppercase tracking-widest text-sky-800">Managed access · Portal</p>
           <h2 className="mt-2 text-xl font-bold">Connect to FlatClaw Gateway</h2>
-          <p className="mt-3 text-sm leading-relaxed">Gateway is part of the Portal, not another app to install. Once your administrator enables access, open FlatCrates in the Portal to connect your accounts and create one device key per installation.</p>
+          <p className="mt-3 text-sm leading-relaxed">Gateway is part of the Portal, not another app to install. Once your administrator enables access, open <strong>Your apps and teams</strong> in the Portal to connect your accounts and create one device key per installation.</p>
           <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm">
             <Link className={textLink} href="/gateway/#setup">Device sign-in</Link>
             <a className={textLink} href={`${GITHUB_URL}/blob/${SITE_VERSION}/portal/README.md#flatclaw-gateway`}>Administrator guide</a>

@@ -26,6 +26,9 @@ pub struct Workspace {
     pub undo: Option<Value>,
     pub history: Vec<Value>,
     pub managed: ManagedSessions,
+    // Local selections are capabilities, not server-side workspace paths. Never
+    // import them from personal history or forward them to the Gateway.
+    linked: HashMap<String, Folder>,
     projects: HashMap<PathBuf, Project>,
     pub turn: Option<Turn>,
 }
@@ -73,6 +76,42 @@ fn save_copy(path: &Path, data: &[u8]) -> Reply {
     Ok(json!(true))
 }
 
+fn read_file(folder: &Folder, path: &str) -> Reply {
+    if crate::document::is_pdf(path) {
+        return Ok(json!({"path":path,"text":folder.read_pdf(path)?,"readOnly":true}));
+    }
+    folder.read(path)
+}
+
+async fn pick_project(name: &Value) -> Result<Option<Folder>, String> {
+    let new_name = if name.is_null() {
+        None
+    } else {
+        Some(string(name)?.to_owned())
+    };
+    let title = if new_name.is_some() {
+        "Choose a parent folder"
+    } else {
+        "Choose a project folder"
+    };
+    let Some(handle) = rfd::AsyncFileDialog::new()
+        .set_title(title)
+        .pick_folder()
+        .await
+    else {
+        return Ok(None);
+    };
+    blocking(move || {
+        let selected = Folder::from_picker(handle.path())?;
+        match new_name {
+            None => Ok(selected),
+            Some(name) => selected.create_project(&name),
+        }
+    })
+    .await
+    .map(Some)
+}
+
 impl Workspace {
     pub fn new(dir: PathBuf) -> Self {
         Self {
@@ -83,6 +122,7 @@ impl Workspace {
             undo: None,
             history: Vec::new(),
             managed: ManagedSessions::default(),
+            linked: HashMap::new(),
             projects: HashMap::new(),
             turn: None,
         }
@@ -104,6 +144,13 @@ impl Workspace {
         Ok(api)
     }
 
+    pub fn local_folder(&self) -> Option<&Folder> {
+        match self.client.as_ref().filter(|api| api.managed()) {
+            Some(api) => self.linked.get(api.space()?),
+            None => self.folder.as_ref(),
+        }
+    }
+
     fn clear(&mut self) -> Reply {
         self.turn = None;
         self.undo = None;
@@ -123,6 +170,9 @@ impl Workspace {
 
     fn removed(&mut self, window: &WebviewWindow, removed: Vec<String>) -> Result<(), String> {
         if !removed.is_empty() {
+            for id in &removed {
+                self.linked.remove(id);
+            }
             let api = self.client.as_mut().ok_or("Not connected.")?;
             if api
                 .space()
@@ -321,6 +371,7 @@ impl Workspace {
         }).await?;
         self.clear()?;
         self.managed = ManagedSessions::default();
+        self.linked.clear();
         if api.managed() {
             self.folder = None;
             self.projects.clear();
@@ -410,8 +461,24 @@ impl Workspace {
                 self.managed.turns(space, b)?;
                 self.policy(window, space).await?;
                 return Ok(
-                    json!({"turns":self.managed.turns(space, b)?, "session":self.active(space)?.view}),
+                    json!({"turns":self.managed.turns(space, b)?, "session":self.active(space)?.view,
+                        "localProject":self.linked.get(space).map(Folder::info)}),
                 );
+            }
+            "linkFolder" | "unlinkFolder" => {
+                let space = string(a)?;
+                self.active(space)?;
+                if action == "unlinkFolder" {
+                    self.linked.remove(space);
+                    return Ok(Value::Null);
+                }
+                let Some(folder) = pick_project(b).await? else {
+                    return Ok(Value::Null);
+                };
+                self.check_policy(window, space).await?;
+                let info = folder.info();
+                self.linked.insert(space.to_owned(), folder);
+                return Ok(info);
             }
             "files" => return self.active(string(a)?)?.files(string(a)?, string(b)?).await,
             "refreshPolicy" => {
@@ -447,20 +514,18 @@ impl Workspace {
             _ => (),
         }
         if self.client.as_ref().is_some_and(Client::managed) {
-            return Err(
-                "Personal files and history are unavailable in a managed workspace.".into(),
-            );
+            // The editor can save local changes. Managed model calls have no
+            // write tools, Git access, export or access to the personal library.
+            if !matches!(action, "browse" | "readFile" | "findFiles" | "saveFile") {
+                return Err("Personal history is unavailable in a managed workspace.".into());
+            }
+            self.active(string(&args[3])?)?;
         }
         match action {
             "pickFolder" => {
-                let Some(handle) = rfd::AsyncFileDialog::new()
-                    .set_title("Choose a project folder")
-                    .pick_folder()
-                    .await
-                else {
+                let Some(next) = pick_project(a).await? else {
                     return Ok(Value::Null);
                 };
-                let next = blocking(move || Folder::open(handle.path())).await?;
                 return Ok(json!(self.register(next)));
             }
             "projects" => {
@@ -477,7 +542,7 @@ impl Workspace {
             }
             "openLocal" => return self.open_local(a, b),
             "browse" | "readFile" | "findFiles" | "changes" | "saveFile" | "undoEdit" => {
-                let folder = self.folder.clone().ok_or("Open a folder first.")?;
+                let folder = self.local_folder().cloned().ok_or("Open a folder first.")?;
                 let action = action.to_owned();
                 let undo = self.undo.clone();
                 let restoring = action == "undoEdit";
@@ -485,7 +550,7 @@ impl Workspace {
                     let path = args[0].as_str().unwrap_or_default();
                     match action.as_str() {
                         "browse" => folder.list(path),
-                        "readFile" => folder.read(path),
+                        "readFile" => read_file(&folder, path),
                         "findFiles" => folder.search(path),
                         "changes" => changes::review(&folder, args[0].as_str()),
                         "saveFile" => folder.write(path, string(&args[1])?, args[2].as_str()),
@@ -569,6 +634,103 @@ mod tests {
     use super::*;
 
     #[test]
+    fn project_creation_is_private_and_never_reopens_or_overwrites() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Parent");
+        fs::create_dir(&path).unwrap();
+        let parent = Folder::from_picker(&path).unwrap();
+        for name in [
+            "",
+            ".",
+            "..",
+            "../escape",
+            "a/b",
+            "a\\b",
+            ".ssh",
+            ".hidden",
+            " spaced ",
+            "trailing.",
+            "credentials",
+            "bad\0name",
+            "/absolute",
+            "C:/absolute",
+            "C:relative",
+            r"\\host\share",
+            r"\\.\NUL",
+            r"\\?\C:\path",
+            "note:stream",
+            "NUL.txt",
+            "conout$",
+            "CLOCK$",
+            "LPT1",
+            "COM\u{b2}.dir",
+            "GIT~1",
+            "\u{ff0e}hidden",
+            "a\u{ff0f}b",
+            &"x".repeat(256),
+        ] {
+            assert_eq!(
+                parent.create_project(name).unwrap_err(),
+                "Enter a single project name, not a path."
+            );
+        }
+        assert_eq!(fs::read_dir(parent.root()).unwrap().count(), 0);
+        let project = parent.create_project("Site notes").unwrap();
+        assert_eq!(project.root(), parent.root().join("Site notes"));
+        assert_eq!(project.info(), json!({"name":"Site notes", "git":false}));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{symlink, PermissionsExt};
+            assert_eq!(
+                fs::metadata(project.root()).unwrap().permissions().mode() & 0o077,
+                0
+            );
+            symlink(project.root(), parent.root().join("link")).unwrap();
+            assert!(parent.create_project("link").is_err());
+        }
+        let saved = project.write("notes.txt", "original", None).unwrap();
+        assert!(parent.create_project("Site notes").is_err());
+        assert!(project.create_project("notes.txt").is_err());
+        assert_eq!(read_file(&project, "notes.txt").unwrap(), saved);
+    }
+
+    #[test]
+    fn concurrent_project_creates_have_one_winner() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = Folder::open(dir.path()).unwrap();
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                barrier.wait();
+                parent.create_project("Notes")
+            });
+            barrier.wait();
+            let second = parent.create_project("Notes");
+            assert_ne!(first.join().unwrap().is_ok(), second.is_ok());
+        });
+    }
+
+    #[test]
+    fn pdf_reader_returns_only_relative_path_and_read_only_text() {
+        if !crate::document::pdf_reader_available() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let folder = Folder::open(dir.path()).unwrap();
+        let path = "Reports/-sample.PdF";
+        fs::create_dir(folder.root().join("Reports")).unwrap();
+        fs::write(
+            folder.root().join(path),
+            crate::document::test_pdf(&["Read only"]),
+        )
+        .unwrap();
+        assert_eq!(
+            read_file(&folder, path).unwrap(),
+            json!({"path":path, "text":"[Page 1]\nRead only", "readOnly":true})
+        );
+    }
+
+    #[test]
     fn same_named_project_roots_are_distinct_and_paths_are_not_ids() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = Workspace::new(dir.path().into());
@@ -602,16 +764,18 @@ mod tests {
         assert!(ws.history.is_empty());
     }
 
-    #[cfg(unix)]
     #[test]
     fn replacement_directory_is_not_the_original_project() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = Workspace::new(dir.path().into());
         let root = dir.path().join("Notes");
         fs::create_dir(&root).unwrap();
-        let id = json!(ws.register(Folder::open(&root).unwrap()));
+        let selected = Folder::open(&root).unwrap();
+        let id = json!(ws.register(selected.clone()));
         fs::rename(&root, dir.path().join("old")).unwrap();
         fs::create_dir(&root).unwrap();
+        assert!(selected.create_project("New").is_err());
+        assert!(!root.join("New").exists() && !dir.path().join("old/New").exists());
         assert!(ws.open_local(&id, &Value::Null).is_err());
         assert!(ws.folder.is_none());
     }

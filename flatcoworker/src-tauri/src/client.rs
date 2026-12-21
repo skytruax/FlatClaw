@@ -560,6 +560,12 @@ impl Client {
                     continue;
                 }
                 entry["kind"] = json!("flatcrate");
+                if let Some(mode) = space.get("files") {
+                    if !matches!(mode.as_str(), Some("read" | "write")) {
+                        return Err(BAD_REPLY.into());
+                    }
+                    entry["files"] = mode.clone();
+                }
             } else if id.starts_with("crate-") {
                 // A missing or malformed kind must not downgrade to personal policy.
                 continue;

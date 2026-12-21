@@ -1,3 +1,4 @@
+use crate::document::{is_pdf, pdf_text, PDF_LIMIT};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
@@ -116,10 +117,12 @@ fn allowed_name(name: &str) -> bool {
     }
     let mut dotted = lower.split('.');
     let stem = dotted.next().unwrap_or_default().trim_end_matches(' ');
-    if matches!(stem, "con" | "prn" | "aux" | "nul" | "conin$" | "conout$")
-        || ((stem.starts_with("com") || stem.starts_with("lpt"))
-            && stem.len() == 4
-            && stem.as_bytes()[3].is_ascii_digit())
+    if matches!(
+        stem,
+        "con" | "prn" | "aux" | "nul" | "conin$" | "conout$" | "clock$"
+    ) || ((stem.starts_with("com") || stem.starts_with("lpt"))
+        && stem.len() == 4
+        && stem.as_bytes()[3].is_ascii_digit())
         || matches!(
             lower.as_str(),
             "auth.json" | "auth2.json" | "oauth.json" | "oauth2.json"
@@ -405,14 +408,14 @@ impl Directory {
         Ok(entries)
     }
 
-    fn read_text(&self, name: &str, expected: Info, editing: bool) -> Checked<String> {
+    fn read_bytes(&self, name: &str, expected: Info, how: Open, limit: u64) -> Checked<Vec<u8>> {
         if expected.directory {
             return Err(Error::Invalid);
         }
-        if expected.size > MIB {
+        if expected.size > limit {
             return Err(Error::TooLarge);
         }
-        let file = self.open(name, if editing { Open::Edit } else { Open::Read })?;
+        let file = self.open(name, how)?;
         if native::info(&file)? != expected {
             return Err(Error::Conflict);
         }
@@ -421,6 +424,15 @@ impl Directory {
         (&file).take(expected.size + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 != expected.size || native::info(&file)? != expected {
             return Err(Error::Conflict);
+        }
+        Ok(bytes)
+    }
+
+    fn read_text(&self, name: &str, expected: Info, editing: bool) -> Checked<String> {
+        let how = if editing { Open::Edit } else { Open::Read };
+        let bytes = self.read_bytes(name, expected, how, MIB)?;
+        if is_pdf(name) || bytes.starts_with(b"%PDF-") {
+            return Err(Error::NotText);
         }
         let text = String::from_utf8(bytes).map_err(|_| Error::NotText)?;
         validate(&text)?;
@@ -436,10 +448,39 @@ pub struct Folder {
 }
 
 impl Folder {
-    pub fn open(root: &Path) -> Result<Self, String> {
-        if !root.is_absolute() || root.file_name().is_none() {
+    pub(super) fn from_picker(path: &Path) -> Result<Self, String> {
+        if !path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(allowed_name)
+        {
             return Err(Error::Invalid.into());
         }
+        let folder = Self::open(path)?;
+        // Don't let an intermediate link redirect a picker selection. macOS
+        // exposes its system temporary directories through /tmp and /var.
+        #[cfg(unix)]
+        if folder.root() != path
+            && !(cfg!(target_os = "macos")
+                && (path.starts_with("/tmp") || path.starts_with("/var"))
+                && folder.root().strip_prefix("/private").ok() == path.strip_prefix("/").ok())
+        {
+            return Err(Error::Invalid.into());
+        }
+        Ok(folder)
+    }
+
+    pub fn open(root: &Path) -> Result<Self, String> {
+        if !root.is_absolute()
+            || root.file_name().is_none()
+            || root
+                .components()
+                .any(|c| c == std::path::Component::ParentDir)
+        {
+            return Err(Error::Invalid.into());
+        }
+        #[cfg(windows)]
+        native::check_selection(root)?;
         // Remove trailing separators before opening the last component no-follow.
         let selected: PathBuf = root.components().collect();
         let anchor = native::root(&selected, false)?;
@@ -479,6 +520,34 @@ impl Folder {
     pub fn validate(&self) -> Result<(), String> {
         self.directory("")?;
         Ok(())
+    }
+
+    pub(super) fn create_project(&self, name: &str) -> Result<Self, String> {
+        // Only the native picker supplies the parent. Unlike allowed(), allowed_name
+        // accepts one normal component, never a relative path or a drive prefix.
+        if name.trim() != name || !allowed_name(name) {
+            return Err("Enter a single project name, not a path.".into());
+        }
+        let parent = self.directory("")?;
+        let created = parent.create_directory(name).map_err(|e| match e {
+            Error::Io(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                "That name already exists. Choose another name or open the existing project."
+            }
+            _ => "Cannot create the project here. Choose a writable folder.",
+        })?;
+        // Keep both handles live while checking the public name against the new
+        // directory. Never remove a possibly substituted path on a failed check.
+        let id = native::info(&created)?.id;
+        let path = parent.path.join(name);
+        let project = Self::open(&path)?;
+        self.validate()?;
+        if project.root().as_os_str() != path.as_os_str()
+            || native::info(&project.anchor)?.id != id
+            || parent.inspect(name)?.id != id
+        {
+            return Err("Project folder changed.".into());
+        }
+        Ok(project)
     }
 
     pub fn info(&self) -> Value {
@@ -542,10 +611,34 @@ impl Folder {
         if !allowed(path) {
             return Err(Error::Invalid.into());
         }
+        if is_pdf(path) {
+            return Err("PDF files cannot be opened in the text editor.".into());
+        }
         let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
         let dir = self.directory(parent)?;
         let text = dir.read_text(name, dir.inspect(name)?, false)?;
         Ok(snapshot(path, &text))
+    }
+
+    pub fn read_pdf(&self, path: &str) -> Result<String, String> {
+        if !allowed(path) || !is_pdf(path) {
+            return Err(Error::Invalid.into());
+        }
+        let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+        let dir = self.directory(parent)?;
+        let expected = dir.inspect(name)?;
+        let bytes = match dir.read_bytes(name, expected, Open::Read, PDF_LIMIT as u64) {
+            Err(Error::TooLarge) => return Err(crate::document::TOO_LARGE.into()),
+            result => result?,
+        };
+        let text = pdf_text(&bytes)?;
+        // Extraction can take seconds. Recheck the selection and name before
+        // returning text; Poppler itself never gets a path it could reopen.
+        let current = self.directory(parent)?;
+        if current.id != dir.id || current.inspect(name)? != expected {
+            return Err(Error::Conflict.into());
+        }
+        Ok(text)
     }
 
     pub fn write(&self, path: &str, text: &str, version: Option<&str>) -> Result<Value, String> {
@@ -557,6 +650,9 @@ impl Folder {
         }
         if !allowed(path) {
             return Err(Error::Invalid.into());
+        }
+        if is_pdf(path) || text.starts_with("%PDF-") {
+            return Err("PDF files are read-only.".into());
         }
         match self.save(path, text, version) {
             Ok(()) => Ok(snapshot(path, text)),
@@ -795,6 +891,18 @@ mod native {
     }
 
     impl Directory {
+        pub(super) fn create_directory(&self, name: &str) -> Checked<File> {
+            let child = component(name)?;
+            // SAFETY: mkdirat borrows the pinned parent and NUL-terminated component.
+            // It fails on every existing entry, including a dangling symlink.
+            check(unsafe { libc::mkdirat(self.file.as_raw_fd(), child.as_ptr(), 0o700) })?;
+            let file = self.open(name, Open::Directory)?;
+            if info(&file)?.mode & 0o077 != 0 {
+                return Err(Error::Invalid);
+            }
+            Ok(file)
+        }
+
         pub(super) fn stat(&self, name: &str) -> Checked<Info> {
             let name = component(name)?;
             let mut s = MaybeUninit::uninit();
@@ -884,8 +992,10 @@ mod native {
 mod native {
     use super::*;
     use std::os::windows::ffi::OsStrExt;
-    use std::os::windows::fs::OpenOptionsExt;
-    use std::os::windows::io::{AsRawHandle, RawHandle};
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, RawHandle};
+    use std::path::{Component, Prefix};
+    use std::ptr::{null, null_mut};
 
     const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
     const BACKUP_SEMANTICS: u32 = 0x0200_0000;
@@ -910,10 +1020,92 @@ mod native {
         index_low: u32,
     }
 
+    #[repr(C)]
+    struct UnicodeString {
+        length: u16,
+        capacity: u16,
+        buffer: *const u16,
+    }
+
+    #[repr(C)]
+    struct ObjectAttributes {
+        length: u32,
+        root: RawHandle,
+        name: *const UnicodeString,
+        attributes: u32,
+        security: *mut std::ffi::c_void,
+        qos: *mut std::ffi::c_void,
+    }
+
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtCreateFile(
+            file: *mut RawHandle,
+            access: u32,
+            attributes: *const ObjectAttributes,
+            io_status: *mut [usize; 2],
+            allocation_size: *const i64,
+            file_attributes: u32,
+            share: u32,
+            disposition: u32,
+            options: u32,
+            ea: *const std::ffi::c_void,
+            ea_length: u32,
+        ) -> i32;
+        fn RtlNtStatusToDosError(status: i32) -> u32;
+    }
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl: *const u16,
+            revision: u32,
+            descriptor: *mut *mut std::ffi::c_void,
+            size: *mut u32,
+        ) -> i32;
+    }
+
     #[link(name = "kernel32")]
     extern "system" {
         fn GetFileInformationByHandle(file: RawHandle, info: *mut ByHandleFileInformation) -> i32;
         fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
+        fn GetDriveTypeW(root: *const u16) -> u32;
+        fn GetVolumeInformationByHandleW(
+            file: RawHandle,
+            name: *mut u16,
+            size: u32,
+            serial: *mut u32,
+            max_component: *mut u32,
+            flags: *mut u32,
+            fs: *mut u16,
+            fs_size: u32,
+        ) -> i32;
+        fn LocalFree(memory: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+    }
+
+    pub(super) fn check_selection(path: &Path) -> Checked<()> {
+        let Some(Component::Prefix(prefix)) = path.components().next() else {
+            return Err(Error::Invalid);
+        };
+        let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
+            return Err(Error::Invalid);
+        };
+        let drive = [letter as u16, b':' as u16, b'\\' as u16, 0];
+        // SAFETY: the terminated drive root is live for this call. No remote mappings.
+        if !matches!(unsafe { GetDriveTypeW(drive.as_ptr()) }, 2 | 3 | 6) {
+            return Err(Error::Invalid);
+        }
+        // OPEN_REPARSE_POINT below protects only the last component.
+        let mut ancestor = PathBuf::new();
+        for component in path.components() {
+            ancestor.push(component);
+            if matches!(component, Component::Normal(_))
+                && fs::symlink_metadata(&ancestor)?.file_attributes() & REPARSE_POINT != 0
+            {
+                return Err(Error::Invalid);
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn info(file: &File) -> Checked<Info> {
@@ -950,6 +1142,97 @@ mod native {
     }
 
     impl Directory {
+        pub(super) fn create_directory(&self, name: &str) -> Checked<File> {
+            let parent = self.file.as_raw_handle();
+            let mut flags = 0;
+            // SAFETY: the only requested output is the volume flags DWORD.
+            if unsafe {
+                GetVolumeInformationByHandleW(
+                    parent,
+                    null_mut(),
+                    0,
+                    null_mut(),
+                    null_mut(),
+                    &mut flags,
+                    null_mut(),
+                    0,
+                )
+            } == 0
+            {
+                return Err(io::Error::last_os_error().into());
+            }
+            if flags & 0x08 == 0 {
+                // FILE_PERSISTENT_ACLS
+                return Err(Error::Invalid);
+            }
+
+            let wide: Vec<_> = name.encode_utf16().collect();
+            let length = u16::try_from(wide.len() * 2).map_err(|_| Error::Invalid)?;
+            let component = UnicodeString {
+                length,
+                capacity: length,
+                buffer: wide.as_ptr(),
+            };
+            // Protected, inheritable owner-only access at creation, not a later ACL edit.
+            let sddl: Vec<_> = "D:P(A;OICI;FA;;;OW)\0".encode_utf16().collect();
+            let mut security = null_mut();
+            // SAFETY: the input is terminated; the allocated descriptor is freed below.
+            if unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    sddl.as_ptr(),
+                    1,
+                    &mut security,
+                    null_mut(),
+                )
+            } == 0
+            {
+                return Err(io::Error::last_os_error().into());
+            }
+            let attributes = ObjectAttributes {
+                length: std::mem::size_of::<ObjectAttributes>() as u32,
+                root: parent,
+                name: &component,
+                attributes: 0x40 | 0x1000, // OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE
+                security,
+                qos: null_mut(),
+            };
+            let mut handle = null_mut();
+            let mut status_block = [0usize; 2];
+            // CreateDirectoryW followed by opening the path can adopt a racing replacement.
+            // SAFETY: all buffers and the parent outlive this synchronous call. IO_STATUS_BLOCK
+            // is a pointer-sized union followed by ULONG_PTR. Only success transfers a handle.
+            unsafe {
+                let status = NtCreateFile(
+                    &mut handle,
+                    0x0010_0081, // SYNCHRONIZE | FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY
+                    &attributes,
+                    &mut status_block,
+                    null(),
+                    0,
+                    1 | 2, // no FILE_SHARE_DELETE until validation finishes
+                    2,     // FILE_CREATE, never open an existing entry
+                    OPEN_REPARSE_POINT | 1 | 0x20, // DIRECTORY_FILE | SYNCHRONOUS_IO_NONALERT
+                    null(),
+                    0,
+                );
+                let freed = LocalFree(security).is_null();
+                if status < 0 {
+                    return Err(
+                        io::Error::from_raw_os_error(RtlNtStatusToDosError(status) as i32).into(),
+                    );
+                }
+                if handle.is_null() || handle as isize == -1 {
+                    return Err(Error::Invalid);
+                }
+                let file = File::from_raw_handle(handle);
+                if !freed || status_block[1] != 2 {
+                    // FILE_CREATED is the only acceptable disposition.
+                    return Err(Error::Invalid);
+                }
+                Ok(file)
+            }
+        }
+
         pub(super) fn stat(&self, name: &str) -> Checked<Info> {
             info(&root(&self.path.join(name), false)?)
         }
@@ -1068,6 +1351,25 @@ mod tests {
     fn rejects_aliases_traversal_and_private_names_without_leaking_paths() {
         let (_temp, folder) = fixture();
         assert!(Folder::open(Path::new("relative")).is_err());
+        let mut traversal = folder.root().as_os_str().to_owned();
+        // PathBuf::join can eliminate '..' on Windows verbatim paths.
+        traversal.push(if cfg!(windows) {
+            r"\..\Workspace"
+        } else {
+            "/../Workspace"
+        });
+        assert!(Folder::open(Path::new(&traversal)).is_err());
+        #[cfg(windows)]
+        for path in [
+            r"\\.\C:\Project",
+            r"\\?\GLOBALROOT\Device\Project",
+            r"\\host\share\Project",
+        ] {
+            assert!(matches!(
+                native::check_selection(Path::new(path)),
+                Err(Error::Invalid)
+            ));
+        }
         for path in [
             "",
             ".",
@@ -1130,6 +1432,9 @@ mod tests {
         let hidden = folder.root().join(".git");
         fs::create_dir(&hidden).unwrap();
         assert!(Folder::open(&hidden).is_err());
+        let private = folder.root().join(".hidden");
+        fs::create_dir(&private).unwrap();
+        assert!(Folder::from_picker(&private).is_err());
         assert!(folder.list(".git").is_err());
         assert!(folder.write(".git/info.md", "marker", None).is_err());
         assert_eq!(folder.list("").unwrap(), json!([]));
@@ -1204,6 +1509,7 @@ mod tests {
             symlink(&outside, root.join("link.txt")).unwrap();
             symlink(temp.path(), root.join("linked")).unwrap();
             assert!(Folder::open(&root.join("linked")).is_err());
+            assert!(Folder::from_picker(&root.join("linked/Workspace")).is_err());
             assert!(folder.list("linked").is_err());
             assert!(folder.write("linked/new.txt", "bad", None).is_err());
             assert!(folder.read("linked/outside.txt").is_err());
@@ -1213,6 +1519,8 @@ mod tests {
         match std::os::windows::fs::symlink_dir(temp.path(), root.join("linked")) {
             Ok(()) => {
                 assert!(Folder::open(&root.join("linked")).is_err());
+                assert!(Folder::open(&root.join("linked/Workspace")).is_err());
+                assert!(folder.create_project("linked").is_err());
                 assert!(folder.list("linked").is_err());
                 assert!(folder.write("linked/new.txt", "bad", None).is_err());
                 assert!(folder.read("linked/outside.txt").is_err());
@@ -1255,6 +1563,108 @@ mod tests {
         assert!(folder.read("binary.txt").unwrap_err().contains("UTF-8"));
         assert!(folder.write("bad.txt", "x\0x", None).is_err());
         assert_eq!(folder.search("x").unwrap(), json!([]));
+    }
+
+    #[test]
+    fn pdf_paths_never_produce_editable_snapshots_or_accept_writes() {
+        let (_temp, folder) = fixture();
+        let path = "report.PDF";
+        let ascii = "%PDF-1.4\nplain text\n%%EOF";
+        for name in [path, "disguised.txt"] {
+            fs::write(folder.root().join(name), ascii).unwrap();
+            assert!(folder.read(name).is_err());
+            assert!(folder
+                .write(name, "changed", Some(&version_of(ascii)))
+                .is_err());
+            assert_eq!(fs::read_to_string(folder.root().join(name)).unwrap(), ascii);
+        }
+        assert!(folder.write("new.pdf", "created", None).is_err());
+        assert!(folder.write("new.txt", ascii, None).is_err());
+        assert!(!folder.root().join("new.txt").exists());
+        assert!(!folder.root().join("new.pdf").exists());
+        assert_eq!(folder.search("plain text").unwrap(), json!([]));
+    }
+
+    #[test]
+    fn pdf_reads_reject_links_replacements_private_and_oversized_files() {
+        let (temp, folder) = fixture();
+        let root = folder.root();
+        let pdf = crate::document::test_pdf(&["Read only"]);
+        let path = "Reports/-sample.PdF";
+        fs::create_dir(root.join("Reports")).unwrap();
+        fs::write(root.join(path), &pdf).unwrap();
+        let outside = temp.path().join("outside.pdf");
+        fs::write(&outside, &pdf).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(&outside, root.join("link.pdf")).unwrap();
+            symlink(temp.path(), root.join("linked")).unwrap();
+            assert!(folder.read_pdf("linked/outside.pdf").is_err());
+            assert_eq!(
+                folder.read_pdf("link.pdf").unwrap_err(),
+                String::from(Error::Invalid)
+            );
+        }
+        #[cfg(windows)]
+        match std::os::windows::fs::symlink_file(&outside, root.join("link.pdf")) {
+            Ok(()) => assert_eq!(
+                folder.read_pdf("link.pdf").unwrap_err(),
+                String::from(Error::Invalid)
+            ),
+            Err(e) if e.raw_os_error() == Some(1314) => {} // ERROR_PRIVILEGE_NOT_HELD
+            Err(e) => panic!("failed to create test symlink: {e}"),
+        }
+        fs::hard_link(root.join(path), root.join("alias.pdf")).unwrap();
+        fs::create_dir(root.join("directory.pdf")).unwrap();
+        for name in [".hidden.pdf", "credentials.pdf", "sample.txt"] {
+            fs::write(root.join(name), &pdf).unwrap();
+        }
+        for name in [
+            path,
+            "alias.pdf",
+            "../outside.pdf",
+            r"\\.\NUL.pdf",
+            "C:/outside.pdf",
+            "LPT2.pdf",
+            "directory.pdf",
+            ".hidden.pdf",
+            "credentials.pdf",
+            "sample.txt",
+        ] {
+            assert_eq!(
+                folder.read_pdf(name).unwrap_err(),
+                String::from(Error::Invalid),
+                "{name}"
+            );
+        }
+        File::create(root.join("huge.pdf"))
+            .unwrap()
+            .set_len(PDF_LIMIT as u64 + 1)
+            .unwrap();
+        assert_eq!(
+            folder.read_pdf("huge.pdf").unwrap_err(),
+            crate::document::TOO_LARGE
+        );
+
+        // Swap a same-size file between inspection and opening the descriptor.
+        let dir = folder.directory("").unwrap();
+        fs::write(root.join("swap.pdf"), &pdf).unwrap();
+        let stale = dir.inspect("swap.pdf").unwrap();
+        fs::rename(root.join("swap.pdf"), root.join("old.pdf")).unwrap();
+        fs::write(root.join("swap.pdf"), &pdf).unwrap();
+        assert!(matches!(
+            dir.read_bytes("swap.pdf", stale, Open::Read, PDF_LIMIT as u64),
+            Err(Error::Conflict)
+        ));
+        drop(dir); // release the Windows rename guard before replacing the root
+        fs::rename(root, temp.path().join("old")).unwrap();
+        fs::create_dir(root).unwrap();
+        fs::write(root.join("swap.pdf"), &pdf).unwrap();
+        assert_eq!(
+            folder.read_pdf("swap.pdf").unwrap_err(),
+            String::from(Error::Invalid)
+        );
     }
 
     #[test]

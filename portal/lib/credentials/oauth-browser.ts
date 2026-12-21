@@ -1,6 +1,10 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { publicUrl } from "@/lib/http/public-origin";
+import { and, eq } from "drizzle-orm";
+import { db, schema } from "@/lib/db/client";
+import { publicOrigin } from "@/lib/http/public-origin";
 import type { ManagedMcpService } from "@/lib/openclaw/managed-mcp";
+import { googleClientId } from "./google-oauth";
+import { readOauthAppStatus } from "./oauth-app";
 
 export const oauthHeaders = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
 
@@ -9,23 +13,55 @@ export function browserAuth(svc?: ManagedMcpService) {
 }
 
 export function browserCallback(req: Request, service: string) {
-  const url = publicUrl(`/api/portal/oauth/${service}/callback`, req);
-  const secure = url.protocol === "https:";
-  const allowed = secure || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname));
+  const path = `/api/portal/oauth/${service}/callback`;
+  const fixed = process.env.PORTAL_PUBLIC_URL?.trim();
+  // Never register an arbitrary forwarded host as Google's redirect target.
+  // Without an explicit public origin, only local development is supported.
+  const source = fixed || publicOrigin(req);
+  const url = URL.canParse(source) ? new URL(source) : null;
+  const secure = url?.protocol === "https:";
+  const local = !!url && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  const directLocal = local && url.host === (req.headers.get("host") ?? new URL(req.url).host);
+  const allowed = url && !url.username && !url.password &&
+    (secure || (local && url.protocol === "http:")) && (service !== "google" || fixed || directLocal);
   return {
-    redirectUri: allowed ? url.href : null,
-    cookie: { name: `fc-oauth-${service}`, httpOnly: true, secure, sameSite: "lax" as const, path: url.pathname },
+    redirectUri: allowed ? new URL(path, url.origin).href : null,
+    cookie: { name: `fc-oauth-${service}`, httpOnly: true, secure, sameSite: "lax" as const, path },
   };
+}
+
+// Project the same safe, actionable status for the admin page, API and start.
+export async function browserAppStatus(req: Request, service: string) {
+  const saved = await readOauthAppStatus(service);
+  const { redirectUri } = browserCallback(req, service);
+  const invalidClient = service === "google" && saved.configured && !googleClientId(saved.clientId ?? "");
+  const clientId = invalidClient ? null : saved.clientId;
+  return {
+    configured: !!clientId && !!redirectUri && saved.redirectUri === redirectUri,
+    saved: saved.configured, clientId, redirectUri, updatedAt: saved.updatedAt, invalidClient,
+    callbackChanged: saved.configured && saved.redirectUri !== redirectUri,
+  };
+}
+
+// A browser round trip must not resurrect a disconnect, replace a newer
+// grant or cross an OAuth client rotation. Only the MAC goes in the cookie.
+export function googleConsentRevision(userId: string) {
+  const { serviceOauthApps: apps, serviceOauthTokens: tokens } = schema;
+  const app = db.select({ client: apps.clientId, uri: apps.redirectUri, revision: apps.clientSecretIv })
+    .from(apps).where(eq(apps.service, "google")).get();
+  const grant = db.select({ id: tokens.id, revision: tokens.updatedAt }).from(tokens)
+    .where(and(eq(tokens.service, "google"), eq(tokens.userId, userId))).get();
+  return JSON.stringify([app, grant]);
 }
 
 // Bind the signed, expiring state to the browser that initiated consent.
 // No provider credential, account ID or redirect URL goes in the cookie.
-export function browserBinding(state: string, member: boolean, verifier?: string) {
+export function browserBinding(state: string, member: boolean, verifier?: string, revision = "") {
   const context = `${member ? "member" : "admin"}:${state}`;
   if (!verifier) return createHash("sha256").update(context).digest("base64url");
   const key = process.env.AUTH_SECRET;
   if (!key) throw new Error("Missing OAuth signing key");
-  const mac = createHmac("sha256", key).update(`browser:${context}:${verifier}`).digest("base64url");
+  const mac = createHmac("sha256", key).update(`browser:${context}:${verifier}`).update(revision).digest("base64url");
   return `${mac}.${verifier}`;
 }
 

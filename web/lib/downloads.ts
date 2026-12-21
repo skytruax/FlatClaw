@@ -19,7 +19,7 @@ export const extension = {
 export const pycharm = { ...plugin, url: `${releaseLinks(plugin.release).assets}/${plugin.file}` };
 export const fileSize = (bytes: number) => `${Math.ceil(bytes / 1_000_000)} MB`;
 export const nativeDesktop = {
-  version: "0.3.3",
+  version: "0.3.4",
   source: `${GITHUB_URL}/tree/${SITE_VERSION}/flatcoworker`,
   readme: `${GITHUB_URL}/blob/${SITE_VERSION}/flatcoworker/README.md`,
 };

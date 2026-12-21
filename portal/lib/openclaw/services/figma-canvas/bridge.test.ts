@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { eq, getTableColumns, getTableName } from "drizzle-orm";
+import { eq } from "drizzle-orm";
+import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 
 test("Canvas: in-memory tenant, plugin and HTTP requests only", async t => {
   process.env.PORTAL_DB_PATH = ":memory:";
@@ -8,10 +9,7 @@ test("Canvas: in-memory tenant, plugin and HTTP requests only", async t => {
   const { db, schema } = await import("@/lib/db/client");
   const { users, flatCrates: crates, flatCrateServices: services, flatCrateMembers: members,
     serviceSettings: settings, flatcodeAccess: access } = schema;
-  for (const table of [users, crates, services, members, settings, access]) {
-    const columns = Object.values(getTableColumns(table)).map(column => `"${column.name}"`);
-    db.$client.exec(`CREATE TABLE "${getTableName(table)}" (${columns})`);
-  }
+  migrate(db, { migrationsFolder: "./lib/db/migrations" });
   const { canvasStatus, canvasCall, canvasTools, disconnectCanvas, canvasArgs } = await import("./index");
   const { memberPairing, pluginBridge } = await import("./http");
   let now = Date.now();
@@ -25,10 +23,10 @@ test("Canvas: in-memory tenant, plugin and HTTP requests only", async t => {
   db.insert(settings).values({ service, enabled: true, hidden: false, updatedAt: new Date() }).run();
   for (const crateId of [first, second]) {
     db.insert(crates).values({ id: crateId, name: crateId === first ? "First" : "Second", revision: 1 }).run();
-    db.insert(services).values({ crateId, service, mode: crateId === first ? "write" : "read" }).run();
-    db.insert(members).values({ crateId, userId: "one" }).run();
+    db.insert(members).values([{ crateId, userId: "one" }, { crateId, userId: "two" }]).run();
+    db.insert(services).values({ crateId, userId: "one", service, mode: crateId === first ? "write" : "read" }).run();
   }
-  db.insert(members).values({ crateId: first, userId: "two" }).run();
+  db.insert(services).values({ crateId: first, userId: "two", service, mode: "read" }).run();
   const url = `${origin}/api/portal/me/figma-canvas`;
   const member = (userId: string | undefined, body: object, extra = {}) => memberPairing(new Request(url, {
     method: "POST", headers: { origin, "Content-Type": "application/json", ...extra }, body: JSON.stringify(body),
@@ -57,9 +55,10 @@ test("Canvas: in-memory tenant, plugin and HTTP requests only", async t => {
     const code = await issue(userId, crateId);
     const response = await plugin(code, { op: "pair" });
     assert.equal(response.status, 200);
-    const { token, member, workspace } = await response.json();
+    const { token, member, workspace, mode } = await response.json();
     assert.equal(member, `${userId}@example.org`);
     assert.equal(workspace, crateId === first ? "First" : "Second");
+    if (userId === "two" || crateId === second) assert.equal(mode, "read");
     assert.equal(canvasStatus(userId, crateId).connected, false);
     assert.equal(await poll(token), null);
     assert.equal(canvasStatus(userId, crateId).connected, true);
@@ -92,7 +91,7 @@ test("Canvas: in-memory tenant, plugin and HTTP requests only", async t => {
     assert.equal((await member("one", body, { "x-forwarded-host": "untrusted.example.org" })).status, 403);
     assert.equal((await member("one", { ...body, userId: "two" })).status, 400);
     assert.equal((await member("one", { data: "X".repeat(1025) })).status, 413);
-    assert.equal((await member("two", { crateId: second })).status, 403);
+    assert.equal((await member("two", { crateId: second })).status, 403); // files only, same team
     const preflight = await pluginBridge(new Request(url + "/bridge", { method: "OPTIONS", headers: { origin: "null" } }));
     assert.equal(preflight.status, 204);
     assert.equal(preflight.headers.get("access-control-allow-origin"), "null");
@@ -132,6 +131,7 @@ test("Canvas: in-memory tenant, plugin and HTTP requests only", async t => {
     const other = await activate("two"), readOnly = await activate("one", second);
     const args = { nodeId: "1:2", text: "private" };
     await assert.rejects(canvasCall("one", second, "set_text_content", args));
+    await assert.rejects(canvasCall("two", first, "set_text_content", args));
     const result = canvasCall("one", first, "set_text_content", args, generation);
     await assert.rejects(canvasCall("one", first, "get_selection", {}), /busy/);
     assert.equal(await poll(other), null);

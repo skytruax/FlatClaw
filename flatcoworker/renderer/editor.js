@@ -33,11 +33,16 @@ function field(tag, label, placeholder) {
   return input;
 }
 
-export function createEditor({ host, call, ask, notice, attach, insert }) {
-  let project, folder = '', query = '', file = null, saved = '', saving = false;
+export function createEditor({ host, call, ask, notice, attach, insert, visibility }) {
+  let project, workspace, folder = '', query = '', file = null, saved = '', saving = false;
   let listing = 0, opening = 0, refreshing = 0;
+  // Pin native calls to the workspace that opened this editor, not the current picker value.
+  function local(action, ...args) {
+    if (workspace) return call(action, args[0], args[1] ?? null, args[2] ?? null, workspace);
+    return call(action, ...args);
+  }
   const pick = () => host.dispatchEvent(new CustomEvent('pickfolder'));
-  const hide = () => { host.hidden = true; };
+  const hide = () => { host.hidden = true; visibility(false); };
   const choose = button('Open another folder', FolderOpen, pick);
   function draft(contents = '', name = 'Untitled.txt') {
     if (host.hidden) show();
@@ -81,8 +86,15 @@ export function createEditor({ host, call, ask, notice, attach, insert }) {
   const text = field('textarea', 'Document text', 'Start writing...');
   const status = node('small');
   status.setAttribute('role', 'status');
-  const send = button('Attach document', Paperclip, () => attach({ name: basename(filename()), text: contents() }), 'Attach');
-  const quote = button('Quote selection', Quote, () => insert(text.value.slice(text.selectionStart, text.selectionEnd)), 'Quote selection');
+  const send = button('Attach document', Paperclip, () => {
+    if (file && !workspace && !file.readOnly) attach({ name: basename(filename()), text: contents() });
+  }, 'Attach');
+  send.id = 'attach-document';
+  const quote = button('Quote selection', Quote, () => {
+    if (file && text.selectionStart !== text.selectionEnd) insert(text.value.slice(text.selectionStart, text.selectionEnd));
+  }, 'Quote selection');
+  quote.id = 'quote-selection';
+  quote.title = 'Add only the selected text to your chat draft';
   const actions = node('div', 'ed-actions', status, send, quote);
   const sheet = node('div', 'ed-sheet', heading, warning, text, actions);
   if (!host.hasAttribute('aria-label')) host.setAttribute('aria-label', 'Local files and editor');
@@ -129,7 +141,7 @@ export function createEditor({ host, call, ask, notice, attach, insert }) {
     list.setAttribute('aria-label', location.title);
     count.textContent = query ? 'Searching...' : 'Loading...';
     try {
-      const entries = await (query ? call('findFiles', query) : call('browse', folder));
+      const entries = await (query ? local('findFiles', query) : local('browse', folder));
       if (ticket !== listing) return;
       if (!query) entries.sort((a, b) => Number(b.directory) - Number(a.directory) || names.compare(a.name, b.name));
       count.textContent = query ? `${entries.length} ${entries.length === 1 ? 'match' : 'matches'}`
@@ -152,7 +164,7 @@ export function createEditor({ host, call, ask, notice, attach, insert }) {
     return loadList();
   }
 
-  const dirty = () => !!file && (saving || file.version === null || text.value !== saved);
+  const dirty = () => !!file && !file.readOnly && (saving || file.version === null || text.value !== saved);
   const filename = () => file.version === null ? path.value.trim() : file.path;
   // Native textareas normalize line endings. Preserve the document's convention on disk.
   function contents() {
@@ -163,7 +175,7 @@ export function createEditor({ host, call, ask, notice, attach, insert }) {
 
   function update() {
     const changed = dirty();
-    const state = saving ? 'Saving...' : changed ? 'Unsaved' : 'Saved';
+    const state = file.readOnly ? 'PDF text / Read only' : saving ? 'Saving...' : changed ? 'Unsaved' : 'Saved';
     if (status.textContent !== state) status.textContent = state;
     status.classList.toggle('ed-dirty', changed);
     saveButton.disabled = !changed || saving;
@@ -174,6 +186,8 @@ export function createEditor({ host, call, ask, notice, attach, insert }) {
 
   function describe() {
     sheet.hidden = !file;
+    text.readOnly = saveButton.hidden = !!file?.readOnly;
+    send.hidden = !!workspace || text.readOnly;
     warning.hidden = true;
     problem.textContent = '';
     path.hidden = file?.version !== null;
@@ -231,7 +245,7 @@ export function createEditor({ host, call, ask, notice, attach, insert }) {
     if (dirty() && !await ask('Discard unsaved changes?', `Your changes to ${filename() || 'this draft'} will be lost.`, 'Discard')) return;
     if (ticket !== opening) return;
     try {
-      const loaded = typeof next === 'string' ? await call('readFile', next) : next;
+      const loaded = typeof next === 'string' ? await local('readFile', next) : next;
       if (ticket !== opening) return;
       // Remount on switches: setting .value alone can leave the old document in native Undo.
       host.append(sheet);
@@ -272,7 +286,7 @@ export function createEditor({ host, call, ask, notice, attach, insert }) {
     warning.hidden = true;
     update();
     try {
-      const result = await call('saveFile', target, contents(), source.version);
+      const result = await local('saveFile', target, contents(), source.version);
       if (source !== file) return;
       saving = false;
       file = result;
@@ -297,8 +311,8 @@ export function createEditor({ host, call, ask, notice, attach, insert }) {
     const pending = loadList();
     if (source && !dirty()) {
       try {
-        const next = await call('readFile', source.path);
-        if (ticket === refreshing && source === file && !dirty() && source.version !== next.version) {
+        const next = await local('readFile', source.path);
+        if (ticket === refreshing && source === file && !dirty() && (source.readOnly || source.version !== next.version)) {
           const { selectionStart, selectionEnd, scrollTop } = text;
           file = next;
           text.value = file.text;
@@ -314,14 +328,17 @@ export function createEditor({ host, call, ask, notice, attach, insert }) {
 
   function show() {
     host.hidden = false;
+    visibility(true);
     return loadList();
   }
 
-  function reset(name) {
+  function reset(name, scope = null) {
     listing++;
     opening++;
+    refreshing++;
     host.replaceChildren(top, welcome, browser, sheet);
     project = name;
+    workspace = scope;
     folder = query = search.value = saved = text.value = '';
     file = null;
     saving = add.disabled = false;
@@ -336,7 +353,7 @@ export function createEditor({ host, call, ask, notice, attach, insert }) {
   }
 
   text.oninput = path.oninput = () => { opening++; update(); };
-  text.onselectionchange = () => { quote.disabled = text.selectionStart === text.selectionEnd; };
+  text.onselect = text.onselectionchange = () => { quote.disabled = text.selectionStart === text.selectionEnd; };
   path.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) text.focus(); };
   search.oninput = () => { if (!search.value && query) browse(folder); };
   search.onkeydown = event => {
@@ -361,5 +378,5 @@ export function createEditor({ host, call, ask, notice, attach, insert }) {
     }
   });
   reset(null);
-  return { show, hide, reset, dirty, open, refresh, draft };
+  return { show, hide, reset, dirty, open, refresh, draft, get saving() { return saving; } };
 }

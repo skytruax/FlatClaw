@@ -1,39 +1,45 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 
 /**
  * Inline form for configuring a tenant's OAuth client_id / client_secret /
  * redirect_uri for one service. Posts to PATCH /api/portal/services/<svc>/oauth-app.
  *
- * The secret is intentionally not pre-filled even when configured — the
- * server preserves the existing secret if the field is left blank, so the
- * UI never echoes the secret back to the operator.
+ * A secret can only be retained for the same client ID. Never put it in
+ * React state, props, a query string or the server response.
  */
 export function OauthAppForm({
   service,
   providerLabel,
   clientIdInitial,
-  redirectUriInitial,
-  configured,
+  redirectUri,
+  saved,
+  callbackChanged,
+  invalidClient,
 }: {
   service: string;
   providerLabel: string;
   clientIdInitial: string;
-  redirectUriInitial: string;
-  configured: boolean;
+  redirectUri: string | null;
+  saved: boolean;
+  callbackChanged: boolean;
+  invalidClient: boolean;
 }) {
+  const router = useRouter();
   const [clientId, setClientId] = useState(clientIdInitial);
-  const [redirectUri, setRedirectUri] = useState(redirectUriInitial);
+  const secret = useRef<HTMLInputElement>(null);
+  const requireSecret = !saved || !clientIdInitial || clientId.trim() !== clientIdInitial;
   const [pending, startTransition] = useTransition();
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const field = e.currentTarget.elements.namedItem("clientSecret") as HTMLInputElement;
-    const clientSecret = field.value.trim();
-    field.value = "";
+    if (!redirectUri || !secret.current) return;
+    const clientSecret = secret.current.value.trim();
+    secret.current.value = "";
     setMsg(null);
     setErr(null);
     startTransition(async () => {
@@ -42,69 +48,96 @@ export function OauthAppForm({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           clientId: clientId.trim(),
-          clientSecret: clientSecret.trim(),
-          redirectUri: redirectUri.trim(),
+          clientSecret, redirectUri,
+          ...(service === "google" && { clientType: "web" }),
         }),
       }).catch(() => null);
       if (!res) return setErr("Could not reach the Portal.");
-      if (!res.ok) {
-        const j = (await res.json().catch(() => ({}))) as { error?: string };
-        setErr(j.error ?? `HTTP ${res.status}`);
-        return;
+      const result = await res.json().catch(() => null);
+      if (!res.ok || !result?.configured) {
+        return setErr(result?.error ?? "Could not confirm the saved app. Reload and check the configuration.");
       }
-      setMsg(
-        clientSecret.trim()
-          ? `${providerLabel} OAuth app saved (client_id + secret rotated).`
-          : `${providerLabel} OAuth app updated (existing secret preserved).`,
-      );
+      setClientId(clientId.trim());
+      setMsg(`${providerLabel} app saved. ${clientSecret ? "Secret stored." : "Existing secret kept."} Verify it by signing in.`);
+      router.refresh();
     });
   };
 
   const onDelete = async () => {
     if (
       !window.confirm(
-        `Delete the ${providerLabel} OAuth app config? Users will no longer be able to connect a new account until you reconfigure. Existing connected accounts keep working until their refresh token is revoked.`,
+        `Clear the ${providerLabel} OAuth app? New sign-ins and token refreshes will be unavailable until you configure it again.`,
       )
     )
       return;
     setMsg(null);
     setErr(null);
+    if (secret.current) secret.current.value = "";
     startTransition(async () => {
       const res = await fetch(`/api/portal/services/${service}/oauth-app`, {
-        method: "DELETE",
-      });
-      if (!res.ok) {
-        const j = (await res.json().catch(() => ({}))) as { error?: string };
-        setErr(j.error ?? `HTTP ${res.status}`);
-        return;
+        method: "DELETE", redirect: "error", cache: "no-store",
+      }).catch(() => null);
+      if (!res) return setErr("Could not reach the Portal.");
+      const result = await res.json().catch(() => null);
+      if (!res.ok || result?.saved !== false) {
+        return setErr(result?.error ?? "Could not confirm removal. Reload and check the configuration.");
       }
       setClientId("");
-      setRedirectUri("");
       setMsg(`${providerLabel} OAuth app config cleared.`);
+      router.refresh();
     });
   };
 
   return (
     <form method="post" autoComplete="off" onSubmit={submit} className="space-y-3">
+      {redirectUri ? (
+        <div className="space-y-1">
+          <label htmlFor={`${service}-redirect`} className="block text-xs text-[hsl(var(--fc-fg-secondary))]">
+            Authorized redirect URI (generated by Portal)
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <input id={`${service}-redirect`} readOnly value={redirectUri} onFocus={e => e.target.select()}
+              className="min-w-0 grow rounded bg-[hsl(var(--fc-bg-primary))] ring-1 ring-[hsl(var(--fc-bg-tertiary))] px-2 py-1 text-xs font-mono" />
+            <button type="button" className="fc-btn fc-btn-sm fc-btn-secondary" onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(redirectUri);
+                setMsg("Redirect URI copied.");
+              } catch {
+                setMsg("Select the redirect URI and copy it manually.");
+              }
+            }}>Copy URI</button>
+          </div>
+          {callbackChanged && <p role="alert" className="text-xs text-amber-800">The saved callback differs. Register this exact URI with {providerLabel}, then update the app here.</p>}
+        </div>
+      ) : <p role="alert" className="text-xs text-amber-800">Set PORTAL_PUBLIC_URL to the public HTTPS origin of this Portal. HTTP is only allowed on localhost.</p>}
       <div className="space-y-1">
-        <label className="block text-[11px] text-[hsl(var(--fc-fg-muted))]">
-          Client ID
+        <label htmlFor={`${service}-client-id`} className="block text-[11px] text-[hsl(var(--fc-fg-muted))]">
+          {service === "google" ? "Web application client ID" : "Client ID"}
           <span className="text-red-500"> *</span>
         </label>
         <input
+          id={`${service}-client-id`}
           type="text"
           value={clientId}
-          onChange={(e) => setClientId(e.target.value)}
-          placeholder="OAuth client ID"
+          onChange={(e) => {
+            setClientId(e.target.value);
+            setMsg(null);
+            setErr(null);
+          }}
+          placeholder={service === "google" ? "123456-example.apps.googleusercontent.com" : "OAuth client ID"}
           required
+          disabled={pending || !redirectUri}
+          spellCheck={false}
           autoComplete="off"
           className="w-full rounded bg-[hsl(var(--fc-bg-primary))] ring-1 ring-[hsl(var(--fc-bg-tertiary))] px-2 py-1 text-sm font-mono"
         />
+        {invalidClient && <p role="alert" className="text-xs text-amber-800">The stored Google client ID is invalid. Enter the Web application ID and matching secret.</p>}
+        {service === "google" && requireSecret && saved && <p className="text-xs">Disconnect existing Google accounts before changing the client ID.</p>}
       </div>
       <div className="space-y-1">
-        <label className="block text-[11px] text-[hsl(var(--fc-fg-muted))]">
+        <label htmlFor={`${service}-secret`} className="block text-[11px] text-[hsl(var(--fc-fg-muted))]">
           Client Secret
-          {configured ? (
+          {!requireSecret ? (
             <span className="ml-1 text-[hsl(var(--fc-fg-muted))]">
               (leave blank to keep existing)
             </span>
@@ -113,48 +146,31 @@ export function OauthAppForm({
           )}
         </label>
         <input
+          ref={secret}
+          id={`${service}-secret`}
           type="password"
-          name="clientSecret"
-          placeholder={configured ? "Already configured" : "OAuth client secret"}
+          placeholder={requireSecret ? "Matching OAuth client secret" : "Already configured"}
           autoComplete="off"
-          required={!configured}
+          required={requireSecret}
+          disabled={pending || !redirectUri}
           className="w-full rounded bg-[hsl(var(--fc-bg-primary))] ring-1 ring-[hsl(var(--fc-bg-tertiary))] px-2 py-1 text-sm font-mono"
         />
-      </div>
-      <div className="space-y-1">
-        <label className="block text-[11px] text-[hsl(var(--fc-fg-muted))]">
-          Redirect URI
-          <span className="text-red-500"> *</span>
-        </label>
-        <input
-          type="url"
-          value={redirectUri}
-          onChange={(e) => setRedirectUri(e.target.value)}
-          placeholder={`http://localhost:3000/api/portal/oauth/${service}/callback`}
-          required
-          autoComplete="off"
-          className="w-full rounded bg-[hsl(var(--fc-bg-primary))] ring-1 ring-[hsl(var(--fc-bg-tertiary))] px-2 py-1 text-sm font-mono"
-        />
-        <p className="text-[10px] text-[hsl(var(--fc-fg-muted))]">
-          Must match exactly what the provider has registered. Provider URL
-          rewrites/trailing slashes count.
-        </p>
       </div>
 
       {msg && (
-        <div className="rounded bg-[hsl(var(--brand-accent))/0.12] text-[hsl(var(--brand-accent))] text-xs px-3 py-2">
-          ✓ {msg}
+        <div role="status" className="rounded bg-[hsl(var(--brand-accent))/0.12] text-[hsl(var(--brand-accent))] text-xs px-3 py-2">
+          {msg}
         </div>
       )}
       {err && (
-        <div className="rounded bg-red-50 text-red-700 text-xs px-3 py-2">
-          ⚠ {err}
+        <div role="alert" className="rounded bg-red-50 text-red-700 text-xs px-3 py-2">
+          {err}
         </div>
       )}
 
       <div className="flex items-center justify-between">
         <div>
-          {configured && (
+          {saved && (
             <button
               type="button"
               onClick={onDelete}
@@ -167,12 +183,12 @@ export function OauthAppForm({
         </div>
         <button
           type="submit"
-          disabled={pending}
+          disabled={pending || !redirectUri}
           className="fc-btn fc-btn-sm fc-btn-primary disabled:opacity-70"
         >
           {pending
             ? "Saving…"
-            : configured
+            : saved
               ? "Update"
               : `Configure ${providerLabel}`}
         </button>

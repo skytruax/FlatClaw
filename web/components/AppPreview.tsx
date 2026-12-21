@@ -56,7 +56,7 @@ const screens = {
     src: "/flatcoworker/flatcrates.webp",
     width: 2160,
     height: 1520,
-    alt: "FlatCoworker compares two CSVs in the Estimating FlatCrate and flags missing costs.",
+    alt: "Two sample bid sheets selected for comparison in the Estimating FlatCrate.",
   },
 };
 

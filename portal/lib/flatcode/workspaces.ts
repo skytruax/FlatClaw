@@ -6,7 +6,7 @@ import { Readable } from "node:stream";
 import { gatewayMode, portalDataDir, workspacePathFor } from "@/lib/gateways/paths";
 import { authorize, refused, type GatewayUser } from "./access";
 import { spaces } from "./catalog";
-import { crateId, cratesFor, isMember } from "./crates";
+import { crateId, cratesFor, fileModeFor } from "./crates";
 
 const MAX_UPLOAD = 50 * 1024 * 1024;
 const MAX_DOWNLOAD = 500 * 1024 * 1024; // Existing Portal uploads can be this large.
@@ -174,13 +174,13 @@ async function upload(req: Request, user: GatewayUser, id: string, parts: string
     }
     const current = user.keyId === "portal" ? user : authorize(req);
     if (current instanceof Response) return current;
-    if (current.userId !== user.userId || current.agentId !== user.agentId || !canAccess(current, id)) {
+    if (current.userId !== user.userId || current.agentId !== user.agentId || !canAccess(current, id, true)) {
       return denied();
     }
     const { dir, owner } = await directory(root, parts, true);
     try {
       if (owner) await file.chown(owner.uid, owner.gid);
-      if (crateId.test(id) && !isMember(user.userId, id)) return denied();
+      if (crateId.test(id) && fileModeFor(user.userId, id) !== "write") return denied();
       // link, unlike rename, cannot replace an existing entry, even when two
       // members drop the same name at once.
       await link(temp, join(fdPath(dir), name));
@@ -198,24 +198,28 @@ export async function workspaceResponse(req: Request, id?: string): Promise<Resp
   return user instanceof Response ? user : workspaceFiles(req, user, id);
 }
 
-function canAccess(user: GatewayUser, id: string) {
+function canAccess(user: GatewayUser, id: string, writing: boolean) {
   if (user.crateId && user.crateId !== id) return false;
-  if (crateId.test(id)) return isMember(user.userId, id);
+  if (crateId.test(id)) {
+    const mode = fileModeFor(user.userId, id);
+    return mode === "write" || (!writing && mode === "read");
+  }
   return user.keyId !== "portal" && workspaces(user).some(s => s.id === id);
 }
 
 export async function workspaceFiles(req: Request, user: GatewayUser, id?: string): Promise<Response> {
   try {
     if (id === undefined) {
-      const groups = req.headers.get("x-flatclaw-flatcrates") === "1" ? cratesFor(user.userId).map(({ id, name, kind }) => ({ id, name, kind })) : [];
+      const groups = req.headers.get("x-flatclaw-flatcrates") === "1"
+        ? cratesFor(user.userId).map(({ id, name, kind, files }) => ({ id, name, kind, files })) : [];
       return Response.json({ workspaces: [...workspaces(user), ...groups] }, { headers: noStore });
     }
-    if (!canAccess(user, id)) return denied();
+    const writing = req.method === "POST";
+    if (!canAccess(user, id, writing)) return denied();
 
     const query = new URL(req.url).searchParams;
     const path = query.get("path") ?? "";
     const parts = path ? path.split("/") : [];
-    const writing = req.method === "POST";
     const reading = query.get("download") === "1";
     if (query.getAll("path").length > 1 || query.getAll("download").length > 1 || (writing && reading) ||
         ((writing || reading) && !path) || parts.length > MAX_PARTS || Buffer.byteLength(path) > MAX_PATH_BYTES || !parts.every(safeName)) {

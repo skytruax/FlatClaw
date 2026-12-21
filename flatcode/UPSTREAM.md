@@ -25,7 +25,7 @@ one of them stable.
 
 `tag` and `commit` say what we build. The build stops when the tag no longer points to that commit. `layer` counts our own
 versions on the same Kilo release and goes back to 1 with each new one: raising it makes a new version (PUBLISHING.md section 2).
-`publish` lists the platforms that go to the Marketplace. `packages` holds the checksums of the packages Kilo published,
+`publish` lists the platforms selected for distribution. `packages` holds the checksums of the packages Kilo published,
 for the quick way (below).
 
 ## 2. Two ways to make a package
@@ -99,7 +99,8 @@ tab or changes the 120 px reasoning rule, rather than silently losing these addi
 2. `./build/from-release.sh linux-x64`. If it stops, find where Kilo moved the piece it names, and correct the pattern.
    Do not loosen it.
 3. Run the panel tests (section 6). Also run `npm test` and `npm run build` in `flatcoworker/`, followed by
-   `xvfb-run -a npm run test:desktop` and `npm run test:project` on Linux. Run the [managed test](README.md#build-it-yourself) with the local connector.
+   `xvfb-run -a npm run test:desktop` and `npm run test:project` on Linux. Install Poppler locally for [PDF reads](../flatcoworker/README.md#work-with-files).
+   Run the [managed test](README.md#build-it-yourself) with the local connector.
 4. Read what changed in the places that matter: `git diff <old tag> <new tag> --` followed by the paths in section 5.
 5. `./build/from-source.sh`, the panel tests again on the result, and `tests/panel/native.mjs` on Windows and a Mac.
 6. Open a pull request with the test results, the list from step 4 and one sentence on each point that matters to us.

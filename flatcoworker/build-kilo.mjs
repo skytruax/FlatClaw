@@ -3,7 +3,6 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { devNull } from 'node:os';
 import { resolve } from 'node:path';
 
 // Treat the FlatCode checkout as an object cache, never as build input. In
@@ -16,8 +15,20 @@ export async function buildKilo(target) {
   const checkout = `../flatcode/.work/upstream-${version.replaceAll('.', '')}`;
   await mkdir('out', { recursive: true });
   await mkdir('../flatcode/.work', { recursive: true });
+  const dir = await mkdtemp('out/kilo-src-');
+  try {
+    return await buildPinned(target, dir, checkout, { repository, version, tag, commit });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function buildPinned(target, dir, checkout, { repository, version, tag, commit }) {
+  // Git for Windows rejects Node's device path for the null file.
+  const config = resolve(dir, 'empty.gitconfig');
+  await writeFile(config, '', { flag: 'wx' });
   const { PATH, SystemRoot, TEMP, TMP } = process.env;
-  const env = { PATH, SystemRoot, TEMP, TMP, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull,
+  const env = { PATH, SystemRoot, TEMP, TMP, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: config,
     GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0' };
   const repo = existsSync(`${checkout}/.git`) ? checkout : `../flatcode/.work/engine-${commit}.git`;
   const url = `https://github.com/${repository}`;
@@ -33,8 +44,7 @@ export async function buildKilo(target) {
       git('ls-tree', '-r', '--name-only', commit, '--', 'packages/llm', 'packages/schema').toString().split('\n').some(p => /\/(license|copying|notice)(\.|$)/i.test(p))) {
     throw new Error('Kilo Code license changed. Review the new notices before building.');
   }
-  const dir = await mkdtemp('out/kilo-src-');
-  try {
+  {
     const input = git('archive', '--format=tar', commit, '--', 'LICENSE', 'packages/llm/src',
       'packages/schema/src/llm.ts', 'packages/schema/src/schema.ts');
     execFileSync('tar', ['-xf', '-', '-C', dir], { input, env });
@@ -63,7 +73,5 @@ export async function buildKilo(target) {
     const sha256 = createHash('sha256').update(await readFile(`${target}/engine.js`)).digest('hex');
     await writeFile(`${target}/core.json`, JSON.stringify({repository, version, tag, commit, sha256}));
     return { licenses, notice: `Kilo Code ${version} (packages/llm and packages/schema)\n${url}/tree/${commit}\n${license}` };
-  } finally {
-    await rm(dir, { recursive: true, force: true });
   }
 }

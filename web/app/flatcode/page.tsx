@@ -229,12 +229,12 @@ export default function FlatCodePage() {
               {
                 Icon: Server,
                 title: "Choose Personal or a FlatCrate",
-                body: "Personal does not inherit a team’s tools. Choose an assigned FlatCrate to use team files and connections. To change teams, finish active work, choose Switch FlatClaw workspace and reload the window. This does not isolate your local project directory.",
+                body: "Personal does not inherit team tools. In a FlatCrate you can read shared files, but uploads require write access. To change teams, finish active work, choose Switch FlatClaw workspace and reload the window. This does not isolate your local project directory.",
               },
               {
                 Icon: Plug,
                 title: "Authorize services once",
-                body: "Manage connections opens the Portal. Browser OAuth is available where configured. Your account can have different permissions in each FlatCrate. Supported changes to the six managed services need Portal approval, separate from local prompts.",
+                body: "Manage connections opens the Portal. Google Workspace is off by default and needs a web OAuth client for your tenant. Connect your own account after setup. Writes to the six managed services need Portal approval, separate from local prompts.",
               },
             ].map(({ Icon, title, body }) => (
               <div key={title} className="flex gap-3">
@@ -358,7 +358,7 @@ export default function FlatCodePage() {
             ["Can I use it beside Kilo Code?", "Yes. Each has its own icon, sessions, settings and keys. They share only the files of a project, so a project set up for one works in the other."],
             ["How do I turn on project memory?", "Memory starts off for each project. Use /memory on, then /memory remember followed by a project fact. Check /memory show in a new chat. Notes are saved locally and can be included in requests to your model. This is separate from indexing and chat history."],
             ["How do I manage long conversations?", "Use /compact to summarize older turns. In Settings → Context, set Auto Compaction Limit to a percentage to summarize earlier. A blank setting uses the model’s safety limit, not the example value."],
-            ["How do I add an MCP server?", "With your own provider, open Agent Behaviour, then MCP Servers in FlatCode settings. For Gateway, use Manage connections to authorize your own accounts in the Portal. Your administrator chooses which services each team can use."],
+            ["How do I add an MCP server?", "With your own provider, open Agent Behaviour, then MCP Servers in FlatCode settings. For Gateway, use Manage connections to authorize your own accounts in the Portal. Administrators set access to each service per member in each FlatCrate."],
             ["Which editors does it work in?", `Use the VSIX for Visual Studio Code or the ZIP for PyCharm ${pycharm.requires} or newer on an Apple silicon Mac. Agent Manager and managed access are not part of the PyCharm preview.`],
             ["How do I remove it?", "In PyCharm, open Settings → Plugins → Installed and uninstall FlatCode. In VS Code, use the Extensions view or run code --uninstall-extension flatclaw.flatcode."],
           ].map(([q, a]) => (

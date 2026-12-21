@@ -9,7 +9,7 @@ import { GITHUB_URL, SCHEDULE_DEMO_URL, SITE_VERSION } from "@/lib/site";
 import { BidCalculator, WorkspaceTour } from "./Tour";
 
 const title = `FlatCoworker ${nativeDesktop.version} for desktop`;
-const description = "Build the native desktop app from source. Compare bids with your own provider or use FlatClaw Gateway to work with team files, assigned models and connected services.";
+const description = "Build the native preview from source. Compare local and team files in chat with your approval. Use your own provider or connect to FlatClaw Gateway.";
 
 export const metadata: Metadata = {
   title,
@@ -28,12 +28,12 @@ export default function FlatCoworkerPage() {
             <div className="mb-6 flex flex-wrap items-center gap-3">
               <Image src="/flatcoworker/mark.svg" width={42} height={42} alt="" />
               <span className="text-xl font-semibold tracking-tight">FlatCoworker</span>
-              <span className="border-l border-white/30 pl-3 text-sm text-sky-200">{nativeDesktop.version} · Native desktop</span>
+              <span className="border-l border-white/30 pl-3 text-sm text-sky-200">{nativeDesktop.version} · Native desktop preview</span>
             </div>
             <h1 className="text-balance text-[2.65rem] font-bold leading-[1.05] tracking-tight sm:text-6xl lg:text-[3.4rem] xl:text-6xl">
               Your files. <span className="text-sky-300">Your choice of AI.</span>
             </h1>
-            <p className="mt-5 max-w-lg text-lg leading-relaxed text-slate-100">Check an invoice, compare quotes or draft a reply. Attach files to a personal chat or open a FlatCrate to work with your team’s files and tools.</p>
+            <p className="mt-5 max-w-lg text-lg leading-relaxed text-slate-100">Compare a quote on your computer with the bid your team shared. Ask in chat, review each file request and draft a follow-up without syncing your folder.</p>
             <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-4 text-sm font-semibold">
               <a href={nativeDesktop.source} className="inline-flex items-center gap-2 rounded-lg bg-white px-5 py-3 text-sky-950 hover:bg-sky-100">
                 <CodeXml size={18} aria-hidden="true" />View source on GitHub
@@ -41,11 +41,11 @@ export default function FlatCoworkerPage() {
               <a href="#download" className="inline-flex items-center gap-2 py-2 underline-offset-4 hover:underline">Build instructions <ArrowDown size={17} aria-hidden="true" /></a>
               <a href="#workspace" className="inline-flex items-center gap-2 py-2 text-sky-200 underline-offset-4 hover:underline">Get started <ArrowDown size={17} aria-hidden="true" /></a>
             </div>
-            <p className="mt-4 text-sm text-slate-200">Source only. No signed desktop installers are available for this release.</p>
+            <p className="mt-4 text-sm text-slate-200">Source only. This preview has no public desktop installers.</p>
           </div>
           <figure className="mx-auto w-full max-w-2xl">
-            <Screenshot src="/flatcoworker/flatcrates.webp" alt="FlatCoworker compares two CSV files in the Estimating FlatCrate. Bid A costs $8,400 less before cleanup and rental." caption="Comparing bids in a FlatCrate" width={2160} height={1520} preload />
-            <figcaption className="mt-4 text-sm text-sky-100">Synthetic example: five files in the workspace, two attached to this chat. <a href="#estimating" className="underline underline-offset-4">Try the bid comparison.</a></figcaption>
+            <Screenshot src="/flatcoworker/flatcrates.webp" alt="Two sample bid sheets selected for comparison in the Estimating FlatCrate." caption="Comparing bids in a FlatCrate" width={2160} height={1520} preload />
+            <figcaption className="mt-4 text-sm text-sky-100">This example uses attachments. A model marked <strong>Tools</strong> can also ask to read the bids directly. <a href="#estimating" className="underline underline-offset-4">Try the bid comparison.</a></figcaption>
           </figure>
         </div>
       </div>
@@ -69,8 +69,8 @@ export default function FlatCoworkerPage() {
         <div className="grid items-center gap-8 md:grid-cols-[1fr_1.2fr] lg:gap-14">
           <div className="space-y-6">
             {[
-              { Icon: Network, name: "FlatClaw Gateway", body: "In your Portal, open FlatCrates. Connect the accounts you need and choose New key for this installation. In the app, put the Portal address in Gateway address and the key in Device token. Choose Connect to Gateway." },
-              { Icon: Plug, name: "Use another provider", body: "Choose Synthetic, OpenAI or a compatible endpoint, enter its settings and select Start chatting. Your messages and attachments go directly to that provider under your API plan. This connection has no team tools." },
+              { Icon: Network, name: "FlatClaw Gateway", body: "In the Portal, open Your apps and teams. Connect the accounts you need and choose Device keys → New key. In the app, enter the Portal address in Gateway address and the key in Device token. Choose Connect to Gateway." },
+              { Icon: Plug, name: "Use another provider", body: "Choose Synthetic, OpenAI or a compatible endpoint, enter its settings and select Start chatting. Messages, attachments and approved file results go directly to that provider. This connection has no team tools." },
               { Icon: FolderOpen, name: "Work offline", body: "Open a local folder and edit files without connecting to a provider. You need a connection to send a message. Save your work before switching to Gateway: local files close and unsent drafts and attachments are cleared." },
             ].map(({ Icon, name, body }) => (
               <article key={name} className="border-t border-slate-300 pt-5">
@@ -88,16 +88,16 @@ export default function FlatCoworkerPage() {
       </Section>
 
       <Section id="native-preview" variant="soft" eyebrow="FlatCrates · Managed access" title="Share the bid sheets, not the conversation"
-        lede="Start in Personal for your own files. Select a FlatCrate to use a team’s shared files and authorized tools. Personal does not inherit those tools.">
+        lede="Choose My files for your personal server workspace or a FlatCrate for your team. Members can read shared files. Administrators grant upload access and access to each service separately for each member.">
         <div className="grid items-center gap-9 md:grid-cols-[1fr_1.4fr] lg:gap-16">
           <div className="space-y-6 leading-relaxed text-slate-700">
             <div>
-              <h3 className="mb-2 text-xl font-semibold text-slate-900">Choose what the team sees</h3>
-              <p>Upload two sample bids to the Estimating FlatCrate. Every member can see those files. Opening a local folder does not sync it, and your personal files stay separate.</p>
+              <h3 className="mb-2 text-xl font-semibold text-slate-900">Link one local folder</h3>
+              <p>Keep your team selected. Under <strong>Local project</strong>, choose <strong>New</strong>, name the folder and choose its parent, or use <strong>Open</strong> for an existing folder. The link lasts for this connection. Nothing uploads or syncs automatically.</p>
             </div>
             <div>
-              <h3 className="mb-2 text-xl font-semibold text-slate-900">Ask your own question</h3>
-              <p>Uploading a file does not attach it to a chat. Choose the files to send with your question. The selected model receives that content, but teammates do not get your sessions or credentials.</p>
+              <h3 className="mb-2 text-xl font-semibold text-slate-900">Ask in chat without attaching files</h3>
+              <p>Choose a model marked <strong>Tools</strong>. In chat it can ask to list or read files in the active personal or team workspace on the server, or in your selected local project. Approve each request separately to share names or text with the model.</p>
             </div>
             <div>
               <h3 className="mb-2 text-xl font-semibold text-slate-900">Switch models in the same chat</h3>
@@ -105,13 +105,14 @@ export default function FlatCoworkerPage() {
             </div>
             <div>
               <h3 className="mb-2 text-xl font-semibold text-slate-900">Review a tool request</h3>
-              <p>Choose a model marked <strong>Tools</strong>. Check the service and proposed action before choosing <strong>Allow once</strong> or <strong>Decline</strong>. Supported changes to the six managed services also need approval in the Portal.</p>
+              <p>Check the target and action before choosing <strong>Allow once</strong> or <strong>Decline</strong>. Writes to the six managed services also need Portal approval before they run.</p>
               <Link href="/gateway/#services" className="mt-3 inline-flex items-center gap-2 font-semibold text-sky-800 hover:underline">See how tool access works <ArrowRight size={17} aria-hidden="true" /></Link>
             </div>
           </div>
           <figure className="mx-auto w-full max-w-2xl">
             <Screenshot src="/flatcoworker/models.webp" caption="Change models in a conversation" alt="FlatCoworker’s model picker shows the assigned models grouped by provider." width={2160} height={1520} />
-            <figcaption className="mt-4 text-sm leading-relaxed text-slate-600">Sample model choices. Reasoning levels depend on the model and your administrator’s policy. Switching teams opens a separate set of conversations and permissions.</figcaption>
+            <figcaption className="mt-4 text-sm leading-relaxed text-slate-600">Sample model choices. Without Tools, attach the files or paste the text you want to share. Switching teams changes your conversations and permissions.</figcaption>
+            <p className="mt-4 text-sm leading-relaxed text-slate-600"><strong>Reading PDFs:</strong> Install Poppler (<code>pdftotext</code>) for local text extraction. The limit is 16 MiB per PDF read or per batch of PDF attachments. Text is truncated at 64,000 bytes. There’s no OCR for image-only scans.</p>
             <details className="mt-5 text-sm leading-relaxed text-slate-600">
               <summary className="cursor-pointer font-semibold text-sky-800">What happens to my history?</summary>
               <p className="mt-2">Managed chats stay in memory on this device until you disconnect, switch providers, quit or the app detects lost access. Direct chats with a key are encrypted locally for that connection. Forgetting a saved key doesn’t erase that history or revoke a device in the Portal.</p>
@@ -121,7 +122,7 @@ export default function FlatCoworkerPage() {
       </Section>
 
       <Section id="teams" eyebrow="Website examples" title="From the invoice to the job site"
-        lede="Choose a sample workspace to see which files to attach and what to ask. These examples run in your browser without sending files or contacting a model.">
+        lede="Choose a sample workspace to see which files to compare and what to ask. These examples run in your browser without sending files or contacting a model.">
         <WorkspaceTour />
       </Section>
 

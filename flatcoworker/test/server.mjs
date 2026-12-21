@@ -53,7 +53,7 @@ export async function start(t) {
       return respond(scope ? state.policies.get(scope) : state.session);
     }
     if (route === '/workspaces') return respond({ workspaces: state.spaces });
-    if (route === '/workspaces/personal') {
+    if (route === '/workspaces/personal' && !state.projectFiles.has('personal')) {
       if (state.holdListing) await state.holdListing.promise;
       return respond({ files: [] });
     }

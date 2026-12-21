@@ -1,7 +1,8 @@
 // Site-wide constants. Single source of truth for version, external links, and
 // the demo-booking URL so the nav button, hero CTA, and pages stay in sync.
 
-export const SITE_VERSION = "v0.4.11";
+export const SITE_VERSION = "v0.4.12";
+export const SITE_RELEASE_DATE = "December 21, 2026";
 export const SITE_LICENSE = "Apache 2.0";
 
 // Partnership inquiries — cloud providers, GPU platforms, implementation firms.

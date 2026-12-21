@@ -24,9 +24,9 @@ const apps = [
   {
     href: "/flatcoworker/",
     screen: "coworker",
-    status: "Native desktop · Source only",
+    status: "Native desktop preview · Source only",
     name: `FlatCoworker ${nativeDesktop.version}`,
-    body: "Compare bids, spot missing costs and draft a follow-up. Work with your own files or open a team workspace. Build from source while signed installers are unavailable.",
+    body: "Compare a team bid with a local quote. In chat, a model marked Tools can list and read files with your approval. Linking a folder doesn’t sync it.",
     action: "Tour the desktop app and see the source",
   },
 ] as const;
@@ -66,7 +66,7 @@ export default function HomePage() {
         <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-[hsl(var(--brand-primary))] p-5 text-white sm:p-7">
           <div className="max-w-2xl">
             <h3 className="text-xl font-bold"><Link href="/gateway/" className="hover:underline">FlatClaw Gateway</Link></h3>
-            <p className="mt-2 text-sm leading-relaxed text-sky-100">Choose Personal or a FlatCrate, a team workspace with shared files and its own tool permissions. Your team shares files you put there, not your sign-in or chat history.</p>
+            <p className="mt-2 text-sm leading-relaxed text-sky-100">Choose Personal or a team FlatCrate. Each member has separate permissions for shared files and each service. Teammates don’t share sign-ins or chat history.</p>
           </div>
           <div className="flex flex-wrap gap-4 text-sm font-semibold underline underline-offset-4">
             <Link href="/gateway/#setup">Connect a device</Link>
@@ -114,9 +114,9 @@ export default function HomePage() {
               For work with connected services
             </h3>
             <p className="text-sm leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
-              Give a team read-only access to Jira, for example, and allow proposed
-              changes to a spreadsheet. Check the connected account’s permissions
-              and review each change in the Portal. Tool results can reach the selected model.
+              Give one member read-only access to Jira and let another propose
+              comments. Check the connected account’s permissions and review each
+              change in the Portal. Tool results can reach the selected model.
             </p>
           </div>
         </div>
@@ -290,7 +290,7 @@ export default function HomePage() {
             ["Frontend", "Next.js 16 + React 19 + TypeScript + SQLite"],
             ["Auth", "Portal roles, per-installation device keys and account connections with OAuth where supported"],
             ["Memory", "Harness-native per-agent SQLite — keyword search, seeded per agent"],
-            ["FlatCrates", "Team workspaces, per-service permissions and approval for managed changes"],
+            ["FlatCrates", "Per-member access to shared files and each service, with Portal approval for managed writes"],
             ["Channels", "Storefront chat widget · email · Slack / Teams", "v0.5"],
             ["Voice agents", "On your own lines, same rule books and case records", "v0.6"],
             ["Knowledge search", "Cited answers over your documents, with access walls", "v0.6"],

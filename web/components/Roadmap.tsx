@@ -1,15 +1,15 @@
 import { extension, nativeDesktop } from "@/lib/downloads";
-import { GITHUB_URL, SITE_VERSION } from "@/lib/site";
+import { GITHUB_URL, SITE_RELEASE_DATE, SITE_VERSION } from "@/lib/site";
 
 const milestones = [
   {
-    version: SITE_VERSION,
+    version: `${SITE_VERSION} · ${SITE_RELEASE_DATE}`,
     status: "Current",
     points: [
-      "FlatClaw Gateway is part of the Portal. Members can authorize accounts and create or revoke a key per installation. Administrators assign models, reasoning options and weekly limits.",
-      "FlatCrates bring together team files and tool permissions. Personal stays separate. Supported changes through Google Workspace, Atlassian Cloud, Slack, Fireflies, Figma and paired Figma Canvas require Portal approval.",
-      `FlatCode ${extension.version} for VS Code and native FlatCoworker ${nativeDesktop.version} can change assigned models in the same conversation. FlatCoworker is available as source only, without signed installers.`,
-      "FlatCode can index a project with local Ollama and LanceDB after you opt in. Your embedding provider and chat model are separate choices.",
+      `FlatCoworker ${nativeDesktop.version} is a source-only native preview. With a Tools model, approve file listings and reads in chat, including PDF text with Poppler.`,
+      "Create or open a local project alongside a team FlatCrate without syncing files. Administrators set shared file access and each service separately for every member.",
+      "Google Workspace is off by default. After tenant web OAuth setup, members authorize their own accounts in the Portal. Managed writes need Portal approval first.",
+      `FlatCode ${extension.version} for VS Code remains available from ${extension.release}. Both apps can switch assigned models in the same conversation.`,
     ],
   },
   {

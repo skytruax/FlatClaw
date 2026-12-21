@@ -8,8 +8,8 @@ import {
   makeConfirmationRef, roleAgents, routeFor,
   type ApprovalDecision, type PendingApproval, type ResolvedApproval,
 } from "@/lib/openclaw/approvals";
-import { audit, deviceUser, type GatewayUser } from "./access";
-import { groupedServices, isMember, serviceModeFor } from "./crates";
+import { audit, deviceUser, scopedUser, type GatewayUser } from "./access";
+import { groupedServices, serviceModeFor } from "./crates";
 
 const approvals = schema.flatcodeApprovals;
 type Row = typeof approvals.$inferSelect;
@@ -79,7 +79,10 @@ export async function queueApproval(
     ? url.origin : "";
   const id = `FC-${randomBytes(10).toString("hex").toUpperCase()}`;
   const identity = { id, userId: user.userId, keyId: user.keyId, agentId: user.agentId, service, tool, crateId: user.crateId ?? null };
-  if (!activeRequester(identity)) throw new Error("This connection is no longer available.");
+  // A slow connector may return a proposal after the edit that expired its queue.
+  if (!activeRequester(identity) || (user.crateId && scopedUser(user, user.crateId)?.crateRevision !== user.crateRevision)) {
+    throw new Error("This connection is no longer available.");
+  }
   const payload = JSON.stringify({ approval, composedRequest, whyNotAutomatic });
   const sealed = JSON.stringify(encrypt(payload, aad(identity)));
   const createdAt = new Date();
@@ -103,7 +106,7 @@ function viewer(userId: string) {
 }
 
 function routedRequest(row: Row, me: ReturnType<typeof viewer>): PendingApproval | null {
-  if (row.crateId && !isMember(me.userId, row.crateId)) return null;
+  if (row.crateId && serviceModeFor(me.userId, row.crateId, row.service) !== "write") return null;
   if (!row.sealed || !me.agentId || (row.userId !== me.userId && !me.roles.has(row.service))) return null;
   const { approval, composedRequest, whyNotAutomatic } = JSON.parse(
     decrypt(JSON.parse(row.sealed), aad(row)),
@@ -204,7 +207,8 @@ export async function decideApproval(userId: string, id: string, decision: Appro
     } else if (activeRequester(row) && await checkTool(row.userId, row.service, row.tool, row.crateId)) {
       // Gateway I/O can outlive a device revocation or role change.
       const me = viewer(userId);
-      if (activeRequester(row) && (!row.crateId || isMember(userId, row.crateId)) && me.agentId && routeFor(pending, me.agentId, me.roles.get(row.service))) {
+      if (activeRequester(row) && (!row.crateId || serviceModeFor(userId, row.crateId, row.service) === "write") &&
+          me.agentId && routeFor(pending, me.agentId, me.roles.get(row.service))) {
         done = !!(await executeApprovedRequest(pending, userId, row.userId));
       }
     }

@@ -1,18 +1,20 @@
-import { auth } from "@/lib/auth/config";
+import { headers } from "next/headers";
+import Link from "next/link";
+import { requireAdmin } from "@/lib/auth/guards";
 import { PageHeader } from "@/components/shell/PageHeader";
-import { redirect } from "next/navigation";
 import "@/lib/openclaw/services";
-import { listManagedMcpServices } from "@/lib/openclaw/managed-mcp";
-import { readOauthAppStatus } from "@/lib/credentials/oauth-app";
-import { browserAuth } from "@/lib/credentials/oauth-browser";
+import { isServiceEnabled, isServiceHidden, listManagedMcpServices } from "@/lib/openclaw/managed-mcp";
+import { browserAppStatus, browserAuth } from "@/lib/credentials/oauth-browser";
 import { OauthAppForm } from "@/components/services/OauthAppForm";
 
 export const dynamic = "force-dynamic";
 
 export default async function OauthAppsPage() {
-  const session = await auth();
-  if (!session?.user) redirect("/login");
-  if (session.user.role !== "admin") redirect("/me/chat");
+  const admin = await requireAdmin();
+  // Let the callback helper use the same origin rules as the API, including
+  // loopback development. No usable fallback if the origin is missing.
+  const request = new Request("http://portal.invalid", { headers: await headers() });
+  const [enabled, hidden] = await Promise.all([isServiceEnabled("google"), isServiceHidden("google")]);
 
   const services = listManagedMcpServices().flatMap((svc) => {
     const oauth = browserAuth(svc);
@@ -20,7 +22,7 @@ export default async function OauthAppsPage() {
   });
   const tiles = await Promise.all(
     services.map(async ({ svc, oauth }) => {
-      const status = await readOauthAppStatus(svc.service);
+      const status = await browserAppStatus(request, svc.service);
       return {
         service: svc.service,
         label: svc.label,
@@ -52,7 +54,8 @@ export default async function OauthAppsPage() {
         tiles.map((t) => (
           <div
             key={t.service}
-            className="fc-card p-4"
+            id={`oauth-${t.service}`}
+            className="fc-card scroll-mt-4 p-4"
           >
             <div className="flex items-start gap-3">
               <div className="w-8 h-8 rounded-full bg-[hsl(var(--fc-bg-tertiary))] flex items-center justify-center text-base shrink-0">
@@ -70,13 +73,31 @@ export default async function OauthAppsPage() {
                     </span>
                   ) : (
                     <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded text-amber-600 bg-amber-50">
-                      not configured
+                      {t.status.saved ? "check configuration" : "not configured"}
                     </span>
                   )}
                 </div>
                 <p className="text-xs text-[hsl(var(--fc-fg-muted))] mt-0.5">
                   {t.description}
                 </p>
+                {t.service === "google" && (
+                  <div className="mt-3 space-y-2 text-xs leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
+                    <h3 className="font-semibold">Set up Google sign-in</h3>
+                    <ol className="list-decimal space-y-1 pl-4">
+                      <li>In one <a className="underline" href="https://console.cloud.google.com/apis/library" target="_blank" rel="noreferrer">Google Cloud project</a>,
+                        enable the Gmail, Calendar, Drive, Docs, Sheets, Slides, Forms, Chat, Tasks and People APIs. Configure the Chat app for user access.</li>
+                      <li>In <a className="underline" href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noreferrer">Google Auth Platform</a>,
+                        configure branding, audience and the scopes below. Add test users if testing. Restricted scopes may need Workspace admin approval and Google verification.</li>
+                      <li>Create an OAuth client of type <strong>Web application</strong>, not Desktop. Add the exact redirect URI below to Authorized redirect URIs, then save its ID and secret here.</li>
+                      <li>Make Google visible in <Link className="underline" href="/admin/settings#service-visibility">Settings</Link> ({hidden ? "hidden" : "visible"}) and turn on the
+                        {" "}<Link className="underline" href={`/admin/users/${encodeURIComponent(admin.id)}#service-connections`}>Google tenant switch</Link> ({enabled ? "on" : "off"}).
+                        Saving this app does not change either setting.</li>
+                      <li>Grant each member Google access in <Link className="underline" href="/admin/flatcrates">FlatCrates</Link>. Each signs in separately under
+                        {" "}<Link className="underline" href="/me/flatcrates#connections">Personal connections</Link> using Connect with Google.</li>
+                    </ol>
+                    <p>If Google reports <code>redirect_uri_mismatch</code>, check the client type, URL and trailing slash. External apps in Testing may need sign-in again after seven days.</p>
+                  </div>
+                )}
                 {t.service === "slack" && <p className="mt-1 text-xs">Use a Slack app enabled for MCP and PKCE with user scopes, not bot scopes.</p>}
                 {t.service === "figma" && <p className="mt-1 text-xs">This is a Figma REST app. Variables require Enterprise. Pair Canvas separately in FlatCrates.</p>}
                 <details className="text-[10.5px] mt-2 text-[hsl(var(--fc-fg-muted))]">
@@ -98,8 +119,10 @@ export default async function OauthAppsPage() {
                 service={t.service}
                 providerLabel={t.providerLabel}
                 clientIdInitial={t.status.clientId ?? ""}
-                redirectUriInitial={t.status.redirectUri ?? ""}
-                configured={t.status.configured}
+                redirectUri={t.status.redirectUri}
+                saved={t.status.saved}
+                callbackChanged={t.status.callbackChanged}
+                invalidClient={t.status.invalidClient}
               />
             </div>
           </div>
@@ -111,7 +134,7 @@ export default async function OauthAppsPage() {
           How redirect URIs work
         </h3>
         <p>
-          The redirect URI you configure here must match exactly what the
+          The redirect URI generated by this Portal must match exactly what the
           provider has registered for this OAuth client. The portal&apos;s
           callback path follows the pattern{" "}
           <code className="font-mono">

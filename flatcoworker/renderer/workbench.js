@@ -17,16 +17,35 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
   let projects = [local], projectId = null, currentId = null, sequence = 0, navigating = false;
   let matches = [], unavailable = false;
   const savedId = id => id?.startsWith('draft:') ? null : id;
+  const wide = matchMedia('(min-width: 1200px)');
+  let sidebar = true;
+  function layout() {
+    const visible = sidebar && (!managed() || wide.matches || el('editor').hidden);
+    el('sidebar').hidden = !visible;
+    el('toggle').setAttribute('aria-expanded', String(visible));
+  }
+  wide.onchange = layout;
   const editor = createEditor({ host: el('editor'), call, ask, notice, attach,
+    visibility(visible) {
+      el('show-files').setAttribute('aria-expanded', String(visible));
+      el('local-project').setAttribute('aria-expanded', String(visible));
+      layout();
+    },
     insert(text) {
+      if (locked() || navigating || !project || (managed() && connection().space !== projectId)) return;
       const prompt = el('prompt');
-      const next = [prompt.value, text.split('\n').map(line => `> ${line}`).join('\n')].filter(Boolean).join('\n\n');
+      const next = [prompt.value, text.split('\n').map(line => `> ${line}`).join('\n')].filter(Boolean).join('\n\n') + '\n';
       if (next.length > prompt.maxLength) return notice('Select a shorter excerpt.');
-      prompt.value = next + '\n';
+      prompt.value = next;
       renderSessions();
       prompt.focus();
     },
   });
+  function showSidebar(visible) {
+    sidebar = visible;
+    if (visible && managed() && !wide.matches && !el('editor').hidden) editor.hide();
+    else layout();
+  }
   const safe = fn => async event => {
     try { await fn(event); }
     catch (error) {
@@ -54,11 +73,16 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     el('mode').value = mode;
     el('mode-name').textContent = el('mode').selectedOptions[0].textContent;
     el('mode-picker').dataset.mode = mode;
+    if (provider) el('empty-help').textContent = project
+      ? 'Ask about saved files and PDFs in your local project. No attachment needed.'
+      : 'Ask a question, attach files or open a local project to chat about its files.';
     el('privacy').textContent = !provider ? 'Files and drafts stay on this device until you connect and send.'
+      : mode === 'chat' && project ? `Chat goes to ${provider.company}. You approve each local file request.`
       : mode === 'chat' ? `Chat and attachments go to ${provider.company}. No folder access.`
       : mode === 'agent' ? 'Review each folder action before sharing or changing files.' : 'Read-only plan. Review each request before sharing project data.';
   }
   el('mode').onchange = safe(async () => {
+    if (managed()) return;
     const mode = el('mode').value;
     setMode('chat');
     if (mode !== 'chat' && !project && !await pick()) return;
@@ -101,13 +125,18 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
   }
   function setProject(name, git = false) {
     project = name;
-    editor.reset(name);
-    el('git').hidden = !git;
+    if (!name || managed()) editor.hide();
+    editor.reset(name, managed() ? projectId : null);
+    el('git').hidden = managed() || !git;
     el('undo-edit').hidden = true;
-    setMode('chat');
+    el('linked-folder').hidden = !managed() || !name;
+    el('local-name').textContent = managed() && name ? name : '';
+    el('local-project').title = managed() && name ? `Show or hide local files: ${name}` : '';
+    if (!managed()) setMode('chat');
   }
   async function navigate(action) {
     if (navigating || locked()) return false;
+    if (editor.saving) return notice('Wait for the current save to finish.');
     navigating = el('desk').inert = true;
     try { return await action(); }
     finally {
@@ -117,23 +146,80 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
   }
   const discardEdits = () => !editor.dirty() || ask('Discard unsaved edits?',
     'Unsaved edits to the open file will be lost. Your chat draft will stay with its session.', 'Discard edits');
-  const pick = () => navigate(async () => {
-    if (managed() || !await discardEdits()) return false;
-    const info = await call('pickFolder');
-    if (!info) return false;
-    projects = [local, ...await call('projects')];
-    if (info !== projectId || unavailable) await activate(info, last.get(info) ?? null);
-    else renderProjects();
+  const canPick = () => !managed() || (!!projectId && projectId === connection().space);
+  const pick = (name = null) => navigate(async () => {
+    const target = projectId, account = connection()?.connection;
+    const current = () => target === projectId && account === connection()?.connection;
+    if (!canPick() || !await discardEdits() || !current()) return false;
+    if (managed()) {
+      const info = await call('linkFolder', target, name);
+      if (!info || !current()) return false;
+      // A local folder changes neither the Gateway conversation nor its draft.
+      setProject(info.name);
+      renderHome();
+    } else {
+      const id = await call('pickFolder', name);
+      if (!id || !current()) return false;
+      const available = await call('projects');
+      if (!current()) return false;
+      projects = [local, ...available];
+      if (id !== projectId || unavailable) await activate(id, last.get(id) ?? null);
+      else renderProjects();
+    }
     await editor.show();
     return true;
   });
-  el('editor').addEventListener('pickfolder', safe(pick));
-  bind('pick-folder', pick);
-  bind('show-files', async () => {
+  el('editor').addEventListener('pickfolder', safe(() => pick()));
+  bind('pick-folder', () => pick());
+  bind('new-project', () => {
+    if (!canPick() || locked() || navigating) return;
+    display('New local project', 'project-panel');
+    const label = node('label', '', 'Project name');
+    const input = node('input', 'field');
+    label.htmlFor = input.id = 'project-name';
+    input.maxLength = 255;
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    const error = node('p', 'error');
+    error.id = 'project-error';
+    error.setAttribute('role', 'alert');
+    input.setAttribute('aria-describedby', error.id);
+    const create = button('Choose parent folder', async () => {
+      const name = input.value.trim();
+      if (!name || /^\.|\.$|[<>:"/\\|?*]/.test(name)) {
+        error.textContent = 'Enter a single folder name, not a path. Do not start or end with a period.';
+        input.focus();
+        return;
+      }
+      panel.close();
+      await pick(name);
+    }, 'primary');
+    create.id = 'create-project';
+    input.oninput = () => { error.textContent = ''; };
+    input.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) create.click(); };
+    const row = node('div', 'row');
+    row.append(button('Cancel', () => panel.close(), 'outlined'), create);
+    body.append(node('p', 'hint', managed()
+      ? 'The new folder stays on this device. This workspace remembers it until you disconnect. Nothing is uploaded.'
+      : 'Choose where to create a new folder on this device.'), label, input, error, row);
+    input.focus();
+  });
+  bind('unlink-folder', () => navigate(async () => {
+    const target = projectId;
+    if (!managed() || !canPick() || !project || !await discardEdits() || target !== projectId) return;
+    await call('unlinkFolder', target);
+    if (target !== projectId || !managed()) return;
+    setProject(null);
+    renderHome();
+  }));
+  const toggleEditor = async () => {
+    if (!canPick() || navigating || locked()) return;
     if (!el('editor').hidden) return editor.hide();
     if (!project) return pick();
     await editor.show();
-  });
+  };
+  bind('local-project', toggleEditor);
+  bind('show-files', toggleEditor);
 
   function renderHome() {
     const home = el('managed-home');
@@ -151,7 +237,16 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     }
     el('empty-help').textContent = !active ? 'Choose a project to start.'
       : active.id === 'personal' ? 'You are in your personal workspace.'
+      : active.files === 'read' ? `You are working in ${active.name}. Shared files are read only.`
       : `You are working in ${active.name}. Uploads here are shared with the team.`;
+    const tools = connection().models.find(model => model.id === connection().model)?.tools;
+    const scope = active?.id === 'personal' ? 'personal' : 'shared';
+    if (active) home.append(node('p', '', tools
+      ? `Ask about ${scope} files${project ? ' and your local project' : ''}, including PDFs. No attachment needed.`
+      : 'Choose a model marked Tools to ask about files and PDFs without attaching them.'));
+    const sharing = tools ? 'You approve each file request from the model.' : 'Attach a workspace file or quote text to share it with the model.';
+    el('privacy').textContent = !active ? 'Choose a workspace to chat.'
+      : `${project ? 'Saving locally does not upload files. ' : ''}${sharing}`;
     if (teams.length && (!active || active.id === 'personal')) {
       const list = node('div', 'team-shortcuts');
       list.setAttribute('role', 'group');
@@ -173,6 +268,10 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
 
   function renderProjects() {
     renderHome();
+    const actions = el('project-actions');
+    const heading = el(managed() ? 'local-heading' : 'projects-heading');
+    if (actions.parentNode !== heading) heading.append(actions);
+    el('local-projects').hidden = !managed() || !projectId;
     const list = el('projects');
     const seen = new Map();
     list.replaceChildren(...projects.map(space => {
@@ -265,7 +364,7 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     state = all;
     matches = filtered.items;
     recent = state.items.find(item => item.id === currentId);
-    el('session-name').textContent = recent?.name || (project ? `New session in ${project}` : 'New session');
+    el('session-name').textContent = managed() ? '' : recent?.name || (project ? `New session in ${project}` : 'New session');
     el('session-menu').hidden = !provider || !recent;
     el('storage-status').textContent = state.persistent ? 'Encrypted history on this device'
       : connection() ? 'Sessions until disconnect' : 'Drafts in memory only';
@@ -285,9 +384,10 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
   });
 
   function activity(step) {
+    const scope = managed() && !step.name.includes('workspace') ? 'local project / ' : '';
     const label = step.name.replaceAll('_', ' ');
-    const line = node('div', 'activity', `${step.outcome}: ${label} / ${step.target || 'project'}`);
-    if (step.outcome === 'Completed' && ['read_file', 'create_file', 'edit_file'].includes(step.name)) {
+    const line = node('div', 'activity', `${step.outcome}: ${scope}${label} / ${step.target || 'root folder'}`);
+    if (provider && step.outcome === 'Completed' && ['read_file', 'create_file', 'edit_file'].includes(step.name)) {
       line.append(button('View', () => editor.open(step.target)));
     }
     el('thread').append(line);
@@ -344,12 +444,13 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     el('search-chat').value = '';
     reset();
     if (managed()) {
+      if (changed) setProject(active.localProject?.name ?? null);
       applyPolicy(active.session);
       if (changed) activateSpace(next);
+      if (changed && project) void editor.show();
     } else {
       if (active.session) setProvider(active.session);
       if (changed || unavailable || active.unavailable) setProject(target && !active.unavailable ? next.name : null, active.git);
-      if (!project) editor.hide();
       setMode(project && draft ? draft.mode : 'chat');
     }
     unavailable = !!active.unavailable;
@@ -362,7 +463,7 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     });
     if (unavailable) notice('Project folder unavailable. Reopen the original folder to continue this session.');
     else if (managed() && !connection().model) notice('Choose an assigned model before sending.');
-    else if (active.turns.some(turn => turn.files.length)) notice('Messages restored. Attach the original files again if the model needs their contents.');
+    else if (active.turns.some(turn => turn.files.length)) notice('Messages restored without file contents. Ask about the files again or reattach them.');
     el('title').textContent = active.turns[0]?.question.split('\n')[0].slice(0, 80) || 'New chat';
     renderProjects();
     await refresh();
@@ -505,13 +606,26 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
   bind('decline', () => decide(false));
   bind('approve', () => decide(true));
   approval.oncancel = event => { event.preventDefault(); void decide(false); };
+  function clearReview() {
+    approval.close();
+    review = undefined;
+    for (const id of ['review-title', 'review-details', 'preview']) el(id).replaceChildren();
+  }
   function request(data) {
     review = data.id;
     const write = data.text !== undefined;
-    el('review-title').textContent = data.service ? `Send ${data.name} to ${data.service}?` : `${data.name.replaceAll('_', ' ')}: ${data.path || data.query || data.project}`;
-    el('review-details').textContent = data.service ? 'Review the exact request. Company approval may also be required.'
-      : write ? `This will write the proposed text in ${data.project}. Review it before allowing.`
-      : `Share the requested data from ${data.project} with ${provider.company} for this turn?`;
+    const target = data.path || data.query || (data.scope ? 'root folder' : data.project);
+    el('review-title').textContent = data.service ? `Send ${data.name} to ${data.service}?` : `${data.name.replaceAll('_', ' ')}: ${target}`;
+    let details;
+    if (data.service) details = 'Review the exact request. Company approval may also be required.';
+    else if (write) details = `This will write the proposed text in ${data.project}. Review it before allowing.`;
+    else {
+      const source = data.scope === 'workspace' ? `${data.project}: ${el('space-name').textContent}` : data.project;
+      const what = data.name.startsWith('list_') ? 'the folder listing' : data.query ? 'matching lines and file names'
+        : /\.pdf$/i.test(data.path) ? 'extracted PDF text' : 'file contents';
+      details = `Share ${what} from ${source} with ${el('model-title').textContent} via ${connection().company} for this turn?`;
+    }
+    el('review-details').textContent = details;
     const preview = el('preview');
     preview.replaceChildren();
     if (data.service) preview.append(node('pre', '', JSON.stringify(data.arguments, null, 2)));
@@ -530,8 +644,12 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     search.placeholder = 'Find a command';
     const commands = [['New session', 'new-session', 'N'], ['Attach files', 'attach']];
     if (managed()) commands.push(['Toggle workspace files', 'toggle'], ['Refresh projects', 'refresh'], ['Connections', 'connections']);
-    else commands.push(['Open a project folder', 'pick-folder', 'O'],
-      [el('editor').hidden ? 'Show local files' : 'Hide local files', 'show-files']);
+    if (canPick()) {
+      commands.push(['New local project', 'new-project']);
+      commands.push(['Open a local project folder', 'pick-folder', 'O']);
+      if (!managed() || project) commands.push([el('editor').hidden ? 'Show local files' : 'Hide local files', managed() ? 'local-project' : 'show-files']);
+      if (managed() && project) commands.push(['Close local project', 'unlink-folder']);
+    }
     if (connection()) commands.push(['Choose model', 'choose-model', 'K'], ['Switch provider', 'switch']);
     if (provider) commands.push(['Session board', 'board'], ['Saved replies', 'saved'], ['Settings', 'options']);
     if (provider && recent) commands.push(['Rename, pin, export or delete session', 'session-menu']);
@@ -566,7 +684,7 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     const command = { n: 'new-session', o: 'pick-folder', k: 'choose-model', p: 'commands' }[event.key.toLowerCase()];
     if (!command) return;
     if (command === 'choose-model' && !connection()) return;
-    if (command === 'pick-folder' && managed()) return;
+    if (command === 'pick-folder' && !canPick()) return;
     event.preventDefault();
     el(command).click();
   });
@@ -581,6 +699,7 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     get navigating() { return navigating; },
     get unavailable() { return unavailable; },
     navigate,
+    showSidebar,
     applyPolicy,
     renderSessions,
     switchProject,
@@ -605,7 +724,9 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
       if (ids.includes(projectId)) {
         ticket++;
         panel.close();
+        clearReview();
         currentId = projectId = null;
+        setProject(null);
         state = recent = undefined;
         matches = [];
         el('search-chat').value = '';
@@ -645,12 +766,10 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
       matches = [];
       projects = managed() ? [] : [local];
       provider = state = recent = undefined;
-      editor.hide();
       setProject(null);
       panel.close();
-      approval.close();
-      review = undefined;
-      for (const id of ['review-title', 'review-details', 'preview', 'panel-body']) el(id).replaceChildren();
+      clearReview();
+      body.replaceChildren();
       el('history').replaceChildren();
       el('search-chat').value = '';
       el('search-chat').replaceWith(el('search-chat'));
@@ -677,11 +796,7 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
         el('undo-edit').hidden = false;
       }
       if (data.review) request(data.review);
-      if (data.reviewed && data.reviewed === review) {
-        approval.close();
-        review = undefined;
-        for (const id of ['review-title', 'review-details', 'preview']) el(id).replaceChildren();
-      }
+      if (data.reviewed && data.reviewed === review) clearReview();
       if (data.step) {
         activity(data.step);
         if (['edit_file', 'create_file'].includes(data.step.name) && data.step.outcome === 'Completed') void editor.refresh();

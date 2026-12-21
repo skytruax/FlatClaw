@@ -1,11 +1,11 @@
 # The control image
 
-One container runs the Portal (Next.js), the OpenClaw gateway and every MCP server in this repository. The Portal and the gateway share files (agent workspaces, the gateway's config, its token), so they run side by side on one data volume.
+One Linux container runs the Portal (including FlatClaw Gateway), OpenClaw and the local MCP servers. The Portal and OpenClaw share a data volume. Hosted tools and desktop apps run separately.
 
 | File | What it is |
 |---|---|
 | `Dockerfile` | Builds the image. Build context is the repository root. |
-| `start-control.sh` | The entry point: migrates OpenClaw state when the version changed, applies the tenant baseline, starts the gateway, then the Portal. |
+| `start-control.sh` | Loads image defaults. In shared mode it migrates OpenClaw state on a version change, applies the tenant baseline and starts the gateway before the Portal. In per-user mode the Portal supervises the gateways. |
 | `gen-image-env.mjs` | Runs during the build. Finds the MCP servers that were built and writes their entry points to a file the entry point loads. |
 | `tenant.conf.example` | The file the scripts in `infra/scripts/` read to know which deployment they act on. |
 
@@ -15,7 +15,7 @@ One container runs the Portal (Next.js), the OpenClaw gateway and every MCP serv
 docker build -f infra/control/Dockerfile -t flatclaw-control .
 ```
 
-The Dockerfile names no tenant and no MCP server. What an image contains comes from the repository it is built from:
+Build from the repository root. Keep tenant credentials out of the build context.
 
 - **MCP servers.** Every package under `mcp/public/` and `mcp/private/` is built and copied in. For each one the build writes `FLATCLAW_<FOLDER>_MCP_ENTRY=/app/mcp/<scope>/<folder>/<main>` (folder name in upper case, `-` as `_`), which is the variable that server's service plugin reads. A server that needs a different variable name, a different entry file, or defaults of its own declares them in its `package.json`:
 
@@ -27,16 +27,15 @@ The Dockerfile names no tenant and no MCP server. What an image contains comes f
   }
   ```
 
+- **Google reader.** The [Dockerfile](Dockerfile) also installs `workspace-mcp==2.10.2` and its dependencies in `/opt/flatclaw/workspace-mcp`, separate from system and tenant Python packages. It requires binary wheels and verifies the hashes in [requirements.txt](../../mcp/public/google/requirements.txt), then runs `pip check`. Keep the lock file and [worker](../../mcp/public/google/workspace.py) in the build context. The worker checks the upstream version at runtime.
 - **Service plugins.** The Portal's build picks up every `portal/lib/openclaw/services/*.plugin.ts`.
 - **Extras.** A repository that needs more in its image adds any of these under `infra/tenant/image/`: `apt.txt` (Debian packages, one per line), `pip.txt` (pip requirements) and `setup.sh` (run once as root at build time).
-
-So adding a server is adding a folder under `mcp/` and its plugin file. The Dockerfile stays as it is.
 
 The build works with plain `docker build` and with kaniko. It installs OpenClaw at the version pinned in `portal/lib/openclaw/version-pin.ts`.
 
 ## Run
 
-The container needs one persistent volume mounted at `/data` and port 3000 published. The gateway listens on loopback only.
+Mount a persistent volume at `/data`. Route trusted HTTPS ingress to Portal port 3000. Keep OpenClaw RPC and the internal credential bridge private. Run one Portal instance. Before upgrading to **v0.4.12**, [back up the volume and review migration 0014](../../portal/README.md#upgrade-and-migration). It preserves prior file upload and service grants. Include `flatcode-workspaces/crates/` under the Portal data directory in backups, not just SQLite.
 
 | Variable | Needed | What it does |
 |---|---|---|
@@ -48,8 +47,10 @@ The container needs one persistent volume mounted at `/data` and port 3000 publi
 | `PROD_INFERENCE_API`, `PROD_INFERENCE_API_KEY` | no | For an endpoint that is not the default `openai-completions` or that needs a key. |
 | `OPENCLAW_GATEWAY_TOKEN` | no | The gateway's token. Generated on first boot when unset. |
 | `PORTAL_SEED_USERS` | no | A JSON list of `{email, password, name?, role?}` to create and provision at boot. |
-| `PORTAL_PUBLIC_URL` | no | The address people use, when the Portal sits behind a proxy that hides it. |
-| `FLATCLAW_GATEWAY_MODE` | no | `per-user` gives every user a gateway of their own under a separate Unix account. Default: one shared gateway. |
+| `PORTAL_PUBLIC_URL` | for Google outside loopback | The exact public HTTPS origin without a path. Register the generated [Google web callback](../../portal/README.md#google-workspace). |
+| `FLATCLAW_GOOGLE_MCP_ENTRY` | image default | Node entry point `/app/mcp/public/google/build/index.js`. This is still the MCP server, not the Python worker. |
+| `FLATCLAW_GOOGLE_WORKSPACE_PYTHON` | image default | [Google package default](../../mcp/public/google/package.json): `/opt/flatclaw/workspace-mcp/bin/python`. Override only with a trusted absolute path to a matching environment. |
+| `FLATCLAW_GATEWAY_MODE` | no | Default: one shared gateway. For `per-user`, [migrate existing state](../../portal/README.md#upgrade-and-migration) and verify distinct Unix accounts. |
 | `FLATCLAW_TOOL_SEARCH` | no | `0` offers MCP tools to the model by name. Default: OpenClaw's Tool Search. |
 | `FLATCLAW_SUBAGENT_TOOLS` | no | `0` takes the sub-agent tools away from every agent. |
 
@@ -60,7 +61,7 @@ Keep the secrets in the platform's secret store, not in the image and not in the
 
 Saving also removes any login stored in a gateway's own store for the Portal's provider, because OpenClaw would send that key first, to the new address too.
 
-Any `FLATCLAW_*_MCP_ENTRY` or server default written at build time can be overridden by setting the same name on the container.
+Container settings override image defaults. See the [connector guide](../../mcp/public/README.md#google-workspace-reader) for Google read routing, approval checks and local setup. The container's PDF utilities do not provide PDF reading to FlatCoworker. Install Poppler on the workstation separately.
 
 ## On Northflank
 

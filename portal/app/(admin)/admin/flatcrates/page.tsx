@@ -13,7 +13,7 @@ export default async function FlatCrates() {
   if (actor instanceof Response) return <p>Administrator access required.</p>;
   return (
     <>
-      <PageHeader eyebrow="Admin" title="FlatCrates" description="Give a team a shared workspace and choose which tools its members can use."
+      <PageHeader eyebrow="Admin" title="FlatCrates" description="Create team workspaces and set file and service permissions for each member."
         actions={<Link className="fc-btn fc-btn-on-dark" href="/me/flatcrates">My FlatCrates</Link>} />
       <CrateAdmin initial={crateSettings()} />
     </>

@@ -19,12 +19,15 @@ before(async () => {
   store = await import("../db/client");
   const { db, schema } = store;
   migrate(db, { migrationsFolder: "./lib/db/migrations" });
-  for (const id of ["one", "two", "admin"]) db.insert(schema.users).values({
+  for (const id of ["one", "two", "reader", "admin"]) db.insert(schema.users).values({
     id, email: `${id}@example.invalid`, passwordHash: "unused", role: id === "admin" ? "admin" : "user",
     agentId: id === "one" ? "agent-one" : null,
   }).run();
   const { saveCrate } = await import("./crates");
-  id = saveCrate("admin", { name: "Team", members: ["one", "two"], services: [] });
+  id = saveCrate("admin", { name: "Team", members: [
+    { userId: "one", files: "write", services: [] }, { userId: "two", files: "write", services: [] },
+    { userId: "reader", files: "read", services: [{ id: "jira", mode: "write" }] },
+  ] });
   ({ memberFiles } = await import("./member-files"));
 });
 
@@ -59,10 +62,14 @@ test("shares only crate files using the Portal session; uploads are audited with
   const path = "path=report.txt";
   assert.equal((await request("one", id, path, "sample")).status, 201);
   assert.equal((await request("two", id, path, "replacement")).status, 409);
-  assert.deepEqual(await (await request("two", id)).json(), { files: [
+  let pulled = false;
+  const body = new ReadableStream({ pull(controller) { pulled = true; controller.close(); } }, { highWaterMark: 0 });
+  assert.equal((await request("reader", id, "path=blocked.txt", body)).status, 403);
+  assert.equal(pulled, false);
+  assert.deepEqual(await (await request("reader", id)).json(), { files: [
     { name: "report.txt", path: "report.txt", directory: false, size: 6 },
   ] });
-  const download = await request("two", id, `${path}&download=1`);
+  const download = await request("reader", id, `${path}&download=1`);
   assert.match(download.headers.get("content-disposition")!, /^attachment;/);
   assert.equal(await download.text(), "sample");
   const { db, schema } = store;
@@ -72,17 +79,21 @@ test("shares only crate files using the Portal session; uploads are audited with
   assert.deepEqual(logs[0].metadata, { id });
 });
 
-test("revocation during upload denies publication and subsequent requests", async () => {
+test("removing or downgrading a member during upload prevents publication", async () => {
   const { saveCrate } = await import("./crates");
-  const crate = saveCrate("admin", { name: "Temporary", members: ["one", "two"], services: [] });
-  const body = new ReadableStream({
-    pull(controller) {
-      saveCrate("admin", { name: "Temporary", members: ["two"], services: [] }, { id: crate, revision: 1 });
-      controller.enqueue(new Uint8Array([42]));
-      controller.close();
-    },
-  }, { highWaterMark: 0 });
-  assert.equal((await request("one", crate, "path=late.txt", body)).status, 403);
-  assert.equal((await request("one", crate)).status, 403);
-  assert.deepEqual(await (await request("two", crate)).json(), { files: [] });
+  const writer = { userId: "one", files: "write" as const, services: [] };
+  const peer = { ...writer, userId: "two" };
+  for (const name of ["Removed", "Downgraded"]) {
+    const crate = saveCrate("admin", { name, members: [writer, peer] });
+    const body = new ReadableStream({
+      pull(controller) {
+        saveCrate("admin", { name, members: name === "Removed" ? [peer] : [{ ...writer, files: "read" }, peer] }, { id: crate, revision: 1 });
+        controller.enqueue(new Uint8Array([42]));
+        controller.close();
+      },
+    }, { highWaterMark: 0 });
+    assert.equal((await request("one", crate, "path=late.txt", body)).status, 403);
+    assert.equal((await request("one", crate)).status, name === "Removed" ? 403 : 200);
+    assert.deepEqual(await (await request("two", crate)).json(), { files: [] });
+  }
 });

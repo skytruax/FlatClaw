@@ -43,13 +43,23 @@
   <section id="desk" class="blank">
     <nav id="rail" aria-label="Projects and sessions">
       <div class="row rail-name"><img src="mark.svg" width="27" height="27" alt=""><b>FlatCoworker</b></div>
-      <div class="row rail-heading">
+      <div class="row rail-heading" id="projects-heading">
         <h2 id="projects-title">Projects</h2>
         <small id="team-count" hidden></small>
-        <button id="pick-folder" class="personal" title="Open a local project folder" aria-label="Open a local project folder"><span data-icon="open"></span>Open</button>
+        <div class="row" id="project-actions" role="group" aria-label="Local project">
+          <button id="new-project" title="New local project" aria-label="New local project" aria-haspopup="dialog"><span data-icon="create"></span>New</button>
+          <button id="pick-folder" title="Open a local project folder" aria-label="Open a local project folder" aria-keyshortcuts="Control+O Meta+O"><span data-icon="open"></span>Open</button>
+        </div>
       </div>
       <div id="projects" role="group" aria-labelledby="projects-title"></div>
-      <div class="row rail-heading">
+      <div id="local-projects" hidden>
+        <div class="row rail-heading" id="local-heading"><strong>Local project</strong></div>
+        <div id="linked-folder" class="row" hidden>
+          <button id="local-project" aria-controls="editor" aria-expanded="false"><span data-icon="folder"></span><span class="clip" id="local-name"></span></button>
+          <button id="unlink-folder" data-icon="close" title="Close local project without deleting files" aria-label="Close local project"></button>
+        </div>
+      </div>
+      <div class="row rail-heading sessions-heading">
         <h2 id="sessions-title">Sessions</h2>
         <button id="board" class="personal" title="Session board" aria-label="Session board" data-icon="board"></button>
         <button id="saved" class="personal" title="Saved replies" aria-label="Saved replies" data-icon="bookmark"></button>
@@ -57,7 +67,7 @@
       <button id="new-session" class="primary"><span data-icon="new"></span>New session<kbd id="new-shortcut">Ctrl N</kbd></button>
       <label class="row search-box"><span data-icon="search"></span><input type="search" id="search-chat" maxlength="240" aria-label="Search sessions" placeholder="Search sessions"></label>
       <div id="history" role="group" aria-labelledby="sessions-title"></div>
-      <div id="offline-help">Open a folder to edit files. Connect a provider to send a message.</div>
+      <div id="offline-help">Create or open a local project to edit files. Connect a provider to chat.</div>
       <button id="commands"><span data-icon="command"></span>Commands<kbd id="key-shortcut">Ctrl P</kbd></button>
       <button id="options" class="personal"><span data-icon="settings"></span>Settings</button>
       <small id="storage-status">No provider connected</small>
@@ -65,9 +75,9 @@
     <aside id="sidebar" aria-label="Workspace files">
       <label class="picker workspace">
         <span class="space-icon" data-icon="users"></span>
-        <span class="stack"><b id="space-name"></b><small id="space-kind"></small></span>
+        <span class="stack"><b id="space-name"></b><small id="space-kind"></small><small id="file-access" hidden></small></span>
         <span data-icon="switch"></span>
-        <select id="space" aria-label="Workspace"></select>
+        <select id="space" aria-label="Workspace" aria-describedby="space-kind file-access"></select>
       </label>
       <div class="row files-title">
         <button id="up" title="Parent folder" data-icon="up" hidden></button>
@@ -75,7 +85,7 @@
         <button id="refresh" title="Refresh files and workspaces" data-icon="refresh"></button>
       </div>
       <div id="files" role="group" aria-label="Workspace files"></div>
-      <button id="drop"><span data-icon="cloud"></span><b>Drop files here</b><small>or <span id="browse">browse to upload</span></small></button>
+      <button id="drop"><span data-icon="cloud"></span><b id="drop-label">Drop files here</b><small>or <span id="browse">browse to upload</span></small></button>
       <input type="file" multiple id="picker" hidden>
       <button id="account" title="Account and connection">
         <span id="avatar"></span><span class="stack"><b id="user"></b><small id="company"></small></span><span data-icon="settings"></span>
@@ -95,7 +105,7 @@
         <button id="session-menu" data-icon="more" title="Session actions" hidden></button>
         <button id="undo-edit" hidden>Undo edit</button>
         <button id="git" title="Review changes against Git HEAD" hidden><span data-icon="branch"></span>Changes</button>
-        <button id="show-files" title="View or open a project folder"><span data-icon="folder"></span>Files</button>
+        <button id="show-files" title="View or open a project folder" aria-controls="editor" aria-expanded="false"><span data-icon="folder"></span>Files</button>
       </div>
       <div id="messages">
         <section id="empty">

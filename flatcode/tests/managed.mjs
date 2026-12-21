@@ -191,7 +191,7 @@ try {
     assert.deepEqual((await admin(url)).setup.find(s => s.id === "jira").steps, ["connect"]);
     const createTeam = async (name, mode) => {
       const result = await admin("portal/flatcrates", "POST", {
-        name, members: [office.id], services: [{ id: "jira", mode }],
+        name, members: [{ userId: office.id, files: "write", services: [{ id: "jira", mode }] }],
       });
       return result.crates.find(c => c.name === name);
     };

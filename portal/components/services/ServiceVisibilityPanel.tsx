@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import Switch from "./Switch";
 
 /**
@@ -104,6 +105,9 @@ export default function ServiceVisibilityPanel({
                 <p className="text-xs text-[hsl(var(--fc-fg-muted))] mt-0.5 line-clamp-2">
                   {s.description}
                 </p>
+                {s.service === "google" && <Link href="/admin/settings/oauth-apps#oauth-google" className="text-xs underline">
+                  Configure Google sign-in and check the callback
+                </Link>}
               </div>
               <div className="flex flex-col items-end gap-1 shrink-0">
                 <span className="text-[10px] uppercase tracking-wide text-[hsl(var(--fc-fg-muted))]">

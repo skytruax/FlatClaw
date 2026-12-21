@@ -1,6 +1,6 @@
 {
   "name": "portal",
-  "version": "0.4.11",
+  "version": "0.4.12",
   "private": true,
   "scripts": {
     "gen:plugins": "node scripts/gen-service-plugins.mjs",
@@ -13,7 +13,7 @@
     "pretypecheck": "node scripts/gen-service-plugins.mjs",
     "typecheck": "tsc --noEmit",
     "pretest": "node scripts/gen-service-plugins.mjs",
-    "test": "tsx --test lib/openclaw/*.test.ts lib/openclaw/services/*.test.ts lib/openclaw/services/*/*.test.ts lib/gateways/*.test.ts lib/settings/*.test.ts lib/http/*.test.ts lib/crypto/*.test.ts lib/scheduler/*.test.ts lib/flatcode/*.test.ts",
+    "test": "tsx --test lib/openclaw/*.test.ts lib/openclaw/services/*.test.ts lib/openclaw/services/*/*.test.ts lib/gateways/*.test.ts lib/settings/*.test.ts lib/http/*.test.ts lib/crypto/*.test.ts lib/credentials/*.test.ts lib/scheduler/*.test.ts lib/flatcode/*.test.ts",
     "test:gateway": "tsx scripts/gateway-contract-probe.ts --yes"
   },
   "dependencies": {

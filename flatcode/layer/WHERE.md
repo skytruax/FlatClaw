@@ -5,7 +5,8 @@ Kilo Code on the same computer except the files of a project.
 
 | What | Where |
 |---|---|
-| Sessions of all projects: messages, tool calls, to-dos | One SQLite database, `sessions.db`, in VS Code's storage for this extension. Linux: `~/.config/Code/User/globalStorage/flatclaw.flatcode/`. macOS: `~/Library/Application Support/Code/User/globalStorage/flatclaw.flatcode/`. Windows: `%APPDATA%\Code\User\globalStorage\flatclaw.flatcode\`. Only ever open it read-only |
+| Sessions: messages, tool calls, to-dos | `sessions.db` for direct use, `profiles/<profile>/sessions.db` per Gateway profile. Both are relative to this extension's VS Code storage. Open databases read-only. |
+| Extension storage | Linux: `~/.config/Code/User/globalStorage/flatclaw.flatcode/`. macOS: `~/Library/Application Support/Code/User/globalStorage/flatclaw.flatcode/`. Windows: `%APPDATA%\Code\User\globalStorage\flatclaw.flatcode\` |
 | Keys for direct model providers | `~/.local/share/flatcode/auth.json`. Never show its contents |
 | FlatClaw Gateway device key | VS Code's secret storage. The Gateway's provider and service credentials stay on the server |
 | Settings, commands, agents and skills for every project | `~/.config/flatcode/`, the settings in `kilo.jsonc` |
@@ -19,6 +20,9 @@ Kilo Code on the same computer except the files of a project.
 | Long results of tools | `~/.local/share/flatcode/tool-output/` |
 | Logs | `~/.local/share/flatcode/log/` |
 | Working copies of the Agent Manager | `.kilo/worktrees/` in the project |
+
+The home-directory paths above describe direct use. Gateway profiles separate local engine data and settings by
+Portal, account and workspace. Switching FlatCrates does not change the project directory or upload its contents.
 
 Project memory starts off. In the intended project, use `/memory status` to check, `/memory on` to enable,
 `/memory remember <project fact>` to save a note, and `/memory show` to check the result in another chat.

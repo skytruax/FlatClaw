@@ -7,14 +7,14 @@ const workspaces = [
     label: "Personal",
     files: ["My invoice", "My receipt"],
     caption: "Was delivery charged twice?",
-    detail: "Personal doesn’t use a FlatCrate’s tools or share these files with a team. Sending the question still gives the selected model the attached content.",
+    detail: "Personal doesn’t share these files with a team. The model can still receive attachments and the results of file requests you approve.",
     prompt: "Compare the delivery lines. Which amount should I ask the supplier to check?",
   },
   {
     label: "Estimating",
     files: ["Bid A", "Bid B"],
     caption: "Which costs are missing?",
-    detail: "The lower bid excludes cleanup and leaves equipment rental unpriced. Leave the other files in the workspace and ask about the two bids.",
+    detail: "The lower bid excludes cleanup and leaves equipment rental unpriced. Ask about the two bids and check each file request before approving it.",
     prompt: "Compare the cleanup and rental terms. Draft a note asking the supplier for any missing prices.",
   },
   {
@@ -50,7 +50,7 @@ export function WorkspaceTour() {
           <p className="mt-3 leading-relaxed text-slate-600">{current.detail}</p>
         </div>
         <div className="rounded-xl bg-sky-50 p-6">
-          <p className="text-sm font-semibold text-sky-800">Sample attachments: {current.files.join(" and ")}</p>
+          <p className="text-sm font-semibold text-sky-800">Sample files: {current.files.join(" and ")}</p>
           <blockquote className="mt-3 leading-relaxed text-slate-900">{current.prompt}</blockquote>
         </div>
       </div>

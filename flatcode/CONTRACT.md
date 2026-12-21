@@ -1,6 +1,6 @@
 # FlatClaw Gateway API contract
 
-**Preview in v0.4.11.** FlatClaw Gateway is the Portal API for FlatCode and FlatCoworker.
+**Preview in v0.4.12.** FlatClaw Gateway is the Portal API for FlatCode and FlatCoworker.
 See [administrator setup](README.md#flatclaw-gateway-setup) and [service permissions](../mcp/public/README.md).
 Both clients use `/api/flatcode/v1`. Use a different revocable key for each installation. The desktop
 uses the same headers and protocol version as the panel. A device key is not an email login or federated SSO.
@@ -187,11 +187,11 @@ own file area. Other ids are administrator-assigned shared folders. `GET /api/fl
 lists a directory as `{ files: [{ name, path, directory, size }] }`. Paths are relative to that space.
 `GET` with `&download=1` returns file bytes. `POST` with `?path=<relative-file>` uploads a new file as the raw
 body, never overwriting an existing file. Every request uses the device key and rechecks the user's membership.
-Only files the user chooses are passed to a model. Uploading a file to a shared space makes it visible to its members.
+Uploading to a shared space makes a file visible to its members. The desktop app shares explicit attachments or individually approved listings and file reads with the selected model. It extracts PDF text locally. A linked local project stays on the device and is never part of the server workspace listing.
 
 ## 9. FlatCrates
 
-Send `X-FlatClaw-FlatCrates: 1` on workspace discovery to include entries with `kind: "flatcrate"`, `id` matching `crate-[0-9a-f]{32}` and `name`. Older clients retain their folder list. File operations continue to specify the workspace ID in the path. The Gateway checks membership on every request and again before publishing a staged upload. Maximum raw upload: 50 MiB. Maximum download: 500 MiB.
+Send `X-FlatClaw-FlatCrates: 1` on workspace discovery to include entries with `kind: "flatcrate"`, `id` matching `crate-[0-9a-f]{32}`, `name` and the caller's `files` grant (`read` or `write`). Older servers omit `files` and give every member upload access. Older clients retain their folder list. File operations specify the workspace ID in the path. The Gateway checks membership on every request and requires write permission both before receiving and before publishing an upload. Maximum raw upload: 50 MiB. Maximum download: 500 MiB.
 
 For a FlatCrate send `X-FlatClaw-Workspace: <id>` on session, model and MCP requests. Omission means personal; an unknown or inaccessible crate returns 403, never a fallback. An app must not open a crate on a server that does not confirm its `workspaceId`. The `user.id` on the session is opaque, stable across key rotation and scoped to the Portal origin. Separate history, drafts, timers and active connections by origin, identity and workspace. A workspace selects one tool policy, not the union of all groups.
 
@@ -201,7 +201,7 @@ For a FlatCrate send `X-FlatClaw-Workspace: <id>` on session, model and MCP requ
 
 `reasoning` is an optional map of assigned aliases to `{ levels, default, locked }`. For example, `{ "ergo": { "levels": ["max"], "default": "max", "locked": true } }`. A null default means the provider decides. Only offer levels in the selected model's list. An explicit unlocked choice sends `reasoning_effort` on each completion, including tool continuations. Omit it for automatic or locked use. The Gateway always applies the locked value, rejects unsupported choices and checks current policy again before dispatch. These options do not change private or standalone providers.
 
-Each service in a FlatCrate is Off (no grant), Read only (reviewed reads), or Read and write (subject to all other policies). Disabled services do not reappear in a personal session when the last FlatCrate removes them. `workspaceRevision` changes on group edits, including changes that leave the list of service IDs unchanged. Refresh the tool list before reuse.
+Each member has a separate grant for each service: Off (no grant), Read only (reviewed reads), or Read and write (subject to all other policies). Service access does not grant file uploads. Disabled services do not reappear in a personal session when the last FlatCrate removes them. `workspaceRevision` changes on group edits, including changes that leave the list of service IDs unchanged. Refresh the tool list before reuse.
 
 `toolRevision` is an optional opaque value for the active connection inventory. Invalidate discovery on changes to either revision, even if the relay URLs are identical. Rediscover tools before using a saved selection. No revision is an authorization grant. A revoked key, lost membership or changed identity must not cause an automatic retry in another workspace.
 

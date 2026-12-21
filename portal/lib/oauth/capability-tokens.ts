@@ -111,7 +111,7 @@ export async function resolveCapabilityToken(
   const b = Buffer.from(token, "utf8");
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
   const { userId, scope } = rows[0];
-  const scoped = /^flatcrate:(crate-[a-f0-9]{32}):(google|jira)\.token$/.exec(scope);
+  const scoped = /^flatcrate:(crate-[a-f0-9]{32}):([a-z][\w-]{0,79})\.token$/.exec(scope);
   if (scoped) {
     const [, id, service] = scoped;
     if (!serviceModeFor(userId, id, service)) return null;
@@ -123,6 +123,6 @@ export async function resolveCapabilityToken(
   }
   // A credential provisioned for ordinary agent chat must not bypass the
   // selected team's tool policy. Only the managed bridge gets the scoped key.
-  if ((scope === "google.token" || scope === "jira.token") && groupedServices().has(scope.split(".")[0])) return null;
+  if (scope.startsWith("flatcrate:") || (scope.endsWith(".token") && groupedServices().has(scope.slice(0, -6)))) return null;
   return { userId, scope };
 }

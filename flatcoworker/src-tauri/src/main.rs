@@ -3,6 +3,7 @@
 mod changes;
 mod client;
 mod credentials;
+mod document;
 mod folder;
 mod library;
 mod managed;

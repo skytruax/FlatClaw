@@ -129,7 +129,7 @@ http.createServer(async (rq, rs) => {
     }
     if (state.revoked || rq.headers.authorization !== `Bearer ${KEY}`) return json(rs, 401, { error: { type: "auth", code: "unknown_key", message: "This key is not valid. Ask your administrator for a new one." } });
     const workspace = rq.headers["x-flatclaw-workspace"] ?? "personal";
-    const crates = state.member === false ? [] : large() ? [crate, review] : [crate];
+    const crates = (state.member === false ? [] : large() ? [crate, review] : [crate]).map(c => ({ ...c, files: state.filesReadOnly ? "read" : "write" }));
     if (workspace !== "personal" && !crates.some((c) => workspace === c.id)) return json(rs, 403, { error: { code: "workspace_not_allowed", message: "Workspace unavailable." } });
     if (state.agentAvailable === false || !models().length) {
       if (path === "/session" || path === "/openai/models") return json(rs, 503, { error: { type: "policy", code: "inference_unavailable", message: "Check your OpenClaw agent with your administrator." } });
@@ -147,6 +147,7 @@ http.createServer(async (rq, rs) => {
       const item = ([name, bytes]) => ({ name, path: name, directory: false, size: bytes.length });
       if (!name && rq.method === "GET") return json(rs, 200, { files: [...folder].map(item) });
       if (rq.method === "POST" && name && !name.includes("/")) {
+        if (state.filesReadOnly && crates.some(c => files.get(c.id) === folder)) return json(rs, 403, { error: { message: "Read-only workspace." } });
         if (folder.has(name)) return json(rs, 409, { error: { message: "File exists." } });
         const bytes = []; for await (const chunk of rq) bytes.push(chunk);
         folder.set(name, Buffer.concat(bytes));

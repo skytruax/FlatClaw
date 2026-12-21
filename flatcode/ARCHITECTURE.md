@@ -9,7 +9,7 @@ agent. Kilo keeps developing it, and we follow reviewed releases.
 
 Read next: [CONTRACT.md](CONTRACT.md) for the interface and [UPSTREAM.md](UPSTREAM.md) for how we follow Kilo.
 
-**Gateway preview.** FlatClaw v0.4.11 includes the API in the Portal. It uses
+**Gateway preview.** FlatClaw v0.4.12 enforces per-member grants in the Portal API. It uses
 the OpenClaw gateway for agent policy. Each app runs its own conversation and the Portal forwards authorized
 model requests directly to the provider. There is no separate Gateway service or second OpenClaw chat.
 FlatCoworker uses the same API and can also connect directly to a provider. It keeps the device key in
@@ -37,7 +37,7 @@ OS-protected storage when available. See [FlatClaw Gateway setup](README.md#flat
 
 | | With a provider of your own | With FlatClaw Gateway |
 |---|---|---|
-| Models | any provider, with your own key | assigned models allowed by the user's OpenClaw agent |
+| Models | supported providers and compatible endpoints | assigned models allowed by the user's OpenClaw agent |
 | Connections (MCP servers) | set up by you | company connections run on the server; managed mode turns off your own |
 | What the agent may do | your choice | the Portal checks company tools; panel rules guide local actions |
 | Approval | the question in the panel | the approvals page for actions that a connector holds for review |
@@ -50,7 +50,7 @@ people who use a provider of their own.
 Nothing of a person's own settings is changed. FlatClaw's rules lie in a separate place that the engine reads last.
 Disconnecting takes them away, and the person's own settings count again.
 
-The Portal is the setup and administration surface. The member connects a service once in `/me/flatcrates`, then uses a separate device key for each installation. The desktop and panel do not repeat OAuth for each project. A shared account grant never combines the permissions of different teams. Canvas pairing is scoped more narrowly to a member, a FlatCrate and an open document.
+The member connects a service once in `/me/flatcrates`, then uses a separate device key for each installation. The apps do not repeat OAuth for each project. Each member uses their own credentials. Canvas pairing is scoped more narrowly to a member, a FlatCrate and an open document.
 
 FlatCode offers the workspace picker before starting the managed engine on first connection. A new project reuses the account and starts in Personal unless the user chooses a team. FlatCoworker shows team shortcuts beside Personal. A model switch stays in the same conversation; a workspace switch changes the session namespace. Clients refresh discovery on permission or credential changes. The Gateway checks authorization again on each dispatch.
 
@@ -58,8 +58,8 @@ FlatCode offers the workspace picker before starting the managed engine on first
 
 1. **The server decides.** What must hold is checked on the server. A rule that only the panel applies is a help for an
    honest user and no protection: the laptop belongs to the person sitting at it.
-2. **One key, and it opens only what the administrator allowed.** No provider key, no Google or Jira token and no
-   FlatClaw password ever reaches the laptop.
+2. **One key per installation.** The managed extension receives a device key, not a provider key, Google or Jira
+   token or Portal password.
 3. **The layer stays thin.** In this order: a setting Kilo already has, a value in the rules from the server, a file
    of our own, and only then a change to something of Kilo's. Every change we make is one we carry through every
    release.
@@ -87,19 +87,17 @@ FlatCode offers the workspace picker before starting the managed engine on first
 ## 5. What happens
 
 **A person starts.** The administrator enables **FlatClaw Gateway** on the user's page, selects models and a
-default, assigns connections and shared folders, then chooses **Save access**. Under **Device keys**, they use
-**New key** for each installation. The person enters the Portal address and their key in FlatCode and sees the
-assigned default model. Device keys are separate, but assignments and the weekly limit belong to the user.
+default, then chooses **Save access**. Team permissions are set in **FlatCrates**. The member creates a device
+key for each installation, enters the Portal address and key in FlatCode and sees the assigned default model.
 
 **A message.** The engine calls the model through the relay. The server checks the key, the model and the limit, waits
 for a free place, adds the provider's key and streams the answer back. The engine reads and changes files and runs
 commands on the laptop, and asks first where the rules say so.
 
-**A connection.** The model calls `google_gmail_send`. The call goes to the server, which checks the same tool rules
-that hold for the person's agent, starts the same MCP server with the same credentials, and gets back a composed
-request that has not been sent. The server stores it and tells the model that it waits for approval. The person
-or the designated reviewer can approve or deny it. The Portal records the decision and rechecks access before sending.
-Permitted tools that do not request approval can act immediately.
+**A connection.** A Google send requires service write access in the selected FlatCrate as well as permission
+under the agent's tool policy. The Node connector returns a proposed request, not a sent message. The Portal seals it,
+records the reviewer's decision and rechecks access before sending. The [Workspace MCP reader](../mcp/public/README.md#google-workspace-reader)
+handles selected reads, never approved changes. [Direct-action connectors](../mcp/public/README.md#direct-action-connectors) can act immediately.
 
 **The administrator changes a rule.** The panel notices within five minutes, or at once when the server refuses
 something. It writes the new rules and has the engine read them again as soon as no session is running. What the server
@@ -107,9 +105,9 @@ checks holds immediately.
 
 **A key is revoked.** The next request is refused, the rules are forgotten, and the connect page is back.
 
-**Kilo publishes a release.** A job applies the layer, builds it, runs the tests and opens a pull request with the
-list of changes to look at. A person reads it and merges. The Marketplace delivers the update. See
-[UPSTREAM.md](UPSTREAM.md).
+**Kilo publishes a release.** Maintainers [review the upstream changes](UPSTREAM.md#4-taking-over-a-release-of-kilo)
+before changing the pin. Publishing a new VSIX is separate from releasing the Portal. A manually installed
+package does not update itself. See [PUBLISHING.md](PUBLISHING.md).
 
 ## 6. Who enforces what
 
@@ -118,6 +116,7 @@ list of changes to look at. A person reads it and merges. The Marketplace delive
 | Who may use FlatClaw Gateway, and until when | yes | |
 | Which models, how many tokens a week, how many requests at once | yes | shows only the allowed models |
 | Which connections and which of their tools | yes | shows only the allowed tools |
+| FlatCrate membership and file upload rights | yes | FlatCode 7.9.5 can offer upload even when the server will refuse it |
 | Connector-requested human approvals | yes | FlatCoworker also confirms tool calls locally |
 | Asking before a file is changed or a command is run | | yes |
 | Commands that are never run, files that are never read | | yes |
@@ -150,15 +149,15 @@ project (`kilo.json`, `.kilo/`), so a project set up for one works in the other.
 
 ## 8. The server side
 
-It is built into the Portal, in the one control container. The four new tables go into the public migration sequence,
-after `0010_portal_settings.sql`.
+The Portal stores Gateway state in SQLite. [Migrations 0011 through 0014](../portal/README.md#upgrade-and-migration)
+cover device and model access, usage, approvals, teams and permissions.
 
 **`flatcode_keys`**: `id` (the public part), `user_id`, `secret_hash`, `label`, `created_by`, `created_at`,
 `expires_at`, `revoked_at`, `last_used_at`, `last_panel`, `last_device`. Never in `agent_capabilities`: those tokens
 are in plain text, one for each scope, and only for calls from inside the container.
 
 **`flatcode_access`**, one row for each user: `enabled`, `model_ids`, `default_model_id`, `services`,
-`weekly_token_limit`, `workspace_ids`, `instructions`, `updated_at`, `updated_by`.
+`weekly_token_limit`, `workspace_ids`, `instructions`, `reasoning`, `updated_at`, `updated_by`.
 
 **`flatcode_usage`**: `day`, `user_id`, `key_id`, `model_id`, `requests`, `refused`, `input_tokens`,
 `cached_tokens`, `output_tokens`. One row for a day, a key and a model.
@@ -172,7 +171,16 @@ OpenClaw config writer publishes primary model IDs to `models.providers.openai`.
 one text model on `flatclaw-private`. Each provider has its own address, key and limits. Aliases without a provider
 use `openai`. Legacy `default` assignments follow the agent's primary until replaced; new profiles select named models only. FlatCode uses the user's starred Gateway default for titles too.
 
-**FlatCrates** scope managed requests to one membership. The Portal owns the roster and service modes. The server checks the device's owner and the current workspace before accepting a request. A shared directory on the control volume is distinct from private agent workspaces. Models and weekly budgets are per user, not per group. User credentials and approvals never become shared credentials. Older apps cannot discover groups as ordinary folders. See the [wire contract](CONTRACT.md#9-flatcrates).
+**FlatCrates** scope managed requests to one membership. `flat_crate_members.files` controls shared files.
+`flat_crate_member_services` records read or write access per team, user and service. An absent grant means Off.
+`flat_crate_managed_services` prevents a fallback to Personal even when the last team grant is removed.
+[Saving an edit](../portal/lib/flatcode/crates.ts) increments the revision, invalidates the team's scoped connector
+tokens and expires pending team proposals. Models and weekly budgets still belong to the user.
+
+The [file handler](../portal/lib/flatcode/workspaces.ts) keeps `flatcode-workspaces/crates/<id>` separate from
+traditional shared folders and personal workspaces. Membership permits listing and downloading. Uploading requires
+file write access at the start and again before publishing a new file. Older clients need not interpret the
+[file mode](CONTRACT.md#9-flatcrates) for the server to enforce it. A linked FlatCoworker project remains local.
 
 **Synthetic passthrough** uses this same primary provider. Admin import reads Synthetic's public model list
 without credentials and rechecks the selected upstream IDs on save. It registers aliases marked
@@ -212,7 +220,7 @@ and agent tool policies and connector restrictions when listing and calling tool
 | The agent calls the relay by itself, from its shell | It can, and gets only what its tools already give it: the server applies the same rules and approvals |
 | A stolen laptop or key | Issue one bearer key per device. Keys can expire and can be revoked individually. Last use is recorded |
 | A text the agent reads tells it to send something out | Restrict tool access. Only actions flagged by the connector wait for review in the Portal |
-| A tool that reads files on the server gets a path from a laptop | These tools are left out in FlatCode: the plugin names them, and the route refuses them. Today: Drive upload and download, Jira attachments, cPanel files |
+| A connector receives a local path that would be used on the server | The Gateway excludes server-path Drive transfers, Jira attachment transfers and selected cPanel file tools. These restrictions are separate from workspace file access. |
 | One person uses up the shared model | Optional weekly limit for each user, bounded model concurrency, and counts on the user's page |
 | Prompts in a log | The routes log ids, counts and field names. A test sends a marked text and looks for it in the logs and the database |
 | Kilo changes something we rely on | The layer stops when a piece it needs has moved. The panel tests run without internet and write down every name that is asked for. The upgrade job lists changes in the places that matter |

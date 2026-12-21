@@ -7,7 +7,7 @@
 #
 # Build context = repo root:  docker build -f infra/control/Dockerfile .
 #
-# Nothing in this file names a tenant, a customer or an MCP server. What differs
+# Nothing in this file names a tenant or a customer. What differs
 # between deployments comes from the repository the image is built from:
 #   - the servers under mcp/public/ and mcp/private/ (discovered, built and wired
 #     in by infra/control/gen-image-env.mjs);
@@ -18,7 +18,7 @@
 
 # OpenClaw 2026.9.3+ requires Node >=24.16 (<25) or >=26.1 — Node 22's
 # node:sqlite truncates TEXT at embedded NULs, and openclaw now keeps sessions
-# in SQLite. The Portal and every MCP server run on the same Node.
+# in SQLite. The Portal and the MCP entry points run on the same Node.
 #
 # 24.22.3 is the Node 24 security release of 2026-11-10. Stay at 24.22.1 or
 # later: earlier 24.x builds still trust a certificate authority whose keys
@@ -120,6 +120,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && (apt-get install -y --no-install-recommends libredwg-tools \
         || echo "[build] libredwg-tools unavailable; DWG via ezdxf/pip only") \
     && rm -rf /var/lib/apt/lists/*
+
+# Keep the Portal-authorized Google reader separate from agent and tenant pip
+# packages. Its script is copied with the rest of mcp/public/google below.
+COPY mcp/public/google/requirements.txt /tmp/workspace-mcp-requirements.txt
+RUN python3 -m venv /opt/flatclaw/workspace-mcp \
+    && /opt/flatclaw/workspace-mcp/bin/python -I -m pip --isolated install \
+       --no-cache-dir --only-binary=:all: --require-hashes -r /tmp/workspace-mcp-requirements.txt \
+    && /opt/flatclaw/workspace-mcp/bin/python -I -m pip check \
+    && rm /tmp/workspace-mcp-requirements.txt
 
 # Common document/blueprint Python libs so agents don't have to install them:
 #   pymupdf (fitz) text+render+image extraction; pdfplumber text/tables with

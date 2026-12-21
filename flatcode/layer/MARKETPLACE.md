@@ -22,17 +22,18 @@ the project without asking. You can change it at any time.
 
 ## With FlatClaw Gateway
 
-FlatClaw v0.4.11 includes the Gateway preview. Ask your administrator for your Portal address and access.
+Ask your administrator for your Portal address and access. Per-member permissions require the v0.4.12 Portal.
 Connect your accounts in the Portal and create a separate device key for this installation. In FlatCode, choose
 **FlatClaw**, enter the HTTPS address and device key, then choose **Connect**. Select **My files (Personal)**
-or a FlatCrate assigned to you. A FlatCrate shares files with its members. Your connections and chats stay separate.
+or a FlatCrate assigned to you. All members can read team files. Uploading requires file write access.
+Service access is separate for each member. Your credentials and chats are not shared with the team.
 Use **Manage connections** to review access. Revoke a lost device's key in the Portal.
 
 ## What data goes where
 
 - Your model provider receives messages and any file contents or tool results included in a request. FlatClaw Gateway
   forwards requests to the assigned model, which may be hosted outside your company. Connected services receive the
-  inputs needed for their tools. Only actions flagged by a connector wait for review in the Portal.
+  inputs needed for their tools. Managed Google Workspace writes require Portal approval. Other connectors may act directly.
 - Codebase indexing is off until you enable it for a project in Settings > Indexing. For local search, start Ollama,
   run `ollama pull nomic-embed-text` and use LanceDB. If you select a remote embedding provider, it receives code
   fragments and search queries, independently of your chat provider.

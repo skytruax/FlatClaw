@@ -8,6 +8,8 @@ import { test } from 'node:test';
 import { start } from './server.mjs';
 import { openDesktop } from './window.mjs';
 
+const fileTools = ['list_workspace_files', 'read_workspace_file'];
+
 test('native FlatCoworker: offline, personal streaming, managed approval and revocation', async t => {
   const { js, waitFor, click, fill, content, profile, navigation } = await openDesktop(t);
   const marker = join(profile, 'remember-v1');
@@ -289,7 +291,8 @@ test('Gateway projects isolate sessions, drafts, attachments and model context u
   await navigation();
   await click('#toggle');
   await navigation();
-  assert(await js($ => !$('#sidebar').offsetWidth && !$('#pick-folder').offsetWidth));
+  assert(await js($ => !$('#sidebar').offsetWidth));
+  assert(await js($ => $('#pick-folder').offsetWidth && $('#new-project').offsetWidth));
   await click('#toggle');
   await send('First team question');
   await fill('#prompt', 'Team follow-up');
@@ -475,7 +478,7 @@ test('team-only account waits for a choice and explains missing tools without op
   assert.deepEqual(gateway.requests, ['/session', '/workspaces']);
   await click('.team-shortcuts button');
   await navigation();
-  assert.match(await content('#managed-home'), /No tools.*Portal/);
+  assert.match(await content('#managed-home'), /No (tools|service connections).*Portal/);
   await click('#connections');
   assert.match(await content('#details'), /needs authorization/);
   assert.deepEqual(gateway.completions, []);
@@ -554,9 +557,9 @@ test('six assigned services: bounded search, scoped approval, stale capabilities
     assert.deepEqual(JSON.parse(await content('#preview pre')), args);
     assert.equal(gateway.calls.length, before);
     const [initial, selected] = gateway.completions.slice(-2);
-    assert.deepEqual(initial.tools.map(t => t.function.name), [search]);
+    assert.deepEqual(initial.tools.map(t => t.function.name), [search, ...fileTools]);
     assert.deepEqual(initial.tools[0].function.parameters.properties.service.enum, matrix.map(([id]) => id));
-    assert.equal(selected.tools.length, 2);
+    assert.deepEqual(selected.tools.slice(1).map(t => t.function.name), [search, ...fileTools]);
     const alias = selected.tools[0].function.name;
     aliases.push(alias);
     assert.deepEqual(JSON.parse(selected.messages.at(-1).content).enabled, [alias]);
@@ -586,8 +589,8 @@ test('six assigned services: bounded search, scoped approval, stale capabilities
   await send('Next page');
   await rejected();
   const [firstPage, secondPage] = gateway.completions.slice(-2);
-  assert.equal(firstPage.tools.length, 17);
-  assert.equal(secondPage.tools.length, 17);
+  assert.equal(firstPage.tools.length, 17 + fileTools.length);
+  assert.equal(secondPage.tools.length, 17 + fileTools.length);
   assert(secondPage.tools[0].function.description.includes('fixture_016'));
   assert(!secondPage.tools.some(t => t.function.name === stale));
   assert.equal(JSON.parse(secondPage.messages.at(-1).content).matches, 145);
@@ -625,7 +628,11 @@ test('six assigned services: bounded search, scoped approval, stale capabilities
   await rejected();
   assert.equal(gateway.onList, null);
   assert.equal(gateway.calls.length, 6);
-  assert(gateway.completions.every(c => c.tools.length <= 17 && c.parallel_tool_calls === false));
+  for (const turn of gateway.completions) {
+    assert.equal(turn.parallel_tool_calls, false);
+    assert.deepEqual(turn.tools.filter(t => fileTools.includes(t.function.name)).map(t => t.function.name), fileTools);
+    assert(turn.tools.length - fileTools.length <= 17);
+  }
   for (const value of [gateway.key, 'denied-marker', 'never-run', 'credential-marker', 'workspace-marker', 'cursor-128', crate, policy.user.id]) {
     assert(!JSON.stringify(gateway.completions).includes(value));
   }
@@ -776,7 +783,7 @@ test('FlatCrates bind policy, tools, model choices, conversations and files to t
   await click('#files [title="Attach notes.txt"]');
   await send('Second question');
   await ready();
-  assert.equal(gateway.completions.at(-1).tools, undefined);
+  assert.deepEqual(gateway.completions.at(-1).tools?.map(t => t.function.name) ?? [], fileTools);
   assert(!Object.hasOwn(gateway.completions.at(-1), 'reasoning_effort'));
   assert.match(JSON.stringify(gateway.completions.at(-1)), /Second body/);
   assert.doesNotMatch(JSON.stringify(gateway.completions.at(-1)), /First|Other conversation|Second upload/);

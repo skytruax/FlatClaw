@@ -1,5 +1,6 @@
 import { admin, json } from "@/lib/flatcode/admin";
-import { browserAuth, browserCallback } from "@/lib/credentials/oauth-browser";
+import { browserAppStatus, browserAuth, browserCallback } from "@/lib/credentials/oauth-browser";
+import { googleClientId } from "@/lib/credentials/google-oauth";
 import "@/lib/openclaw/services"; // register plugins
 import { getManagedMcpService } from "@/lib/openclaw/managed-mcp";
 import {
@@ -10,28 +11,19 @@ import {
 } from "@/lib/credentials/oauth-app";
 import { db, schema } from "@/lib/db/client";
 import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-/**
- * Tenant-level OAuth app configuration. Admin-only.
- *
- *   GET    /api/portal/services/<service>/oauth-app
- *     → { ok, configured, clientId, redirectUri, updatedAt }
- *
- *   PATCH  /api/portal/services/<service>/oauth-app
- *     body: { clientId, clientSecret, redirectUri }
- *     → { ok, configured: true }
- *
- *   DELETE /api/portal/services/<service>/oauth-app
- *     → { ok: true }   (removes the app, not individual user grants)
- *
- * Each plugin that uses OAuth (gmail, slack, notion, …) has exactly one row
- * here. The client_secret is encrypted at rest. The redirect URI must
- * match what the OAuth provider's app is registered with — typically
- * `<portal-base>/api/portal/oauth/<service>/callback`.
- */
+// Grants belong to a client ID, not just the service. Don't strand users or
+// let the token bridge reuse an old access token under a different client.
+function googleGrantsExist() {
+  const tokens = schema.serviceOauthTokens;
+  return !!db.select({ id: tokens.id }).from(tokens).where(eq(tokens.service, "google")).get();
+}
+
+const disconnectFirst = "Disconnect existing Google Workspace accounts before changing or clearing the client ID. You can rotate the secret for the same client.";
 
 export async function GET(
   req: Request,
@@ -42,17 +34,13 @@ export async function GET(
   const { service } = await params;
   const oauth = browserAuth(getManagedMcpService(service));
   if (!oauth) return json({ error: "Unknown OAuth service." }, 404);
-  const status = await readOauthAppStatus(service);
   return json({
     ok: true,
     service,
     provider: oauth.provider,
     providerLabel: oauth.providerLabel,
     scopes: oauth.scopes,
-    configured: status.configured,
-    clientId: status.clientId,
-    redirectUri: status.redirectUri,
-    updatedAt: status.updatedAt,
+    ...await browserAppStatus(req, service),
   });
 }
 
@@ -65,30 +53,38 @@ export async function PATCH(
   const { service } = await params;
   if (!browserAuth(getManagedMcpService(service))) return json({ error: "Unknown OAuth service." }, 404);
   const body = await req.json().catch(() => null);
-  if (!body || typeof body !== "object") return json({ error: "Invalid form." }, 400);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Invalid form." }, 400);
   const clientId = typeof body.clientId === "string" ? body.clientId.trim() : "";
-  const redirectUri =
-    typeof body.redirectUri === "string" ? body.redirectUri.trim() : "";
+  const { redirectUri } = browserCallback(req, service);
   const clientSecretRaw =
     typeof body.clientSecret === "string" ? body.clientSecret.trim() : "";
 
+  if (service === "google" && (!googleClientId(clientId) || "installed" in body ||
+      (body.clientType !== undefined && body.clientType !== "web"))) {
+    return json({ error: "Use a Google Web application OAuth client ID ending in .apps.googleusercontent.com, not a Desktop client, API key or JSON file." }, 400);
+  }
   if (!/^[\x21-\x7e]{1,512}$/.test(clientId) || clientId.includes(":") ||
-      !redirectUri || redirectUri !== browserCallback(req, service).redirectUri) {
+      !redirectUri || (body.redirectUri !== undefined && body.redirectUri !== redirectUri)) {
     return json({ error: "Enter a client ID and the exact callback URL on this Portal." }, 400);
   }
   if ((body.clientSecret !== undefined && typeof body.clientSecret !== "string") ||
-      !/^[\x21-\x7e]{0,4096}$/.test(clientSecretRaw)) {
+      !/^[\x21-\x7e]{0,4096}$/.test(clientSecretRaw) ||
+      (service === "google" && (googleClientId(clientSecretRaw) || clientSecretRaw.startsWith("{")))) {
     return json({ error: "Enter the OAuth client secret as a single value." }, 400);
   }
 
-  // If the secret is omitted on PATCH, preserve the existing one (rotation
-  // of clientId / redirectUri without re-supplying the secret is a common
-  // operator action).
+  const saved = await readOauthAppStatus(service);
+  if (saved.clientId !== clientId && !clientSecretRaw) {
+    return json({ error: "Enter the matching client secret when setting or changing the client ID." }, 400);
+  }
+  if (service === "google" && saved.clientId !== clientId && googleGrantsExist()) {
+    return json({ error: disconnectFirst }, 409);
+  }
   let clientSecret = clientSecretRaw;
   if (!clientSecret) {
     const existing = await readOauthApp(service);
-    if (!existing) {
-      return json({ error: "Client secret required for initial configuration." }, 400);
+    if (!existing?.clientSecret || existing.clientId !== clientId) {
+      return json({ error: "The app changed. Reload and enter the matching client secret." }, 409);
     }
     clientSecret = existing.clientSecret;
   }
@@ -103,7 +99,7 @@ export async function PATCH(
     metadata: { secretRotated: clientSecretRaw !== "" },
   });
 
-  return json({ ok: true, configured: true });
+  return json({ ok: true, ...await browserAppStatus(req, service) });
 }
 
 export async function DELETE(
@@ -114,6 +110,7 @@ export async function DELETE(
   if (actor instanceof Response) return actor;
   const { service } = await params;
   if (!browserAuth(getManagedMcpService(service))) return json({ error: "Unknown OAuth service." }, 404);
+  if (service === "google" && googleGrantsExist()) return json({ error: disconnectFirst }, 409);
   await deleteOauthApp(service);
   await db.insert(schema.auditLog).values({
     id: randomUUID(),
@@ -122,5 +119,5 @@ export async function DELETE(
     targetUserId: null,
     metadata: null,
   });
-  return json({ ok: true });
+  return json({ ok: true, ...await browserAppStatus(req, service) });
 }

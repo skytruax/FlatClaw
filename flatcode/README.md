@@ -3,16 +3,16 @@
 The coding agent of FlatClaw, as an extension for VS Code. It reads and changes the files of a project, runs commands,
 and shows every step.
 
-**[Download FlatCode 7.9.5 and verify its checksum](https://flatclaw.org/flatcode/#download)**. Choose a preview build that matches your operating system and processor.
+**[Download FlatCode 7.9.5 and verify its checksum](https://flatclaw.org/flatcode/#download)**. Use VS Code 1.105.1 or later.
+FlatClaw v0.4.12 (December 21, 2026) updates the Portal, not the VSIX. The [published packages](https://github.com/skytruax/FlatClaw/releases/tag/v0.4.11) and [checksums](../web/data/flatcode.json) remain those of v0.4.11.
 
 ![FlatCode in VS Code: at the left the agent explains what it did and shows the passing tests, at the right the changed files as a comparison](../web/public/flatcode/work.webp)
 
 ## Two ways to use it
 
-**With a provider of your own.** Any model provider you have a key for, or any server with an OpenAI-compatible address,
-one on your own hardware included. This works today.
+**With a provider of your own.** Choose a supported provider or a compatible endpoint, including one on your own hardware.
 
-**With [FlatClaw Gateway](#flatclaw-gateway-setup) (preview).** FlatClaw v0.4.11 includes the server API.
+**With [FlatClaw Gateway](#flatclaw-gateway-setup) (preview).** Use the v0.4.12 Portal for per-member permissions.
 Your administrator assigns models, service permissions and limits. Open **Your apps and teams** in the Portal,
 connect your accounts and [create a key for this installation](#connect-an-app).
 
@@ -25,7 +25,7 @@ FlatCode is a part of FlatClaw: it lives in this repository and ships with FlatC
 
 ## Start
 
-1. Download the package for your system from [flatclaw.org/flatcode](https://flatclaw.org/flatcode/).
+1. Choose the package for your operating system and processor.
 2. In VS Code, open the Extensions view, choose "Install from VSIX…" in its menu, and pick the file. In a terminal:
    `code --install-extension flatcode-<version>-<system>.vsix`.
 3. Open FlatCode from the bar at the left. Choose **Use my own provider** and connect a provider, or
@@ -72,32 +72,10 @@ leave your machine. This setting is separate from your chat model.
 
 ## FlatClaw Gateway setup
 
-**For administrators.** FlatClaw Gateway runs in the Portal's existing control
-container. OpenClaw runs agent sessions and sets model and tool permissions. The Gateway checks those permissions
-and sends model requests to the selected provider without starting an OpenClaw chat.
-
-1. [Back up the control volume before upgrading](../portal/README.md#upgrade-and-migration). The Gateway migrations are `0011_flatcode`, `0012_flatcrates` and `0013_gateway_policy`. Set
-   `PORTAL_PUBLIC_URL` to the Portal's HTTPS origin. Schedule configuration changes when no runs are active.
-2. In **Admin > Settings > Inference**, configure the primary endpoint, for example SGLang's `/v1`. Set
-   **Wire protocol** to **Chat completions** and choose **Save and apply**.
-3. In **FlatClaw Gateway catalog**, use **Add primary model** or **Provider presets** to register additional
-   models the endpoint serves. Set context and output limits, image support and concurrency for each model. Saving
-   updates the OpenClaw model list and can affect Portal chat. Use **Shared folders > Add folder** as needed.
-4. Choose **Gateway overview**, then **Manage** for the person on the **Gateway** page. Provision their OpenClaw
-   agent if needed. For company tools, configure each service, review **Tool access** and ask the member to
-   authorize their account. Choose **Refresh** in **FlatClaw Gateway** after setup.
-5. Set **FlatClaw Gateway** to **Enabled**. Under **Models**, select at least one model the agent may use and
-   star the starting model. FlatClaw Gateway is the connection, not a model. Select every model the user may switch to.
-   Optionally assign personal **Company connections** and **Shared folders**, set a **Weekly token limit**
-   and add **Instructions**. Choose **Save access**. The same assignments and limit apply across both apps and
-   all of the person's devices. The limit counts uncached input and output tokens and resets Monday at 00:00 UTC.
-6. Ask the member to create their own key. If you provision it instead, use **Device keys > New key**, enter a
-   **Device name** and optional **Expiration date**, choose **Create key** and deliver it securely to that person.
-   The full key appears only once. Issue a separate key for each installation. **Revoke > Revoke key** blocks that
-   key on the next request without affecting other keys or erasing local files. **Gateway audit log** shows
-   key, catalog and access changes and the outcomes of approval requests.
-
-![FlatClaw Gateway settings for an example user](../web/public/gateway/access.webp)
+**Administrators:** [Back up and upgrade the control service](../portal/README.md#upgrade-and-migration), then follow
+the [Portal setup](../portal/README.md#administrator-setup) to configure inference, grant models, star a default and enable access.
+The assignments and weekly limit apply across the person's devices. Set file and service permissions separately
+in **Admin > FlatCrates**. Check a test member's access before issuing keys more broadly.
 
 For custom HTTPS MCP services, configure trusted destinations and tool names at deployment. See
 `FLATCLAW_COMPANY_MCP` in [the environment example](../.env.example). Supply each person's restricted bearer token
@@ -122,27 +100,27 @@ server. Imported aliases stop working if the primary provider changes. They neve
 
 ### FlatCrates
 
-An administrator creates a FlatCrate under **Admin > FlatCrates**, selects members and sets access per service. Members land on **Your apps and teams** at `/me/flatcrates`. Administrators can open the same page from **My apps**.
+In **Your apps and teams** (`/me/flatcrates`), check [your permissions](../portal/README.md#flatcrate-permissions) under
+**My FlatCrates**. Connect each assigned account once under **Personal connections**. For [Google Workspace](../portal/README.md#google-workspace),
+choose **Connect with Google** in the Portal. You do not need a local MCP server, client JSON or CLI login.
+The same account can read in one team and propose changes in another. Disconnecting affects every team that uses it.
 
-Connect a service once under **Personal connections**. Its card lists the teams that use it. For example, one Atlassian login can read issues in one team and propose a change in another. A personal workspace does not inherit either team's tools. Disconnecting the account affects both apps and every team using it.
-
-Use browser sign-in when offered. An administrator registers the OAuth app and callback once. Members never need a Google client JSON file. If sign-in is unavailable, ask the administrator to finish setup or use the personal credential option where offered. Figma Canvas is a separate pairing with an open document in a specific FlatCrate.
-
-Pick Personal or a FlatCrate in a managed app. The selected team shares files, not credentials or conversations. You can have several sessions in the same team. Opening a different team must not carry over the last team's context. Upload only material meant for all members. Removing someone cannot undo downloads. Traditional shared folders remain file shares, not FlatCrates.
+In VS Code, choose **FlatClaw Gateway > Browse FlatClaw files**. Browsing and downloading do not add files to chat.
+Every member can read team files. Only file writers can add new ones. FlatCode 7.9.5 offers **Upload a file** even
+to readers, but the Portal refuses unauthorized uploads. A service write grant does not change that. Switching teams
+changes the managed chat profile, not your local project files or their permissions.
 
 ### Connect an app
 
 In **Device keys**, check the starting model and choose **New key**. Name the installation, choose **Create key** and keep the dialog open until the app connects. You can also use a key issued by your administrator. Use one key per installation, not per project. Use the Portal's HTTPS address without a page or API path. Never enter a Portal password or a provider token in the device key field.
 
-- **FlatCode:** Enter the Portal address in **Server address**, paste the **Device key** and choose **Connect**.
-  If you already use another provider, choose **FlatClaw** in the provider list. Pick **My files (Personal)** or an assigned FlatCrate when prompted. The Gateway menu includes **Manage connections** and **Switch FlatClaw workspace**. A later workspace change requires reloading the window.
-- **FlatCoworker:** Choose **FlatClaw Gateway**. Enter the Portal address in **Gateway address**, paste the key
-  in **Device token** and choose **Connect to Gateway**. Start in Personal or explicitly choose a team. Use **Connections and account setup** to copy the Portal setup link.
+In FlatCode, enter the Portal address in **Server address**, paste the **Device key** and choose **Connect**.
+If you already use another provider, choose **FlatClaw** in the provider list. Pick **My files (Personal)** or an assigned FlatCrate when prompted. The Gateway menu includes **Manage connections** and **Switch FlatClaw workspace**. A later workspace change requires reloading the window.
 
 To try another assigned model, use the model picker in your current conversation. Switching does not send the draft or upload files. Your next turn can send earlier context and selected attachments to the new provider. Changing teams is different: a separate set of conversations and permissions opens. If you lose a device, revoke its key under **Device keys** without disconnecting other devices.
 
-Check that the assigned default model appears. If a connector requests review, the reviewer can approve or deny
-the action in their Portal **Approvals** inbox at `/me/approvals`. Other permitted calls can take effect immediately.
+Check that the assigned default model appears. For a proposed service change, use **Open my approvals** to review
+the request in the Portal. A VS Code permission prompt is not Portal approval. [Some connectors can act directly](../mcp/public/README.md#direct-action-connectors).
 
 ### Private and hosted models together
 
@@ -164,32 +142,10 @@ instead of trying another provider. Unassign an alias before changing its model 
 
 ## Desktop preview
 
-FlatCoworker uses a Rust host and Tauri 2 with the operating system's webview. Rust owns provider connections,
-credentials, file access, approval decisions and local history. The interface loads Kilo Code's MIT message schemas,
-request builder and tool dispatcher on the first turn, not at startup. It does not run Electron, a Node sidecar,
-Kilo Desktop or the coding CLI. See [upgrading the shared core](UPSTREAM.md#4-taking-over-a-release-of-kilo).
-
-Use Node 24, stable Rust, Git, tar and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
-The first build needs access to the pinned public source. From `flatcoworker/`:
-
-```bash
-npm ci --ignore-scripts
-npm test                         # build assets and check the adapter and Rust host
-npm start                        # local development window
-npm run build                    # release executable, including the core identity check
-xvfb-run -a npm run test:desktop # Linux with WebKitWebDriver on PATH
-npm run test:project             # Linux with WebKitWebDriver, Xvfb and xdotool
-```
-
-Use `npm run dist:linux`, `npm run dist:mac` or `npm run dist:win` on the matching platform for a private preview.
-Set `COWORKER_EXE` to an extracted executable to test it instead of the local release build. The executable and
-the generated core must match. See [desktop signing](PUBLISHING.md#7-flatcoworker-desktop).
-
-With FlatClaw Gateway, new members of a shared folder can see existing files and add files. The Portal stores
-shared files under `flatcode-workspaces/shared/<id>` on its data volume. Uploads do not overwrite files.
-Only selected text, Markdown, JSON, CSV, TSV and supported images can be attached to a question in this preview.
-Other files, including PDF and Excel, can be stored and downloaded. Gateway chats stay in memory and are scoped
-to the workspace. See the [native desktop guide](../flatcoworker/README.md).
+[FlatCoworker 0.3.4](../flatcoworker/README.md) is a separate native source preview, not part of the VSIX.
+It can open a local project alongside a team and request [file listings and reads in normal chat](../flatcoworker/README.md#work-with-files).
+Review each request. PDF text extraction needs Poppler installed on the workstation. See [build instructions](../flatcoworker/README.md#build-from-source),
+[upgrading the shared core](UPSTREAM.md#4-taking-over-a-release-of-kilo) and [desktop signing](PUBLISHING.md#7-flatcoworker-desktop).
 
 ## Build it yourself
 

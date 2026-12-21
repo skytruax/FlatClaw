@@ -1,47 +1,75 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
-import { and, eq, like } from "drizzle-orm";
+import { and, eq, like, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/lib/db/client";
 import { portalDataDir } from "@/lib/gateways/paths";
 
 const { flatCrates: crates, flatCrateMembers: members, flatCrateServices: services, users } = schema;
 export const crateId = /^crate-[a-f0-9]{32}$/;
-const serviceMode = z.strictObject({ id: z.string().regex(/^[a-z][\w-]{0,79}$/), mode: z.enum(["read", "write"]) });
+const mode = z.enum(["read", "write"]);
+const serviceGrants = z.array(z.strictObject({ id: z.string().regex(/^[a-z][\w-]{0,79}$/), mode }))
+  .max(128).refine(rows => new Set(rows.map(r => r.id)).size === rows.length);
 export const crateInput = z.strictObject({
   name: z.string().trim().min(1).max(80).regex(/^[^\p{Cc}\p{Cf}/\\]+$/u),
-  members: z.array(z.string().min(1).max(128)).max(1000).refine(ids => new Set(ids).size === ids.length),
-  services: z.array(serviceMode).max(128).refine(rows => new Set(rows.map(r => r.id)).size === rows.length),
+  members: z.array(z.strictObject({ userId: z.string().min(1).max(128), files: mode, services: serviceGrants }))
+    .max(1000).refine(rows => new Set(rows.map(r => r.userId)).size === rows.length),
 });
 export type CrateInput = z.infer<typeof crateInput>;
 export type FlatCrate = CrateInput & { id: string; revision: number };
 
-function serviceList(id: string) {
-  return db.select({ id: services.service, mode: services.mode }).from(services).where(eq(services.crateId, id)).all();
+export const memberServiceJoin = and(eq(services.crateId, members.crateId), eq(services.userId, members.userId));
+
+// Read the revision and its grants in a single snapshot. Preserve both empty
+// crates in the admin editor and members with files but no service grants.
+function readCrates(filter?: SQL): FlatCrate[] {
+  const rows = db.select({ id: crates.id, name: crates.name, revision: crates.revision,
+    member: { userId: members.userId, files: members.files }, service: { id: services.service, mode: services.mode },
+  }).from(crates).leftJoin(members, eq(members.crateId, crates.id)).leftJoin(services, memberServiceJoin)
+    .where(filter).orderBy(crates.name, members.userId, services.service).all();
+  const result: FlatCrate[] = [];
+  for (const { id, name, revision, member, service } of rows) {
+    let crate = result.at(-1);
+    if (!crate || crate.id !== id) {
+      crate = { id, name, revision, members: [] };
+      result.push(crate);
+    }
+    if (!member) continue;
+    let grant = crate.members.at(-1);
+    if (!grant || grant.userId !== member.userId) {
+      grant = { ...member, services: [] };
+      crate.members.push(grant);
+    }
+    if (service) grant.services.push(service);
+  }
+  return result;
 }
 
 export function cratesFor(userId: string) {
-  return db.select({ id: crates.id, name: crates.name, revision: crates.revision }).from(crates)
-    .innerJoin(members, eq(members.crateId, crates.id)).where(eq(members.userId, userId)).orderBy(crates.name).all()
-    .map(c => ({ ...c, kind: "flatcrate" as const, services: serviceList(c.id) }));
+  return readCrates(eq(members.userId, userId)).map(({ members: [member], ...crate }) => ({
+    ...crate, kind: "flatcrate" as const, files: member.files, services: member.services,
+  }));
 }
 
 export function allCrates(): FlatCrate[] {
-  return db.select({ id: crates.id, name: crates.name, revision: crates.revision }).from(crates).orderBy(crates.name).all()
-    .map(c => ({ ...c, services: serviceList(c.id), members: db.select({ id: members.userId }).from(members)
-      .where(eq(members.crateId, c.id)).all().map(r => r.id) }));
+  return readCrates();
+}
+
+export function fileModeFor(userId: string, id: string) {
+  if (!crateId.test(id)) return null;
+  return db.select({ files: members.files }).from(members)
+    .where(and(eq(members.userId, userId), eq(members.crateId, id))).get()?.files ?? null;
 }
 
 export function isMember(userId: string, id: string) {
-  return crateId.test(id) && !!db.select({ id: members.userId }).from(members)
-    .where(and(eq(members.userId, userId), eq(members.crateId, id))).get();
+  return fileModeFor(userId, id) !== null;
 }
 
 export function serviceModeFor(userId: string, id: string, service: string) {
-  if (!isMember(userId, id)) return null;
-  return db.select({ mode: services.mode }).from(services)
-    .where(and(eq(services.crateId, id), eq(services.service, service))).get()?.mode ?? null;
+  if (!crateId.test(id)) return null;
+  return db.select({ mode: services.mode }).from(services).innerJoin(members, memberServiceJoin)
+    .where(and(eq(services.userId, userId), eq(services.crateId, id), eq(services.service, service))).get()?.mode ?? null;
 }
 
 export function groupedServices() {
@@ -71,14 +99,14 @@ function createRoot(id: string) {
   } finally { closeSync(dir); }
 }
 
-export function saveCrate(actor: string, value: CrateInput, edit?: { id: string; revision: number }, seed?: string) {
+export function saveCrate(actor: string, value: CrateInput, edit?: { id: string; revision: number }, seed?: { seed: string; services: { id: string }[] }) {
   const input = crateInput.parse(value);
   return db.transaction(tx => {
     const id = edit?.id ?? `crate-${randomBytes(16).toString("hex")}`;
     const collision = tx.select({ id: crates.id }).from(crates).where(eq(crates.name, input.name)).get();
     if (collision && collision.id !== id) throw new CrateConflict("This FlatCrate name is in use.");
     const valid = new Set(tx.select({ id: users.id }).from(users).all().map(u => u.id));
-    if (input.members.some(userId => !valid.has(userId))) throw new CrateConflict("Check the current account list.");
+    if (input.members.some(m => !valid.has(m.userId))) throw new CrateConflict("Check the current account list.");
     if (edit) {
       const changed = tx.update(crates).set({ name: input.name, revision: edit.revision + 1 })
         .where(and(eq(crates.id, id), eq(crates.revision, edit.revision))).run().changes;
@@ -88,24 +116,31 @@ export function saveCrate(actor: string, value: CrateInput, edit?: { id: string;
       const approvals = schema.flatcodeApprovals;
       tx.update(approvals).set({ status: "expired", decidedAt: new Date(), sealed: null })
         .where(and(eq(approvals.crateId, id), eq(approvals.status, "pending"))).run();
-      tx.delete(members).where(eq(members.crateId, id)).run();
-      tx.delete(services).where(eq(services.crateId, id)).run();
+      tx.delete(members).where(eq(members.crateId, id)).run(); // Cascades to member services.
     } else {
-      tx.insert(crates).values({ id, name: input.name, seed }).run();
+      tx.insert(crates).values({ id, name: input.name, seed: seed?.seed }).run();
       createRoot(id);
     }
-    for (const userId of input.members) tx.insert(members).values({ crateId: id, userId }).run();
-    for (const s of input.services) {
-      tx.insert(schema.flatCrateManagedServices).values({ service: s.id }).onConflictDoNothing().run();
-      tx.insert(services).values({ crateId: id, service: s.id, mode: s.mode }).run();
+    // An empty deployment seed can still reserve a service from personal use.
+    const managed = new Set(seed?.services.map(s => s.id));
+    for (const { userId, files, services: grants } of input.members) {
+      tx.insert(members).values({ crateId: id, userId, files }).run();
+      if (!grants.length) continue;
+      for (const grant of grants) managed.add(grant.id);
+      tx.insert(services).values(grants.map(s => ({ crateId: id, userId, service: s.id, mode: s.mode }))).run();
     }
+    for (const service of managed) tx.insert(schema.flatCrateManagedServices).values({ service }).onConflictDoNothing().run();
     tx.insert(schema.auditLog).values({ id: randomUUID(), actorUserId: actor, action: edit ? "flatcode.crate.update" : "flatcode.crate.create",
-      metadata: { id, deployment: !!seed, revision: (edit?.revision ?? 0) + 1, members: input.members, services: input.services } }).run();
+      metadata: { id, deployment: !!seed, revision: (edit?.revision ?? 0) + 1, members: input.members } }).run();
     return id;
   });
 }
 
-const seedInput = crateInput.extend({ seed: z.string().regex(/^[a-z0-9-]{1,64}$/), members: z.array(z.email()).max(1000) });
+// The deployment format predates per-member grants. Never accept it in the editor.
+const seedInput = z.strictObject({
+  seed: z.string().regex(/^[a-z0-9-]{1,64}$/), name: crateInput.shape.name,
+  members: z.array(z.email()).max(1000), services: serviceGrants,
+});
 
 // Only seed on first deployment. Reboots must not undo an administrator's revocation.
 export function seedCrates(raw: string, registered: Set<string>, adminEmail = process.env.PORTAL_ADMIN_EMAIL) {
@@ -113,8 +148,12 @@ export function seedCrates(raw: string, registered: Set<string>, adminEmail = pr
   if (!actor) throw new CrateConflict("Set the deployment administrator first.");
   for (const c of z.array(seedInput).max(128).parse(JSON.parse(raw))) {
     if (db.select().from(crates).where(eq(crates.seed, c.seed)).get()) continue;
-    const ids = c.members.map(email => db.select({ id: users.id }).from(users).where(eq(users.email, email.toLowerCase())).get()?.id);
-    if (ids.some(id => !id) || c.services.some(s => !registered.has(s.id))) throw new CrateConflict("Unknown seed account or service.");
-    saveCrate(actor.id, { name: c.name, members: ids as string[], services: c.services }, undefined, c.seed);
+    if (c.services.some(s => !registered.has(s.id))) throw new CrateConflict("Unknown seed service.");
+    const members = c.members.map(email => {
+      const userId = db.select({ id: users.id }).from(users).where(eq(users.email, email.toLowerCase())).get()?.id;
+      if (!userId) throw new CrateConflict("Unknown seed account.");
+      return { userId, files: "write" as const, services: c.services };
+    });
+    saveCrate(actor.id, { name: c.name, members }, undefined, c);
   }
 }

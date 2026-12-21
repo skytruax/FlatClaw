@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { eq, getTableColumns, getTableName } from "drizzle-orm";
+import { eq } from "drizzle-orm";
+import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 
 test("per-user managed services (offline)", async (t) => {
   process.env.PORTAL_DB_PATH = ":memory:";
@@ -10,12 +11,10 @@ test("per-user managed services (offline)", async (t) => {
   process.env.FLATCLAW_COMPANY_MCP = "";
   process.env.PORTAL_PUBLIC_URL = "https://portal.example";
   const { db, schema } = await import("@/lib/db/client");
-  // Only the ephemeral tables these tests access. No on-disk DB or migrations.
-  for (const table of [schema.users, schema.serviceCredentials, schema.serviceSettings, schema.jiraCredentials,
-    schema.flatCrates, schema.flatCrateServices, schema.flatCrateMembers, schema.serviceOauthTokens]) {
-    const cols = Object.values(getTableColumns(table)).map((column) => `"${column.name}"`);
-    db.$client.exec(`CREATE TABLE "${getTableName(table)}" (${cols})`);
-  }
+  migrate(db, { migrationsFolder: "./lib/db/migrations" });
+  for (const id of ["owner", "admin"]) db.insert(schema.users).values({
+    id, role: id === "owner" ? "user" : "admin", email: `${id}@example.org`, passwordHash: "unused",
+  }).run();
   await import("./crate-read.plugin");
   await import("./google.plugin");
   await import("./jira.plugin");
@@ -70,8 +69,8 @@ test("per-user managed services (offline)", async (t) => {
       assert.equal(await provisionManagedMcpForUser(service, "owner"), null);
       await assert.rejects(managedMcpEntry(svc, "owner", "agent", async () => token()), /FlatCrate/);
       db.insert(schema.serviceSettings).values({ service, enabled: true, hidden: false, updatedAt: new Date() }).run();
-      db.insert(schema.flatCrateServices).values([{ crateId, service, mode: "read" }, { crateId: other, service, mode: "read" }]).run();
       db.insert(schema.flatCrateMembers).values([{ crateId, userId: "owner" }, { crateId: other, userId: "owner" }]).run();
+      db.insert(schema.flatCrateServices).values([crateId, other].map(crateId => ({ crateId, userId: "owner", service, mode: "read" as const }))).run();
       const secret = keys[service];
       reply = { ok: false, errors: [{ message: secret }] };
       await assert.rejects(svc.setCredential!("owner", { [field]: secret }));
@@ -127,6 +126,7 @@ test("per-user managed services (offline)", async (t) => {
       db.delete(schema.flatCrateMembers).run();
       await assert.rejects(svc.setCredential!("owner", { [field]: secret }), /not assigned/);
       db.insert(schema.flatCrateMembers).values({ crateId, userId: "owner" }).run();
+      db.insert(schema.flatCrateServices).values({ crateId, userId: "owner", service, mode: "read" }).run();
       await svc.deleteCredential("owner");
       assert.ok((await client.callTool({ name, arguments: args })).isError);
       db.delete(schema.flatCrateMembers).run();
@@ -140,9 +140,6 @@ test("per-user managed services (offline)", async (t) => {
       method: "POST", headers: { origin: source, "content-type": type },
     });
     const owner = { id: "owner", role: "user" }, admin = { id: "admin", role: "admin" };
-    for (const user of [owner, admin]) db.insert(schema.users).values({
-      id: user.id, role: user.id === "owner" ? "user" : "admin", email: `${user.id}@example.org`, passwordHash: "unused",
-    }).run();
     const code = (v: ReturnType<typeof liveServiceActor>) => v instanceof Response ? v.status : 200;
     assert.equal(code(liveServiceActor(post(), "owner", false)), 401);
     assert.equal(code(liveServiceActor(post(), "owner", true, owner)), 200);
@@ -157,7 +154,10 @@ test("per-user managed services (offline)", async (t) => {
     const svc = getManagedMcpService("figma")!;
     const actor = { actorId: "owner", isAdmin: false };
     assert.equal(await canConnect(actor, "owner", svc), false);
-    db.insert(schema.flatCrateMembers).values({ crateId, userId: "owner" }).run();
+    db.insert(schema.flatCrateMembers).values([{ crateId, userId: "owner" }, { crateId, userId: "admin" }]).run();
+    db.insert(schema.flatCrateServices).values({ crateId, userId: "admin", service: "figma", mode: "write" }).run();
+    assert.equal(await canConnect(actor, "owner", svc), false);
+    db.insert(schema.flatCrateServices).values({ crateId, userId: "owner", service: "figma", mode: "read" }).run();
     assert.equal(await canConnect(actor, "owner", svc), true);
     assert.equal(await canConnect({ actorId: "admin", isAdmin: true }, "owner", svc), false);
     db.delete(schema.flatCrateMembers).run();
@@ -193,7 +193,7 @@ test("per-user managed services (offline)", async (t) => {
     assert.ok(cookie.secure && cookie.httpOnly && cookie.sameSite === "lax");
     assert.notEqual(browserBinding("fixture", true), browserBinding("fixture", false));
     const access = token(), refresh = token();
-    const exchange = () => google.exchangeCode(token(), "public", token(), redirectUri!);
+    const exchange = () => google.exchangeCode(token(), "public", token(), redirectUri!, "p".repeat(43));
     reply = { access_token: access, refresh_token: refresh, expires_in: 3600, scope: "openid" };
     await assert.rejects(exchange());
     const mock = t.mock.method(globalThis, "fetch", async (url: URL | string) => {

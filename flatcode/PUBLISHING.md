@@ -1,6 +1,7 @@
 # Trying, sharing and publishing FlatCode
 
-From a package made on your own computer to the one people install. The facts were checked on December 16, 2026.
+**FlatClaw v0.4.12, December 21, 2026:** no new VSIX. Keep the [FlatCode 7.9.5 download manifest](../web/data/flatcode.json)
+on `v0.4.11`, including its original filenames and checksums. FlatCoworker 0.3.4 is a separate source preview.
 
 ## 1. On your own computer, beside Kilo Code
 
@@ -68,6 +69,8 @@ public Marketplace: a package that is published, also as a pre-release, can be f
 5. **No secrets and no addresses** of any FlatClaw server.
 6. **An engine that starts**: for the right processor, marked as a program, and on a Mac with a signature that matches the
    file. Macs end a program whose signature belongs to another file.
+7. **Local indexing support** in the packaged engine. A stock upstream engine is for development only. Rebuild from source
+   if the cached engine fails the indexing check.
 
 ## 4. Version numbers
 
@@ -75,12 +78,12 @@ The Marketplace accepts only three numbers. Ours carry Kilo's version and our ow
 
 ```
 FlatCode 7.9.1    = Kilo 7.9.0, first version of our layer      (7.9 . 0×100 + 1)
-FlatCode 7.9.3    = Kilo 7.9.0, third version of our layer
+FlatCode 7.9.5    = Kilo 7.9.0, fifth version of our layer
 FlatCode 7.9.101  = Kilo 7.9.1, first version of our layer      (7.9 . 1×100 + 1)
 ```
 
 A published number can never be used again. FlatCode carries the label "Preview" (`preview` in `layer/identity.json`).
-The Gateway preview requires the Portal from v0.4.11. Upgrade the server separately from the extension.
+The Gateway API first shipped in v0.4.11. [Upgrade the Portal](../portal/README.md#upgrade-and-migration) for per-member permissions.
 
 ## 5. When a release is bad
 

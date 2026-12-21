@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import test from "node:test";
-import { getTableColumns, getTableName } from "drizzle-orm";
+import { eq } from "drizzle-orm";
+import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { NextRequest } from "next/server";
 import { crateOAuth } from "@/lib/credentials/crate-oauth";
 import { figmaTools } from "@/lib/openclaw/services/figma-tools";
@@ -74,16 +75,15 @@ test("member OAuth via Portal routes and encrypted vault (offline)", async (t) =
   process.env.FLATCLAW_COMPANY_MCP = "";
   const userId = "owner", service = "fireflies", crateId = `crate-${"1".repeat(32)}`;
   const { db, schema } = await import("@/lib/db/client");
-  for (const table of [schema.users, schema.serviceCredentials, schema.serviceSettings, schema.serviceOauthApps,
-    schema.serviceOauthTokens, schema.flatCrates, schema.flatCrateServices, schema.flatCrateMembers, schema.auditLog]) {
-    const columns = Object.values(getTableColumns(table)).map(column => `"${column.name}"`);
-    db.$client.exec(`CREATE TABLE "${getTableName(table)}" (${columns})`);
-  }
+  migrate(db, { migrationsFolder: "./lib/db/migrations" });
   db.insert(schema.users).values({ id: userId, role: "user", email: "user@example.org", passwordHash: "unused" }).run();
+  db.insert(schema.users).values({ id: "other", role: "user", email: "other@example.org", passwordHash: "unused" }).run();
   db.insert(schema.serviceSettings).values({ service, enabled: true, hidden: false, updatedAt: new Date() }).run();
   db.insert(schema.flatCrates).values({ id: crateId, name: "Example" }).run();
-  db.insert(schema.flatCrateServices).values([service, "figma_canvas", "google"].map(service => ({ crateId, service, mode: "read" as const }))).run();
-  const assign = () => db.insert(schema.flatCrateMembers).values({ crateId, userId }).run();
+  db.insert(schema.flatCrateMembers).values([{ crateId, userId }, { crateId, userId: "other" }]).run();
+  db.insert(schema.flatCrateServices).values([service, "figma"].map(service => ({ crateId, userId: "other", service, mode: "write" as const }))).run();
+  const assign = () => db.insert(schema.flatCrateServices).values([service, "figma_canvas", "google"]
+    .map(service => ({ crateId, userId, service, mode: "read" as const }))).run();
   assign();
 
   // Supply request headers to Auth.js, not a bypass for Portal role or membership checks.
@@ -139,6 +139,7 @@ test("member OAuth via Portal routes and encrypted vault (offline)", async (t) =
   });
   const discovery = await (await services(new Request(`${base}?member=1`), { params })).json();
   assert.equal(discovery.services.some((s: { service: string }) => s.service === "figma_canvas"), false);
+  assert.equal(discovery.services.some((s: { service: string }) => s.service === "figma"), false);
   const descriptor = discovery.services.find((s: { service: string }) => s.service === service);
   assert.equal(descriptor.auth.kind, "form");
   assert.equal(descriptor.auth.browserAuth.appConfigured, true);
@@ -171,7 +172,10 @@ test("member OAuth via Portal routes and encrypted vault (offline)", async (t) =
     assert.equal(requests.length, 0);
     onExchange = async () => ({ ...grant, access_token: "" });
     assert.match((await (await consent()).callback()).headers.get("location")!, /oauth_error/);
-    onExchange = async () => { db.delete(schema.flatCrateMembers).run(); return grant; };
+    onExchange = async () => {
+      db.delete(schema.flatCrateServices).where(eq(schema.flatCrateServices.userId, userId)).run();
+      return grant;
+    };
     assert.match((await (await consent()).callback()).headers.get("location")!, /oauth_error/);
     assert.equal(requests.length, 2);
     assert.equal(await readServiceOauthToken(userId, service), null);

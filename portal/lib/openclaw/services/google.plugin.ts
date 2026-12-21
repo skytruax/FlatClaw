@@ -1,5 +1,4 @@
-import { z } from "zod";
-import { providerJson } from "./provider-api";
+import { googleGrantComplete, googleTokenPost, GoogleOAuthError } from "@/lib/credentials/google-oauth";
 import {
   registerManagedMcpService,
   type ManagedCredentialStatus,
@@ -17,7 +16,6 @@ import { googleAdditionalReads } from "./google/additional-reads";
 const GOOGLE_SCOPES = [
   "openid",
   "https://www.googleapis.com/auth/userinfo.email",
-  "https://www.googleapis.com/auth/userinfo.profile",
   "https://www.googleapis.com/auth/gmail.modify",
   "https://www.googleapis.com/auth/gmail.settings.basic",
   "https://www.googleapis.com/auth/calendar",
@@ -35,22 +33,6 @@ const GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/contacts.other.readonly",
   "https://www.googleapis.com/auth/directory.readonly",
 ];
-
-async function googleTokenPost(body: Record<string, string>) {
-  const res = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    redirect: "error", cache: "no-store", signal: AbortSignal.timeout(15_000),
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(body),
-  });
-  if (!res.ok) throw new Error("Google authorization failed");
-  const data = z.object({
-    access_token: z.string().min(1), expires_in: z.int().positive(),
-    refresh_token: z.string().min(1).optional(), scope: z.string().optional(),
-  }).safeParse(await res.json());
-  if (!data.success) throw new Error("Invalid Google authorization response");
-  return data.data;
-}
 
 const toolGroups = [
     {
@@ -161,6 +143,9 @@ registerManagedMcpService({
       GOOGLE_MCP_MODE: mode,
       GOOGLE_APPROVAL_TOOLS: writes.join(","),
       GOOGLE_MCP_MANAGED: "true",
+      ...(process.env.FLATCLAW_GOOGLE_WORKSPACE_PYTHON && {
+        GOOGLE_WORKSPACE_PYTHON: process.env.FLATCLAW_GOOGLE_WORKSPACE_PYTHON,
+      }),
     };
   },
   // On approve, replay the composed REST call with a fresh access token for
@@ -176,58 +161,39 @@ registerManagedMcpService({
       access_type: "offline",
       prompt: "consent",
     },
-    async exchangeCode(code, clientId, clientSecret, redirectUri): Promise<OauthTokenBundle> {
-      const data = await googleTokenPost({
+    async exchangeCode(code, clientId, clientSecret, redirectUri, codeVerifier): Promise<OauthTokenBundle> {
+      if (!/^[\x21-\x7e]{1,4096}$/.test(code) || !codeVerifier || !/^[A-Za-z0-9._~-]{43,128}$/.test(codeVerifier)) {
+        throw new GoogleOAuthError("expired");
+      }
+      return googleTokenPost({
         grant_type: "authorization_code",
         code,
+        code_verifier: codeVerifier,
         client_id: clientId,
         client_secret: clientSecret,
         redirect_uri: redirectUri,
-      });
-      const grants = new Set(data.scope?.split(/\s+/));
-      if (!data.refresh_token || !GOOGLE_SCOPES.every((scope) => grants.has(scope))) {
-        throw new Error("Google did not grant the requested offline access");
-      }
-      const profile = await providerJson(new URL("https://openidconnect.googleapis.com/v1/userinfo"), {
-        headers: { Authorization: `Bearer ${data.access_token}` },
-      }, data.access_token);
-      if (profile.email_verified !== true || !z.email().safeParse(profile.email).success) {
-        throw new Error("Google account could not be verified");
-      }
-      return {
-        accessToken: data.access_token,
-        refreshToken: data.refresh_token,
-        expiresAt: new Date(Date.now() + data.expires_in * 1000),
-        scope: GOOGLE_SCOPES.join(" "),
-        identity: String(profile.email),
-      };
+      }, GOOGLE_SCOPES);
     },
     async refreshAccessToken(refreshToken, clientId, clientSecret): Promise<OauthTokenBundle> {
-      const data = await googleTokenPost({
+      return googleTokenPost({
         grant_type: "refresh_token",
         refresh_token: refreshToken,
         client_id: clientId,
         client_secret: clientSecret,
-      });
-      // Google does NOT issue a new refresh_token on refresh; the caller is
-      // expected to preserve the existing one. setServiceOauthToken treats
-      // `refreshToken === undefined` as "preserve" so we omit it here.
-      return {
-        accessToken: data.access_token,
-        expiresAt: new Date(Date.now() + data.expires_in * 1000),
-        scope: data.scope?.split(/\s+/).filter((scope) => GOOGLE_SCOPES.includes(scope)).join(" ") ?? null,
-      };
+      }, GOOGLE_SCOPES);
     },
   },
   async readStatus(userId: string): Promise<ManagedCredentialStatus> {
     const s = await readServiceOauthStatus(userId, "google");
+    const complete = googleGrantComplete(s.scope, GOOGLE_SCOPES);
     return {
       connected: s.connected,
       identity: s.identity,
       updatedAt: s.updatedAt ? s.updatedAt.getTime() : null,
       lastUsedAt: null,
       meta: {
-        scope: s.scope,
+        scope: complete ? GOOGLE_SCOPES.join(" ") : null,
+        reconnectRequired: s.connected && (!s.identity || !complete),
         expiresAt: s.expiresAt ? s.expiresAt.toISOString() : null,
       },
     };

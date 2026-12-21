@@ -188,8 +188,8 @@ async function resolveConnection(userId: string, agentId: string, svc: ManagedMc
       eq(caps.userId, user), eq(caps.scope, scope), isNull(caps.revokedAt),
     )).get();
     if (!row?.token) throw new Error("No active capability");
-    if (crateId && (scope === "google.token" || scope === "jira.token")) {
-      if (serviceModeFor(user, crateId, svc.service) !== mode) throw new Error("FlatCrate access changed");
+    if (crateId) {
+      if (scope !== `${svc.service}.token` || serviceModeFor(user, crateId, svc.service) !== mode) throw new Error("FlatCrate access changed");
       return ensureCapabilityToken(user, `flatcrate:${crateId}:${scope}`);
     }
     return row.token;

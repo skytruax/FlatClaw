@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Box, Download, KeyRound, Link2 } from "lucide-react";
+import { AccessBadge } from "@/components/flatcrates/AccessBadge";
 import MemberDevices from "@/components/flatcrates/MemberDevices";
 import CanvasPairing from "@/components/flatcrates/CanvasPairing";
 import { canvasStatus } from "@/lib/openclaw/services/figma-canvas";
@@ -8,10 +9,9 @@ import MemberFiles from "@/components/flatcrates/MemberFiles";
 import ServicesPanel from "@/components/services/ServicesPanel";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { requireUser } from "@/lib/auth/guards";
+import { crateServices } from "@/lib/flatcode/crate-settings";
 import { cratesFor } from "@/lib/flatcode/crates";
 import { liveMember } from "@/lib/flatcode/member-access";
-import "@/lib/openclaw/services";
-import { getManagedMcpService } from "@/lib/openclaw/managed-mcp";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +20,10 @@ export default async function FlatCratesPage({ searchParams }: {
 }) {
   const member = liveMember((await requireUser()).id);
   if (!member) redirect("/login");
-  const crates = cratesFor(member.userId);
+  const available = new Map(crateServices().map(s => [s.id, s]));
+  const crates = cratesFor(member.userId).map(crate => ({
+    ...crate, services: crate.services.filter(({ id, mode }) => available.get(id)?.[mode]),
+  }));
   const connections = new Map<string, string[]>();
   for (const crate of crates) {
     for (const { id } of crate.services) {
@@ -63,7 +66,7 @@ export default async function FlatCratesPage({ searchParams }: {
               <h2 id="memberships" className="fc-title scroll-mt-4 text-xl">My FlatCrates</h2>
               <Link href="/me/files" className="fc-btn fc-btn-sm fc-btn-secondary">My personal files</Link>
             </div>
-            {!!crates.length && <p className="text-sm text-[hsl(var(--fc-fg-secondary))]">Choose a team in your app to use its services and shared files. Your chats stay private. Each team sets its own permissions.</p>}
+            {!!crates.length && <p className="text-sm text-[hsl(var(--fc-fg-secondary))]">Choose a team in your app to use its services and shared files. Each member has their own permissions. Your chats stay private.</p>}
             {!crates.length && <p className="fc-card p-4 text-sm">You don&apos;t belong to a FlatCrate yet. Ask your administrator to add you.</p>}
             {crates.map(crate => (
               <article key={crate.id} className="fc-card space-y-3 p-4">
@@ -74,15 +77,15 @@ export default async function FlatCratesPage({ searchParams }: {
                   <ul className="space-y-2 text-sm">
                     {crate.services.map(({ id, mode }) => (
                       <li className="flex flex-wrap items-center justify-between gap-2" key={id}>
-                        {getManagedMcpService(id)?.label ?? id}
-                        <span className="fc-chip fc-chip-muted">{mode === "write" ? "Read and write" : "Read only"}</span>
+                        <span className="min-w-0 wrap-anywhere">{available.get(id)?.name}</span>
+                        <AccessBadge mode={mode} />
                       </li>
                     ))}
                   </ul>
                 ) : <p className="text-sm text-[hsl(var(--fc-fg-secondary))]">Files only</p>}
                 {crate.services.some(s => s.id === "figma_canvas") && <CanvasPairing crateId={crate.id}
                   name={crate.name} paired={canvasStatus(member.userId, crate.id).connected} />}
-                <MemberFiles id={crate.id} name={crate.name} />
+                <MemberFiles id={crate.id} name={crate.name} access={crate.files} />
               </article>
             ))}
           </section>

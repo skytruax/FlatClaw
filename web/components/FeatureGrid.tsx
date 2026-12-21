@@ -33,7 +33,7 @@ const features = [
   {
     Icon: Boxes,
     title: "Connected services",
-    body: "FlatCrates can offer Google Workspace, Atlassian Cloud, Slack, Fireflies, Figma and Figma Canvas. Access depends on team policy, provider permissions and your own connection. Canvas requires a paired plugin. Managed writes need approval.",
+    body: "Connect your own accounts for Google Workspace, Atlassian Cloud, Slack, Fireflies and Figma in the Portal. Canvas requires a paired plugin. Each service needs a member grant. Managed writes require Portal approval.",
   },
   {
     Icon: ShieldCheck,

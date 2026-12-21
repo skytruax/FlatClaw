@@ -3,14 +3,17 @@ import "@/lib/openclaw/services";
 import { listManagedMcpServices } from "@/lib/openclaw/managed-mcp";
 import { allCrates } from "./crates";
 
-export function crateSettings() {
-  const { users, serviceSettings } = schema;
-  const accounts = db.select({ id: users.id, email: users.email }).from(users).orderBy(users.email).all();
-  const settings = new Map(db.select().from(serviceSettings).all().map(s => [s.service, s]));
-  const services = listManagedMcpServices().filter(s => s.toolGroups?.length).map(s => ({
+export function crateServices() {
+  const settings = new Map(db.select().from(schema.serviceSettings).all().map(s => [s.service, s]));
+  return listManagedMcpServices().filter(s => s.toolGroups?.length).map(s => ({
     id: s.service, name: s.label, read: !!s.crateOnly || ["google", "jira"].includes(s.service),
     write: !s.crateOnly || s.toolGroups?.some(g => g.id === "write" && g.tools.length > 0) === true,
     enabled: !!settings.get(s.service)?.enabled, hidden: !!settings.get(s.service)?.hidden,
   })).sort((a, b) => a.name.localeCompare(b.name));
-  return { accounts, services, crates: allCrates() };
+}
+
+export function crateSettings() {
+  const { users } = schema;
+  const accounts = db.select({ id: users.id, email: users.email }).from(users).orderBy(users.email).all();
+  return { accounts, services: crateServices(), crates: allCrates() };
 }

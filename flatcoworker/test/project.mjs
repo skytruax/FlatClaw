@@ -13,6 +13,114 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { deflateSync } from 'node:zlib';
 import { openDesktop } from './window.mjs';
+import { start } from './server.mjs';
+
+function pdfFixture() {
+  const text = 'BT /F1 12 Tf 28 50 Td (Shared proposal number 3815) Tj ET';
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 480 120] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>', `<< /Length ${text.length} >>\nstream\n${text}\nendstream`];
+  let pdf = '%PDF-1.4\n';
+  const offsets = objects.map((o, i) => {
+    const offset = String(pdf.length).padStart(10, '0');
+    pdf += `${i + 1} 0 obj\n${o}\nendobj\n`;
+    return `${offset} 00000 n \n`;
+  });
+  return `${pdf}xref\n0 6\n0000000000 65535 f \n${offsets.join('')}trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n${pdf.length}\n%%EOF\n`;
+}
+
+test('Linux: local project beside a read-only FlatCrate and personal files in normal chat', {skip:process.platform !== 'linux'}, async t => {
+  assert.match(process.env.XAUTHORITY || '', /xvfb-run\./);
+  const parent = await mkdtemp(join(tmpdir(), 'desktop-fixture-'));
+  t.after(() => rm(parent, { recursive:true, force:true }));
+  const root = join(parent, 'Local');
+  await mkdir(root);
+  const gateway = await start(t), id = `crate-${'c'.repeat(32)}`;
+  gateway.session.workspaceId = 'personal';
+  gateway.session.user.id = '1'.repeat(64);
+  gateway.session.config.mcp = {};
+  gateway.spaces = [gateway.spaces[0], {id, name:'Proposals', kind:'flatcrate', files:'read'}];
+  gateway.policies.set(id, { ...gateway.session, workspaceId:id });
+  gateway.projectFiles.set('personal', new Map([['own.md','Private team-free notes']]));
+  gateway.projectFiles.set(id, new Map([['estimate.pdf',pdfFixture()]]));
+  const { js, waitFor, click, fill, content, profile, navigation } = await openDesktop(t);
+  const gtk = join(dirname(profile), 'gtk-3.0');
+  await mkdir(gtk, {recursive:true});
+  await writeFile(join(gtk, 'bookmarks'), `${pathToFileURL(parent)} Test projects\n`);
+  await fill('#address',gateway.address);
+  await fill('#key',gateway.key);
+  await click('#sign-in');
+  await waitFor(() => js($ => $('#space').value === 'personal' && !$('#switch').disabled));
+  await navigation();
+  const workspace = async target => {
+    await click(`#projects [value="${target}"]`);
+    await waitFor(() => js(($, target) => $('#space').value === target, target));
+    await navigation();
+  };
+  await workspace(id);
+  assert.ok(await js($ => $('#drop').hidden && $('#picker').disabled));
+  await fill('#prompt','Compare my local notes with the PDF in this workspace');
+  await click('#new-project');
+  await fill('#project-name','Drafts');
+  await click('#create-project');
+  const xdo = async (...args) => (await promisify(execFile)('xdotool', args, {timeout:10000})).stdout.trim();
+  const dialog = await xdo('search','--onlyvisible','--sync','--name','^Choose a parent folder$');
+  await xdo('windowfocus','--sync',dialog,'key','alt+1');
+  await delay(250);
+  await xdo('key','Home','alt+o');
+  await waitFor(() => js($ => !$('#linked-folder').hidden && !$('#desk').inert));
+  assert.equal(await content('#local-name'),'Drafts');
+  assert.match(await js($ => $('#prompt').value),/^Compare/);
+  const notes = join(root, 'Drafts', 'bid.txt');
+  await writeFile(notes, 'Local bid 5922');
+  await click('#editor button[title="Refresh files"]');
+  await waitFor(() => js($ => !!$('.ed-list [data-path="bid.txt"]')));
+  await click('.ed-list [data-path="bid.txt"]');
+  await waitFor(() => js($ => $('#editor textarea').value === 'Local bid 5922'));
+  await fill('#editor textarea','Local bid 5923');
+  await click('.ed-save');
+  await waitFor(() => js($ => $('.ed-actions small').textContent === 'Saved'));
+  assert.equal(await readFile(notes,'utf8'),'Local bid 5923');
+  assert.deepEqual([...gateway.projectFiles.get(id).keys()], ['estimate.pdf']);
+  const ask = async (steps, answer) => {
+    let n = 0;
+    gateway.complete = () => {
+      if (n === steps.length) return {role:'assistant',content:answer};
+      const [name, path] = steps[n++];
+      return {role:'assistant',content:null,tool_calls:[{id:`s${n}`,type:'function',function:{name,arguments:JSON.stringify({path})}}]};
+    };
+    await click('#send');
+    for (const [name, , expected] of steps) {
+      await waitFor(() => js(($, title) => $('#review').open && $('#review-title').textContent.toLowerCase().includes(title), name.replaceAll('_',' ')));
+      const request = gateway.completions.at(-1);
+      assert.ok(request.tools.some(t=>t.function.name === name));
+      assert.ok(!request.tools.some(t=>/edit_file|create_file/.test(t.function.name)));
+      assert.doesNotMatch(JSON.stringify(request.messages), expected);
+      await click('#approve');
+    }
+    await waitFor(() => js(($, answer) => !$('#prompt').disabled && $('#thread').textContent.includes(answer),answer));
+    const last = gateway.completions.at(-1);
+    const replies = last.messages.filter(m => m.role === 'tool');
+    assert.equal(replies.length, steps.length);
+    for (const [i, [, , expected]] of steps.entries()) assert.match(replies[i].content,expected);
+    assert.doesNotMatch(JSON.stringify(last), /%PDF-|\/tmp\/desktop-fixture-/);
+    return last;
+  };
+  await ask([['list_workspace_files','',/estimate\.pdf/],['read_workspace_file','estimate.pdf',/3815/],
+    ['list_files','',/bid\.txt/],['read_file','bid.txt',/5923/]],'Compared both files.');
+  assert.deepEqual(gateway.downloads,['estimate.pdf']);
+  await workspace('personal');
+  assert.ok(await js($ => $('#linked-folder').hidden && $('#editor').hidden));
+  await fill('#prompt','What is in my personal workspace?');
+  const personal = await ask([['list_workspace_files','',/own\.md/],['read_workspace_file','own.md',/Private team-free/]],'Checked personal notes.');
+  assert.deepEqual(personal.tools.map(t=>t.function.name),['list_workspace_files','read_workspace_file']);
+  assert.doesNotMatch(JSON.stringify(personal),/5923|3815|bid\.txt|estimate\.pdf/);
+  await workspace(id);
+  assert.equal(await content('#local-name'),'Drafts');
+  await click('#unlink-folder');
+  await waitFor(() => js($ => $('#linked-folder').hidden));
+  assert.equal(await readFile(notes,'utf8'),'Local bid 5923');
+});
 
 // Give the disposable project a real HEAD without using the developer's Git config or index.
 async function seedHead(root) {

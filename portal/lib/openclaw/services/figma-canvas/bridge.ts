@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/lib/db/client";
-import { crateId as cratePattern } from "@/lib/flatcode/crates";
+import { crateId as cratePattern, memberServiceJoin } from "@/lib/flatcode/crates";
 import { canvasOperation } from "./catalog";
 
 const minute = 60_000;
@@ -22,7 +22,7 @@ function grant(userId: string, crateId: string) {
     .innerJoin(users, eq(users.id, members.userId))
     .innerJoin(access, eq(access.userId, users.id))
     .innerJoin(crates, eq(crates.id, members.crateId))
-    .innerJoin(services, eq(services.crateId, members.crateId))
+    .innerJoin(services, memberServiceJoin)
     .innerJoin(settings, eq(settings.service, services.service))
     .where(and(eq(members.userId, userId), eq(members.crateId, crateId), eq(services.service, "figma_canvas"),
       eq(settings.enabled, true), eq(access.enabled, true))).get();

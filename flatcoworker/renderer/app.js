@@ -95,6 +95,7 @@ const desk = workbench({
     void list('');
   },
   attach({ name, text }) {
+    if (session && !session.direct) return;
     if (selected.has(name)) return notice('Remove the earlier attachment before replacing it.');
     const file = new File([text], name, { type: 'text/plain' });
     choose({ file, name, path: name, size: file.size });
@@ -113,9 +114,10 @@ function signOut(reason) {
   popup.close('cancel');
   resetChat();
   desk.stop();
-  for (const id of ['space', 'space-name', 'space-kind', 'folder', 'files', 'user', 'company', 'avatar', 'count', 'details']) {
+  for (const id of ['space', 'space-name', 'space-kind', 'file-access', 'folder', 'files', 'user', 'company', 'avatar', 'count', 'details']) {
     el(id).replaceChildren();
   }
+  el('picker').disabled = false;
   el('picker').value = el('key').value = el('address').value = '';
   el('prompt').readOnly = false;
   el('folder').title = '';
@@ -152,6 +154,8 @@ const listening = listen('coworker:change', ({payload: data}) => {
     spaces = spaces.filter(item => !removed.includes(item.id));
     desk.removeSpaces(removed);
     if (removed.includes(space?.id)) {
+      active?.abort();
+      streaming = null;
       listing++;
       popup.close('cancel');
       el('details').replaceChildren();
@@ -167,7 +171,7 @@ const listening = listen('coworker:change', ({payload: data}) => {
     showSpaces(spaces, space);
     return;
   }
-  if (session.direct || data.review || data.reviewed) desk.event(data);
+  if (session.direct || data.reviewed || (sending && space && (data.review || data.step))) desk.event(data);
   if (data.chunk && streaming) {
     const messages = el('messages');
     const follow = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 80;
@@ -255,11 +259,13 @@ async function login(restore) {
     generation++;
     el('welcome').close();
     el('desk').className = session.direct ? 'direct' : '';
-    showSidebar(true);
+    desk.showSidebar(true);
     el('current-provider').textContent = session.direct ? session.company : 'Switch provider';
     el('empty-help').textContent = session.direct ? 'Write here, paste your notes or drop in a text file.' : 'Ask a question or choose files from your workspace.';
-    el('browse').textContent = session.direct ? 'browse to attach' : 'browse to upload';
-    el('attach').title = session.direct ? 'Attach text files (256 KB each) or images (4 MB total) for supported models' : 'Attach workspace files';
+    el('browse').textContent = session.direct ? 'browse to attach' : 'drop files here';
+    el('attach').title = session.direct
+      ? 'Attach text files (256 KB each), PDFs (16 MiB total, text only) or images (4 MB total) for supported models'
+      : 'Attach workspace files';
     el('picker').accept = '';
     notice([session.notice, remember && !session.remembered && 'Could not save this key securely. It is only kept until you quit.'].filter(Boolean).join(' '));
     if (session.direct) {
@@ -299,7 +305,8 @@ el('switch').onclick = async () => {
 };
 el('account').onclick = async () => {
   const storage = session.remembered ? 'Your key is protected by your system keychain.' : 'This key is in memory only.';
-  if (await ask('Connection', `${session.user}\n${session.address}\n\n${storage}\n\nDisconnecting clears all workspace sessions and drafts and forgets the key on this device.`, 'Disconnect')) {
+  const edits = desk.dirty ? 'Unsaved local edits will be lost. ' : '';
+  if (await ask('Connection', `${session.user}\n${session.address}\n\n${storage}\n\n${edits}Disconnecting clears all workspace sessions and drafts and forgets the key on this device.`, 'Disconnect')) {
     await call('disconnect');
   }
 };
@@ -331,6 +338,8 @@ function draw() {
   el('attached').replaceChildren(...chips([...selected.values()], choose));
 }
 
+const pdf = file => /\.pdf$/i.test(file.name);
+
 function choose(file) {
   if (session && !session.direct && (!space || file.space !== space.id || file.connection !== session.connection)) return;
   if (file.directory) return list(file.path);
@@ -338,9 +347,12 @@ function choose(file) {
   if (selected.has(file.path)) selected.delete(file.path);
   else {
     const image = /\.(png|webp|jpe?g|gif)$/i.test(file.name);
-    if (session && !session.direct && !image && !/\.(csv|txt|tsv|md|json)$/i.test(file.name)) return notice('This file can be stored here. To use it in chat, export it as CSV or plain text.');
+    if (session && !session.direct && !image && !pdf(file) && !/\.(csv|txt|tsv|md|json)$/i.test(file.name)) return notice('This file can be stored here. To attach it, export it as CSV or plain text.');
     if (session && image && !session.models.find(m => m.id === session.model)?.images) return notice('Choose an image-capable model to attach pictures.');
-    if (file.size > (image ? 4 * 1024 * 1024 : 256 * 1024)) return notice('Attach text up to 256 KB per file or images up to 4 MB in total.');
+    if (pdf(file)) {
+      const size = [...selected.values()].filter(pdf).reduce((sum, item) => sum + item.size, file.size);
+      if (size > 16 * 1024 * 1024) return notice('Attach up to 16 MiB of PDFs in total. Only extracted text goes to the model.');
+    } else if (file.size > (image ? 4 * 1024 * 1024 : 256 * 1024)) return notice('Attach text up to 256 KB per file or images up to 4 MB in total.');
     if (selected.size === 5) return notice('Attach up to five files at once.');
     selected.set(file.path, file);
   }
@@ -415,12 +427,8 @@ async function refreshSpaces() {
   }
 }
 
-function showSidebar(visible) {
-  el('sidebar').hidden = !visible;
-  el('toggle').setAttribute('aria-expanded', String(visible));
-}
 el('new').onclick = () => desk.newSession().catch(e => notice(e.message));
-el('toggle').onclick = () => showSidebar(el('sidebar').hidden);
+el('toggle').onclick = () => desk.showSidebar(el('sidebar').hidden);
 el('refresh').onclick = () => refresh();
 el('up').onclick = () => list(folder.split('/').slice(0, -1).join('/'));
 el('space').onchange = async () => {
@@ -431,10 +439,12 @@ el('space').onchange = async () => {
 };
 el('attach').onclick = () => {
   if (!session || session.direct) return el('picker').click();
-  showSidebar(true);
-  notice('Select files on the left: TXT, CSV, TSV, JSON, MD or pictures on supported models. Start a new session for a separate conversation.');
+  desk.showSidebar(true);
+  notice('Select workspace files on the left: TXT, CSV, TSV, JSON, MD, PDFs (16 MiB total, text only) or pictures on supported models.');
   el('files').querySelector('button')?.focus();
 };
+
+const canUpload = () => space && space.id === session?.space && space.files !== 'read';
 
 async function upload(batch) {
   if (!batch.length || popup.open || uploading || sending || desk.navigating) return;
@@ -445,12 +455,12 @@ async function upload(batch) {
     }
     return;
   }
-  if (!space) return;
+  if (!canUpload()) return;
   const current = generation, target = space, path = folder;
   const shared = target.id !== 'personal' ? 'Everyone in this shared workspace can see these files.' : 'These files will go to your personal workspace.';
   const destination = [target.kind === 'flatcrate' ? `FlatCrate: ${target.name}` : target.name, path].filter(Boolean).join(' / ');
   if (!await ask(`Upload to ${destination}?`, `${batch.map(f => f.name).join('\n')}\n\n${shared} Nothing is attached to chat automatically.`, 'Upload')) return;
-  if (current !== generation || target.id !== space?.id || desk.navigating) return;
+  if (current !== generation || target.id !== space?.id || !canUpload() || desk.navigating) return;
   uploading = true;
   let added = 0;
   try {
@@ -458,11 +468,11 @@ async function upload(batch) {
       if (file.size > 50 * 1024 * 1024) throw new Error('Choose files up to 50 MB each.');
       notice(`Uploading ${file.name}...`);
       const bytes = new Uint8Array(await file.arrayBuffer());
-      if (current !== generation || target.id !== space?.id) return;
+      if (current !== generation || target.id !== space?.id || !canUpload()) return;
       await call('upload', target.id, path ? `${path}/${file.name}` : file.name, bytes);
       added++;
     }
-    if (current === generation && target.id === space?.id) notice(`Uploaded ${added} to ${destination}. Select files on the left to attach them.`);
+    if (current === generation && target.id === space?.id) notice(`Uploaded ${added} to ${destination}. Nothing was attached to chat.`);
   } catch (e) {
     if (current === generation && target.id === space?.id) notice(`Uploaded ${added} of ${batch.length}. ${e.message}`);
   }
@@ -473,18 +483,24 @@ async function upload(batch) {
     }
   }
 }
-el('drop').onclick = () => { if ((session?.direct || space) && !uploading && !sending) el('picker').click(); };
+el('drop').onclick = () => { if (canUpload() && !uploading && !sending && !desk.navigating) el('picker').click(); };
 el('picker').onchange = event => { void upload([...event.target.files]); event.target.value = ''; };
 window.ondragover = event => {
   event.preventDefault();
-  if ((session && !(session.direct || space)) || !event.dataTransfer.types.includes('Files')) return;
-  showSidebar(true);
+  if (session && !session.direct && (!canUpload() || event.target?.closest?.('#editor'))) {
+    el('desk').classList.remove('dragging');
+    event.dataTransfer.dropEffect = 'none';
+    return;
+  }
+  if (!event.dataTransfer.types.includes('Files') || uploading || sending || desk.navigating) return;
+  desk.showSidebar(true);
   el('desk').classList.add('dragging');
 };
 window.ondragleave = event => { if (!event.relatedTarget) el('desk').classList.remove('dragging'); };
 window.ondrop = event => {
   event.preventDefault();
   el('desk').classList.remove('dragging');
+  if (session && !session.direct && event.target?.closest?.('#editor')) return;
   void upload([...event.dataTransfer.files]);
 };
 
@@ -538,7 +554,8 @@ el('composer').onsubmit = async event => {
       input.mode = el('mode').value;
       input.stream = desk.stream;
       input.paths = [];
-      if (attachments.reduce((sum, entry) => sum + entry.file.size, 0) > 4 * 1024 * 1024) throw new Error('Attach up to 4 MB in total.');
+      // Native extraction counts the resulting PDF text (not the source bytes) against this limit.
+      if (attachments.reduce((sum, entry) => sum + (pdf(entry) ? 0 : entry.file.size), 0) > 4 * 1024 * 1024) throw new Error('Attach up to 4 MB of images and text in total.');
       input.local = await Promise.all(attachments.map(async ({ path, file }) => {
         const reader = new FileReader();
         const encoded = new Promise((resolve, reject) => {
@@ -588,4 +605,6 @@ el('composer').onsubmit = async event => {
 };
 
 pick('flatclaw');
-listening.then(() => login(true)).catch(error => notice(`Could not initialize desktop events: ${error}`));
+listening.then(async () => {
+  await login(true);
+}).catch(error => notice(`Could not initialize desktop: ${error}`));

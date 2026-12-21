@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * FlatClaw per-user Google MCP — REST-only.
+ * Google Workspace MCP with per-user Portal authorization.
  *
  * Toolset gating via `GOOGLE_MCP_TOOLSET=core|full` env. The full surface
  * blows a 32k-context model's
@@ -13,6 +13,7 @@ import { compactDescription, compactParamsSchema } from "./tool-compress.js";
 import { wrapServerForCatalog } from "./catalog-wrapper.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { GoogleApiClient } from "./google-client.js";
+import { workspaceRead } from "./workspace.js";
 import { parseApprovalTools } from "./approval.js";
 import { registerGmailTools } from "./tools/gmail.js";
 import { registerDriveTools } from "./tools/drive.js";
@@ -115,7 +116,8 @@ async function main() {
       }
     }
     const handler = args.at(-1) as (...input: unknown[]) => Promise<unknown>;
-    args[args.length - 1] = (...input: unknown[]) => api.invoke(name, input[0], () => handler(...input));
+    args[args.length - 1] = (...input: unknown[]) => api.invoke(name, input[0], () =>
+      workspaceRead(api, name, input[0] as Record<string, unknown>) ?? handler(...input));
     return catalogTool(...(args as Parameters<typeof catalogTool>));
   }) as typeof baseServer.tool;
   const server = new Proxy(catalogServer, {

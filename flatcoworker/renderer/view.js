@@ -2,7 +2,7 @@ import {
   createElement, Users, ChevronsUpDown, RefreshCw, ArrowUp, PanelLeft, Plug, SquarePen,
   Settings, ChevronDown, CloudUpload, LockKeyhole, Gauge, Paperclip, Box, X, Square, Folder,
   FileText, FileSpreadsheet, FileImage, File, Check, Copy, Download, UserRound, Package,
-  FolderOpen, Columns3, Bookmark, Search, Ellipsis, GitBranch, ShieldCheck, Command, Sun, Moon, Monitor,
+  FolderOpen, FolderPlus, Columns3, Bookmark, Search, Ellipsis, GitBranch, ShieldCheck, Command, Sun, Moon, Monitor,
 } from 'lucide';
 import MarkdownIt from 'markdown-it/browser';
 
@@ -17,7 +17,7 @@ const icons = {
   users: Users, switch: ChevronsUpDown, refresh: RefreshCw, up: ArrowUp, panel: PanelLeft,
   plug: Plug, new: SquarePen, settings: Settings, down: ChevronDown, cloud: CloudUpload,
   lock: LockKeyhole, attach: Paperclip, model: Box, close: X, send: ArrowUp, stop: Square,
-  folder: Folder, open: FolderOpen, board: Columns3, bookmark: Bookmark, search: Search,
+  folder: Folder, open: FolderOpen, create: FolderPlus, board: Columns3, bookmark: Bookmark, search: Search,
   more: Ellipsis, branch: GitBranch, shield: ShieldCheck, command: Command,
   light: Sun, dark: Moon, system: Monitor,
 };
@@ -87,7 +87,7 @@ const services = new Map([
 
 export function connectionInfo(session) {
   if (!session.space) return 'Choose a project to see its connections.';
-  if (!session.services.length) return 'No tools are available in this project. Check your accounts in Portal or ask your administrator about access.';
+  if (!session.services.length) return 'No service connections. Check your accounts in Portal or ask your administrator about access.';
   const names = session.services.map(id => services.get(id) || id.replace(/[-_]/g, ' '));
   const enabled = session.models.find(model => model.id === session.model)?.tools;
   return `Connections: ${names.join(', ')}. ${enabled ? 'You review each tool request before it runs.' : 'Choose a model marked Tools to use them.'}`;
@@ -115,6 +115,12 @@ export function showSpaces(spaces, space) {
   el('prompt').readOnly = !space;
   el('space-name').textContent = space?.name ?? 'No workspace';
   el('space-kind').textContent = !space ? 'Choose a project' : space.kind === 'flatcrate' ? 'FlatCrate' : space.id === 'personal' ? 'Personal workspace' : 'Shared workspace';
+  const readOnly = space?.files === 'read';
+  el('file-access').textContent = readOnly ? 'Read only' : space?.files === 'write' ? 'Read and write' : '';
+  el('file-access').hidden = !el('file-access').textContent;
+  el('drop').disabled = el('drop').hidden = el('picker').disabled = !space || readOnly;
+  if (el('drop').disabled) el('desk').classList.remove('dragging');
+  el('drop-label').textContent = space?.id === 'personal' ? 'Upload to My files' : 'Upload to team';
   document.querySelector('.space-icon').replaceChildren(spaceIcon(space));
 }
 

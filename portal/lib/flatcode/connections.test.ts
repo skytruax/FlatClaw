@@ -12,6 +12,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { gatewayToolName, managedServerName } from "@/lib/openclaw/agent-tool-policy";
 import type { ConfigBlob } from "@/lib/openclaw/agent-roster";
 import { asUser, disconnect } from "./connections-client";
+import type { CrateInput } from "./crates";
 import { googleAdditionalReadFixtures } from "@/lib/openclaw/services/google/additional-read-fixtures";
 import { atlassianAdditionalReadFixtures } from "@/lib/openclaw/services/jira/additional-read-fixtures";
 
@@ -161,8 +162,12 @@ test("managed MCP over the actual stateless route", async (t) => {
     // Seed only the row: no workspace directory needed for a tool grant.
     db.insert(schema.flatCrates).values({ id, name }).run();
     let revision = 1;
-    return { id, save(services: { id: string; mode: "read" | "write" }[], members = ["one"]) {
-      saveCrate("one", { name, members, services }, { id, revision: revision++ });
+    type Grants = CrateInput["members"][number]["services"];
+    return { id, save(one: Grants | null, two?: Grants) {
+      const members: CrateInput["members"] = [];
+      if (one) members.push({ userId: "one", files: "read", services: one });
+      if (two) members.push({ userId: "two", files: "write", services: two });
+      saveCrate("one", { name, members }, { id, revision: revision++ });
     } };
   }
 
@@ -337,18 +342,18 @@ test("managed MCP over the actual stateless route", async (t) => {
   for (const service of ["google", "jira"] as const) {
     const svc = getManagedMcpService(service)!;
     const settings = schema.serviceSettings;
-    async function configure(entry: string) {
+    async function configure(entry: string, userId = "one") {
       process.env[svc.entryEnvVar!] = entry;
       if (service === "google") {
         const { setServiceOauthToken } = await import("@/lib/credentials/oauth");
-        await setServiceOauthToken("one", service, { accessToken: "offline" });
+        await setServiceOauthToken(userId, service, { accessToken: "offline" });
       } else {
         const { setJiraCredential } = await import("@/lib/credentials/jira");
-        await setJiraCredential("one", { email: "test@example.org", workspaceUrl: "https://example.atlassian.net", apiToken: "offline" });
+        await setJiraCredential(userId, { email: "test@example.org", workspaceUrl: "https://example.atlassian.net", apiToken: "offline" });
       }
-      await ensureCapabilityToken("one", svc.capabilityScope);
+      await ensureCapabilityToken(userId, svc.capabilityScope);
       db.insert(settings).values({ service, enabled: true }).onConflictDoNothing().run();
-      cfg.mcp!.servers![`${service}-one`] = { command: "node" };
+      cfg.mcp!.servers![`${service}-${userId}`] = { command: "node" };
     }
     await t.test(`${service}: exact read inventory and live permissions on a stale Gateway client`, async (t) => {
       const known = svc.toolGroups!.flatMap(group => group.tools);
@@ -356,6 +361,7 @@ test("managed MCP over the actual stateless route", async (t) => {
       const entry = join(dir, `${service}.mjs`);
       writeFileSync(entry, fixture([...new Set([...known, ...bypasses])]), { mode: 0o644 });
       await configure(entry);
+      await configure(entry, "two");
       const access = accessFor("one");
       saveAccess("one", "one", { ...access, services: [...new Set([...access.services, service])] });
       const write = service === "google" ? "gmail_send" : "create_issue";
@@ -364,8 +370,12 @@ test("managed MCP over the actual stateless route", async (t) => {
       assert.ok(!(await call(write, {}, "one", service)).isError);
       const selected = crate(`${service} selected`), other = crate(`${service} other`);
       const grant = (mode: "read" | "write") => [{ id: service, mode }];
-      selected.save(grant("write"));
+      selected.save(grant("write"), grant("read"));
       other.save(grant("write"));
+      const teammate = await rpc("tools/list", {}, "two", service, selected.id);
+      assert.deepEqual(teammate.tools.map((t: { name: string }) => t.name).sort(), Object.keys(reads[service]).sort());
+      assert.ok(!(await call(read, {}, "two", service, selected.id)).isError);
+      assert.ok((await call(write, {}, "two", service, selected.id)).isError);
       const client = new Client({ name: "stale", version: "1" });
       t.after(async () => { onConfig = undefined; await client.close(); });
       await client.connect(new StreamableHTTPClientTransport(new URL(`https://portal.example/mcp/${service}`), {
@@ -379,7 +389,8 @@ test("managed MCP over the actual stateless route", async (t) => {
       for (const name of [...bypasses, ...svc.flatcodeDeniedTools!]) assert.ok((await client.callTool({ name })).isError, name);
       if (service === "jira") assert.ok((await client.callTool({ name: write, arguments: { attachments: [] } })).isError);
       assert.equal(await checkTool("one", service, write, selected.id), true);
-      selected.save(grant("read"));
+      selected.save(grant("read"), grant("write"));
+      assert.ok(!(await call(write, {}, "two", service, selected.id)).isError);
       // No reconnect or rediscovery by the caller between downgrade and call.
       assert.ok((await client.callTool({ name: write })).isError);
       assert.equal(await checkTool("one", service, write, selected.id), false);
@@ -390,7 +401,9 @@ test("managed MCP over the actual stateless route", async (t) => {
       }
       assert.ok(!(await call(write, {}, "one", service, other.id)).isError);
       assert.ok((await client.callTool({ name: write })).isError);
+      selected.save(grant("read"), []);
       assert.equal((await send("tools/list", {}, "two", service, selected.id)).status, 403);
+      assert.equal((await send("tools/call", { name: read }, "two", service, selected.id)).status, 403);
       selected.save(grant("write"));
       assert.ok(!(await client.callTool({ name: write })).isError);
       // Change the selected grant or disable globally during the final config.get.
@@ -414,7 +427,7 @@ test("managed MCP over the actual stateless route", async (t) => {
       assert.equal((await send("tools/list", {}, "one", service)).status, 403);
       selected.save(grant("read"));
       assert.ok(!(await client.callTool({ name: read })).isError);
-      selected.save(grant("read"), []);
+      selected.save(null);
       assert.equal((await send("tools/call", { name: read }, "one", service, selected.id)).status, 403);
       selected.save([]);
       other.save([]);
@@ -515,7 +528,7 @@ test("managed MCP over the actual stateless route", async (t) => {
     const { decideApproval, listManagedApprovals } = await import("./approvals");
     const { setServiceCredential } = await import("@/lib/credentials/service-vault");
     const team = crate("Design");
-    team.save([{ id: "figma", mode: "write" }], ["one", "two"]);
+    team.save([{ id: "figma", mode: "write" }], [{ id: "figma", mode: "write" }]);
     const args = { fileKey: "demo", message: "Review sample spacing" };
     const sendComment = () => call("post_comment", args, "one", "figma", team.id);
     let writes = 0;

@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { workspacePathFor } from "../gateways/paths";
+import type { CrateInput } from "./crates";
 
 let scratch: string;
 let first: string;
@@ -81,17 +82,32 @@ test("device keys and current catalog assignments guard the index and direct req
 
 test("FlatCrate membership scopes discovery and files independently of legacy folders", async () => {
   const { saveCrate, CrateConflict, groupedServices } = await import("./crates");
-  const data = { name: "Estimating", members: ["first", "second"], services: [{ id: "google", mode: "read" as const }] };
+  const data: CrateInput = { name: "Estimating", members: [
+    { userId: "first", files: "write", services: [{ id: "google", mode: "read" }] },
+    { userId: "second", files: "read", services: [{ id: "google", mode: "write" }] },
+  ] };
   const id = saveCrate("first", data);
   const headers = { "x-flatclaw-flatcrates": "1" };
   const index = async (key: string) => (await (await request(key, undefined, "", { headers })).json()).workspaces;
-  assert.deepEqual((await index(first)).at(-1), { id, name: data.name, kind: "flatcrate" });
+  assert.deepEqual((await index(first)).at(-1), { id, name: data.name, kind: "flatcrate", files: "write" });
+  assert.deepEqual((await index(second)).at(-1), { id, name: data.name, kind: "flatcrate", files: "read" });
   assert.ok(!(await (await request(first)).text()).includes(id));
   assert.equal((await request(first, id, "bid.txt", { body: "bid" })).status, 201);
   assert.equal(await (await request(second, id, "bid.txt", { download: true })).text(), "bid");
+  let pulled = false;
+  const body = new ReadableStream({ pull(controller) { pulled = true; controller.close(); } }, { highWaterMark: 0 });
+  assert.equal((await request(second, id, "blocked.txt", { body, extra: "&userId=first" })).status, 403);
+  assert.equal(pulled, false);
   assert.equal((await request(other, id)).status, 403);
   assert.equal((await request(first, "personal", "", { headers: { "x-flatclaw-workspace": id } })).status, 403);
-  saveCrate("first", { name: "Revised", members: ["first"], services: [] }, { id, revision: 1 });
+  const late = new ReadableStream({ pull(controller) {
+    saveCrate("first", { name: "Revised", members: [{ userId: "first", files: "read", services: [] }] }, { id, revision: 1 });
+    controller.enqueue(new Uint8Array([1]));
+    controller.close();
+  } }, { highWaterMark: 0 });
+  assert.equal((await request(first, id, "late/file.txt", { body: late, headers: { "x-flatclaw-workspace": id } })).status, 403);
+  assert.equal((await request(first, id, "late")).status, 404);
+  assert.deepEqual((await readdir(scratch)).filter(x => x.startsWith(".flatcode-upload-")), []);
   assert.throws(() => saveCrate("first", data, { id, revision: 1 }), CrateConflict);
   assert.equal((await request(second, id)).status, 403);
   assert.equal(await (await request(first, id, "bid.txt", { download: true })).text(), "bid");
