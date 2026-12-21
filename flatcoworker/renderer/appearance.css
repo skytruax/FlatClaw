@@ -13,6 +13,8 @@
     --accent: #8fcaff;
     --muted: #aabbd1;
     --secondary: #c7d4e5;
+    --team-ink: #ffba87;
+    --team-tint: #42291c;
     color: #edf3fc;
     background: var(--canvas);
     accent-color: #65b5ff;

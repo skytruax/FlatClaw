@@ -29,7 +29,7 @@ export interface ComposerSubmit {
  */
 export default function ScheduledTaskComposer({
   editing,
-  timezone,
+  timezone: localZone,
   onClose,
   onSubmit,
 }: {
@@ -54,6 +54,8 @@ export default function ScheduledTaskComposer({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const timezone = frequency.kind !== "once" && editing?.schedule.kind === "cron"
+    ? editing.schedule.tz ?? localZone : localZone;
   const preview = describeFrequencyInput(frequency, timezone);
   const canSubmit = name.trim().length > 0 && instruction.trim().length > 0 && !submitting;
 
@@ -106,6 +108,7 @@ export default function ScheduledTaskComposer({
             <label className="mb-1 block text-[hsl(var(--fc-fg-secondary))]">Task name</label>
             <input
               type="text"
+              maxLength={200}
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Weekly client recap"
@@ -122,6 +125,7 @@ export default function ScheduledTaskComposer({
               value={instruction}
               onChange={(e) => setInstruction(e.target.value)}
               rows={4}
+              maxLength={32000}
               placeholder="Draft the weekly client recap covering last week's activity and key emails, then email it to me."
               className="w-full rounded border border-[hsl(var(--fc-bg-tertiary))] bg-[hsl(var(--fc-bg-primary))] px-2.5 py-1.5 leading-relaxed"
             />
@@ -133,6 +137,9 @@ export default function ScheduledTaskComposer({
           <div>
             <label className="mb-1.5 block text-[hsl(var(--fc-fg-secondary))]">Frequency</label>
             <FrequencyPicker value={frequency} onChange={setFrequency} timezone={timezone} />
+            {frequency.kind === "once" && (
+              <p className="mt-1 text-xs">After this task runs, it stays in the list so you can review its history.</p>
+            )}
           </div>
 
           <div>
@@ -166,7 +173,7 @@ export default function ScheduledTaskComposer({
                     className="accent-[hsl(var(--brand-accent))]"
                   />
                   <span className="text-[hsl(var(--fc-fg-secondary))]">
-                    Post a short summary to my main chat when it runs
+                    Announce the result to the configured destination
                   </span>
                 </label>
               </div>

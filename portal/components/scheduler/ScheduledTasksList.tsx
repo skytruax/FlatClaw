@@ -40,7 +40,9 @@ export default function ScheduledTasksList({
     // corners instead so the ring still looks contained.
     <ul className="divide-y divide-[hsl(var(--fc-bg-tertiary))] rounded-lg ring-1 ring-[hsl(var(--fc-bg-tertiary))]">
       {tasks.map((task) => {
-        const busy = busyId === task.id;
+        const busy = busyId !== null;
+        const finished = task.schedule.kind === "at" && !task.enabled && task.lastRunStatus === "ok" &&
+          task.lastRunAtMs != null && task.lastRunAtMs >= Date.parse(task.schedule.at);
         const menuOpen = menuOpenId === task.id;
         return (
           <li
@@ -66,7 +68,7 @@ export default function ScheduledTasksList({
               >
                 <div className="flex items-center gap-2">
                   <span className="truncate text-sm font-medium">{task.name}</span>
-                  <StatusBadge task={task} />
+                  {finished ? <Badge className="bg-emerald-100 text-emerald-800">Completed</Badge> : <StatusBadge task={task} />}
                 </div>
                 {task.instruction && (
                   <p className="mt-0.5 line-clamp-2 text-[13px] text-[hsl(var(--fc-fg-secondary))]">
@@ -75,7 +77,7 @@ export default function ScheduledTasksList({
                 )}
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[hsl(var(--fc-fg-muted))]">
                   <span>{task.scheduleSummary}</span>
-                  {!task.enabled ? (
+                  {finished ? null : !task.enabled ? (
                     <span>· paused</span>
                   ) : task.nextRunAtMs ? (
                     <span>· next: {formatWhen(task.nextRunAtMs)}</span>
@@ -112,13 +114,13 @@ export default function ScheduledTasksList({
                           onEdit(task);
                         }}
                       />
-                      <MenuItem
+                      {!finished && <MenuItem
                         label={task.enabled ? "Pause" : "Resume"}
                         onClick={() => {
                           setMenuOpenId(null);
                           onTogglePause(task);
                         }}
-                      />
+                      />}
                       <MenuItem
                         label="View run history"
                         onClick={() => {

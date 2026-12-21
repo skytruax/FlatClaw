@@ -1,5 +1,8 @@
 # Following Kilo Code
 
+Start each review with the [upgrade checklist](#upgrade-checklist). Copy it into the candidate PR, including
+the evidence table. Update the inventory in section 3 whenever a customization is added, moved or retired.
+
 FlatCode is a fork of Kilo Code, but not a changed copy that we merge into. There is no branch of ours with Kilo's code
 in it. Each release of FlatCode is made anew from a release of Kilo:
 
@@ -92,6 +95,70 @@ tab or changes the 120 px reasoning rule, rather than silently losing these addi
 `configLoaded`, `configUpdated`, `updateConfig`, `configUpdateFailed`, `autoApproveState`, `workStyleLoaded`,
 `requestMcpStatus`. The panel test "provider" fails when one of them changes.
 
+### Upgrade checklist
+
+Use one record per candidate, even for a decision to skip it. Review weekly and immediately for security fixes.
+The source of truth is [upstream.json](upstream.json). The baseline for FlatCode 7.9.6 and FlatCoworker 0.3.5
+is Kilo Code 7.9.0, commit `d472b22d96acf6fd51994ada3ed94f80d788eb48`, FlatCode layer 6.
+
+**1. Decide what to take**
+
+- [ ] Record old and proposed tags, resolved commits, intervening releases, advisories, lockfiles, license and
+  minimum editor/runtime changes. Compare full Git trees in a separate upstream checkout, including deletions:
+  `git diff --name-status --no-renames OLD_COMMIT NEW_COMMIT` and the targeted paths in section 5.
+- [ ] Classify each affected area below as **rebuild**, **port**, **exclude** or **defer**, with a reason and owner.
+  Read the actual diff before bumping the pin. Track major-version work separately. Do not merge an upstream branch.
+- [ ] Match the release checksums and commit to the tag. Reject moved tags or missing assets. Update the pin and
+  reset the layer to 1 only for an approved new Kilo version. For a FlatCode-only release increment the layer.
+  Preserve the reviewed target list. A new Kilo version does not change the Gateway protocol automatically.
+
+| Boundary | What arrives on rebuild | What we maintain and must review |
+|---|---|---|
+| FlatCode engine | Upstream CLI, tools, model clients, storage, session loop and SDK | `build/source.py` edits above, isolated paths, local indexing consent, tool defaults, auth and outbound traffic. Check migrations on disposable copies. |
+| VS Code | Upstream extension host, sidebar, editor and Agent Manager | `layer/apply.py`, `hide.css`, identity, instructions and notices. Reconcile every exact replacement and count. Never relax a match to get a passing build. |
+| Panel and local providers | SDK and webview contracts, not our integrations | `panel/` relay, profile isolation, files, model/effort selection, display, timer and `todo-queue.js`. Check `local-packages/claude-code/` separately against provider restrictions and structured tool results. |
+| FlatCoworker | Only `packages/llm/src` and `packages/schema/src/{llm,schema}.ts` from the pinned Git objects | `build-kilo.mjs`, `main/kilo.mjs`, renderer, native host and lockfiles. Review dependencies, streaming, tool dispatch, cancel and permissions explicitly. No automatic import of Kilo Desktop, IDE, shell, new tools or account flows. |
+| Browser and Gateway | No code is pulled in by the pin | Compare [CONTRACT.md](CONTRACT.md), stand-in, Portal routes, MCP catalog, grants, browser and device clients together. Recheck automatic lookup allowlists, approval identity and scheduling ownership. |
+
+**2. Prove the candidate**
+
+- [ ] Start in `flatcode/`. Run `npm test` and the development compatibility check in section 4. Build the
+  distribution from source with `./build/from-source.sh published`. Rebuild the engine after pin, source patch,
+  toolchain or notice changes. Run `python3 -I build/check-package.py --links .work/out/flatcode-*.vsix`.
+  Verify every expected target, local indexing, notices and engine architecture. A stock VSIX is not a release input.
+- [ ] Run section 6 with `PACKAGED=1` and disposable profiles. Check direct and managed providers, side-by-side
+  Kilo, project memory, consent, uploads, revocation, settings, indexing and prompt latency. Repeat `todos` with
+  `NEW=1`. A follow-up must win; one reminder may reconcile the saved board. Test Stop, rejected permissions,
+  pending questions, compaction, waiting goals, agent changes and no-progress retirement. No implicit paid turn.
+- [ ] Install and exercise the exact VSIX bytes on Linux x64/ARM64, Windows x64/ARM64 and Apple silicon.
+  Record each result independently. Do not infer Intel Mac support from the native desktop app.
+- [ ] In `flatcoworker/` run `npm ci --ignore-scripts`, `npm test`, native packaging and `npm run verify:core -- PATH`.
+  Verify the embedded UI and engine together. Run the Linux desktop suites and the native private-review smoke
+  on both Mac and Windows architectures. Check file dialogs, safe links, credential storage, Git, PDF handling,
+  queued follow-ups, approval teardown and scheduled history. Record installed-app tests separately from builds.
+- [ ] Run the managed fixture and Portal typecheck, unit, Gateway (Tool Search off and on), per-user, browser
+  and smoke tests with synthetic data. Verify the live-model gate only with an approved test endpoint. A device
+  key must never resolve a human review. Record skips and failures, including any missing native environment.
+
+**3. Review, release and recover**
+
+- [ ] Attach this record to the review. Repeat affected checks after any input change. A maintainer reviews the
+  diff and tries the candidate. Block adoption on license, privacy, access, compatibility or required test failures.
+- [ ] Follow [PUBLISHING.md](PUBLISHING.md). Match the tested hashes to the public release, manifest and live
+  Downloads links. Gate desktop installers separately on trusted signing, notarization where applicable and
+  installed-app verification. Keep unsigned artifacts private. Never promote a cross-compile as a native test.
+- [ ] Retain the previous pin, patches, adapter, locks, binaries and hashes. On regression stop promotion,
+  restore the reviewed source set, publish a higher fixed version and recheck downloads. Never retag a release.
+
+| Review record | Evidence |
+|---|---|
+| Date, owner, reviewer, candidate PR and exact SHA | |
+| Old and new Kilo tags/SHAs, advisories and skipped versions | |
+| Changed path, client, disposition, risk, owner and regression test (repeat per change) | |
+| Platform, candidate hash, native run, installed result and signing (repeat per artifact) | |
+| Gateway, browser and live-model results; skips, blockers and follow-up owner | |
+| Adopt / defer / reject, last good release, rollback path and verified public URLs | |
+
 ## 4. Taking over a release of Kilo
 
 1. Put the new tag, commit, version, date and checksums into `upstream.json`, and set `layer` to 1. Kilo publishes the
@@ -171,6 +238,7 @@ permission and MCP changes still need FlatCode review. This is a comparison, not
 | `packages/opencode/src/config/config.ts`, `paths.ts` | The order in which settings win. Ours must stay last |
 | `packages/opencode/src/permission/`, `src/kilocode/permission/` | What is asked, what is forbidden |
 | `packages/opencode/src/kilocode/process/env.ts` | What the agent's shell gets to see |
+| `packages/opencode/src/session/{prompt,todo,status}.ts`, `src/kilocode/session/{control,goal/state}.ts`, `packages/kilo-vscode/webview-ui/src/context/session.tsx` | Check turn close reasons, background queue priority, goal waits, idle status and whole-list updates before enabling automatic to-do checks |
 | `packages/kilo-telemetry/`, `src/services/telemetry/` | New ways to report usage |
 | `packages/kilo-gateway/`, `src/kilocode/account/`, `src/kilo-sessions/` | New calls to Kilo's services |
 | `packages/opencode/src/mcp/` | How connections are called |
@@ -198,6 +266,7 @@ SCENARIO=beside ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix <Kilo's o
 SCENARIO=display ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix          # Display additions, 9 checks
 SCENARIO=memory ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix           # Settings, chat and palette across reloads. Add NEW=1 for direct mode.
 SCENARIO=timer ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix            # Models: schedule, cancel and hand off in one session
+PACKAGED=1 SCENARIO=todos ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix # Follow-up first, then checklist recovery. Add NEW=1 for direct mode.
 SCENARIO=workspaces ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix       # personal and FlatCrate profiles, files and session history
 SCENARIO=inventory ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix        # source build: six MCPs, 275+ tools, two crates and direct stdio
 SCENARIO=reasoning ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix        # managed reasoning picker, defaults and locks

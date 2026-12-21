@@ -7,6 +7,7 @@ import { eq } from "drizzle-orm";
 import { gatewayClientFor } from "@/lib/gateways/registry";
 import { sessionBelongsToAgent } from "@/lib/openclaw/stream-events";
 import { isAllowedChatCommand } from "@/lib/openclaw/chat-commands";
+import { accessFor } from "@/lib/flatcode/access";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -53,10 +54,15 @@ export async function POST(req: Request) {
       ? body.thinking
       : undefined;
 
-  const targetUserId =
-    session.user.role === "admin" && body.targetUserId
-      ? body.targetUserId
-      : session.user.id;
+  const actor = session.user;
+  const targetUserId = body.targetUserId ?? actor.id;
+  const canSend = () => {
+    const live = db.select({ role: schema.users.role }).from(schema.users).where(eq(schema.users.id, actor.id)).get();
+    if (!live) return false;
+    if (targetUserId === actor.id) return !accessFor(actor.id).enabled;
+    return typeof targetUserId === "string" && actor.role === "admin" && live.role === "admin";
+  };
+  if (!canSend()) return NextResponse.json({ error: "Use your assigned chat workspace." }, { status: 403 });
 
   const targetRows = await db
     .select()
@@ -73,13 +79,8 @@ export async function POST(req: Request) {
     );
 
   const sessionKey = body.sessionKey ?? `agent:${target.agentId}:main`;
-  // Authz: a non-admin can only send into sessions of their own agent — the
-  // same rule the session read routes apply. Without it a signed-in user could
-  // post into another user's session by naming its key.
-  if (
-    session.user.role !== "admin" &&
-    !sessionBelongsToAgent(sessionKey, target.agentId)
-  ) {
+  // Chat As is also scoped to the explicitly selected target's agent.
+  if (typeof sessionKey !== "string" || !sessionBelongsToAgent(sessionKey, target.agentId)) {
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
   const message = String(body.message ?? "").trim();
@@ -89,6 +90,10 @@ export async function POST(req: Request) {
 
   try {
     const client = await gatewayClientFor(target.agentId);
+    if (!canSend() || db.select({ agentId: schema.users.agentId }).from(schema.users)
+      .where(eq(schema.users.id, targetUserId)).get()?.agentId !== target.agentId) {
+      return NextResponse.json({ error: "Chat access changed. Refresh the page." }, { status: 403 });
+    }
     const result = await client.call("chat.send", {
       sessionKey,
       message,

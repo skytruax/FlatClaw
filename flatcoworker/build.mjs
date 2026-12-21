@@ -1,4 +1,5 @@
 import { build } from 'esbuild';
+import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import sharp from 'sharp';
 import { buildKilo } from './build-kilo.mjs';
@@ -6,8 +7,15 @@ import { buildKilo } from './build-kilo.mjs';
 export async function bundle(target, entry) {
   await mkdir(target, { recursive: true });
   const core = await buildKilo(target);
-  const { metafile } = await build({ entryPoints: [entry], bundle: true, minify: true, external: ['./engine.js'], target: ['safari16', 'chrome105'], metafile: true, outfile: `${target}/ui.js` });
-  if (Object.keys(metafile.inputs).some(path => !/^(renderer|node_modules)\//.test(path) || /electron|kilo-desktop/i.test(path))) {
+  const { metafile } = await build({ entryPoints: [entry], bundle: true, minify: true, external: ['./engine.js'],
+    target: ['safari16', 'chrome105'], metafile: true, outfile: `${target}/ui.js`,
+    plugins: [{ name: 'pinned-kilo-ui', setup(build) {
+      build.onResolve({ filter: /^kilo:/ }, args => ({ path: args.path.slice(5), namespace: 'kilo' }));
+      build.onLoad({ filter: /.*/, namespace: 'kilo' }, ({ path }) => ({ contents: core.helpers.get(path), loader: 'ts' }));
+    } }],
+  });
+  if (Object.keys(metafile.inputs).some(path => path.startsWith('kilo:') ? !core.helpers.has(path.slice(5))
+    : !/^(renderer|node_modules)\//.test(path) || /electron|kilo-desktop/i.test(path))) {
     throw new Error('Unexpected native UI dependency.');
   }
   for (const file of ['index.html', 'style.css', 'editor.css', 'workbench.css', 'appearance.css']) {
@@ -30,6 +38,8 @@ export async function bundle(target, entry) {
   notices.push(await readFile('../branding/NOTICE.md', 'utf8'));
   notices.unshift(core.notice);
   await writeFile(`${target}/NOTICES.txt`, notices.join('\n\n'));
+  const uiSha256 = createHash('sha256').update(await readFile(`${target}/ui.js`)).digest('hex');
+  await writeFile(`${target}/core.json`, JSON.stringify({ ...core.manifest, uiSha256 }));
 }
 
 if (import.meta.main) {

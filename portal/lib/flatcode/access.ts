@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, notLike } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/lib/db/client";
 import { cratesFor, groupedServices } from "./crates";
@@ -56,6 +56,21 @@ export function saveAccess(userId: string, actorId: string, access: Access) {
 
 const hash = (secret: string) => createHash("sha256").update(secret).digest();
 
+// Usage and sealed approvals reference flatcode_keys. A browser has an
+// accounting identity, not a credential: no secret and no valid device ID.
+const browserPrefix = "browser:";
+const browserId = (userId: string) => browserPrefix + hash(userId).toString("hex");
+export const deviceRows = notLike(flatcodeKeys.id, `${browserPrefix}%`);
+
+export function browserUser(userId: string) {
+  return principal({ id: browserId(userId), userId });
+}
+
+export function registerBrowserUsage(userId: string) {
+  db.insert(flatcodeKeys).values({ id: browserId(userId), userId, label: "Portal browser",
+    secretHash: "", createdAt: new Date() }).onConflictDoNothing().run();
+}
+
 export function createKey(userId: string, actorId: string, label: string, expiresAt: Date | null) {
   const id = randomBytes(5).toString("hex");
   const secret = randomBytes(32).toString("base64url");
@@ -70,7 +85,7 @@ export function createKey(userId: string, actorId: string, label: string, expire
 export function revokeKey(userId: string, actorId: string, id: string) {
   return db.transaction(() => {
     const changed = db.update(flatcodeKeys).set({ revokedAt: new Date() }).where(and(
-      eq(flatcodeKeys.userId, userId), eq(flatcodeKeys.id, id), isNull(flatcodeKeys.revokedAt),
+      deviceRows, eq(flatcodeKeys.userId, userId), eq(flatcodeKeys.id, id), isNull(flatcodeKeys.revokedAt),
     )).run().changes;
     if (changed) audit(actorId, "flatcode.key.revoked", userId, { id });
     return changed === 1;
@@ -83,7 +98,7 @@ function activeKey(id: string) {
   return key;
 }
 
-function principal(key: typeof flatcodeKeys.$inferSelect): GatewayUser | null {
+function principal(key: { id: string; userId: string }): GatewayUser | null {
   const access = accessFor(key.userId);
   if (!access.enabled) return null;
   const user = db.select({ name: users.identityName, email: users.email, agentId: users.agentId })
@@ -92,10 +107,15 @@ function principal(key: typeof flatcodeKeys.$inferSelect): GatewayUser | null {
   return { userId: key.userId, agentId: user.agentId, keyId: key.id, name: user.name || user.email, access };
 }
 
-/** For pending approvals: both the initiating device and today's policy must still be valid. */
-export function deviceUser(keyId: string): GatewayUser | null {
+/** Recheck the initiating identity and live policy. Never authenticate a request by ID. */
+export function gatewayOwner(keyId: string): GatewayUser | null {
   const key = activeKey(keyId);
+  if (key && keyId.startsWith(browserPrefix) && (key.secretHash !== "" || key.id !== browserId(key.userId))) return null;
   return key && principal(key);
+}
+
+export function deviceUser(keyId: string): GatewayUser | null {
+  return keyId.startsWith(browserPrefix) ? null : gatewayOwner(keyId);
 }
 
 export function scopedUser(user: GatewayUser, id?: string | null): GatewayUser | null {

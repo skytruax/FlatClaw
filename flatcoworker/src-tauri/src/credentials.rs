@@ -69,7 +69,15 @@ fn remove_marker(dir: &Path) -> Result<bool, String> {
 
 fn delete_secret() -> Result<(), String> {
     match with_entry(Entry::delete_credential) {
-        Ok(()) | Err(Error::NoEntry) => Ok(()),
+        // The macOS backend discards the status from SecKeychainItemDelete.
+        #[cfg(target_os = "macos")]
+        Ok(()) => match with_entry(Entry::get_secret).map(Zeroizing::new) {
+            Err(Error::NoEntry) => Ok(()),
+            _ => Err(CLEAR.into()),
+        },
+        #[cfg(not(target_os = "macos"))]
+        Ok(()) => Ok(()),
+        Err(Error::NoEntry) => Ok(()),
         Err(_) => Err(CLEAR.into()),
     }
 }
@@ -127,11 +135,19 @@ pub fn load(dir: &Path) -> Result<Option<Value>, String> {
 
 pub fn save(dir: &Path, login: &Value) -> Result<(), String> {
     let _guard = ACCESS.lock().map_err(|_| SAVE)?;
-    forget(dir)?;
-    validate(login)?;
+    if let Err(error) = validate(login) {
+        forget(dir)?;
+        return Err(error);
+    }
     let id = Uuid::new_v4().to_string();
     let mut secret = Zeroizing::new(Vec::with_capacity(LIMIT));
     serde_json::to_writer(&mut *secret, &(&id, login)).map_err(|_| SAVE)?;
+    // Credential Manager limits the entire blob, including the escaped JSON and ID.
+    #[cfg(windows)]
+    if secret.len() > 2560 {
+        return Err("This connection is too large for Windows Credential Manager. Your previous saved connection is unchanged.".into());
+    }
+    forget(dir)?;
 
     // Stage only a fresh generation ID. Publish it last, never a partial opt-in.
     fs::create_dir_all(dir).map_err(|_| SAVE)?;
@@ -244,6 +260,17 @@ mod tests {
         MOCK.with(Entry::delete_credential).unwrap();
         assert!(load(dir).unwrap().is_none());
         assert!(!dir.join(MARKER).exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn oversized_credential_does_not_replace_the_saved_connection() {
+        let dir = tempdir().unwrap();
+        save(dir.path(), &login()).unwrap();
+        let mut large = login();
+        large["key"] = json!("x".repeat(2500));
+        assert!(save(dir.path(), &large).is_err());
+        assert_eq!(load(dir.path()).unwrap(), Some(login()));
     }
 
     #[test]

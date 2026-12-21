@@ -8,10 +8,10 @@ const destination = { providerID: "another", modelID: "model/2" };
 async function fixture(t) {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
   const notices = [], prompts = [];
-  const state = { allowed: null, status: "idle", goal: false };
+  const state = { allowed: null, status: "idle" };
   const sdk = {
     session: {
-      get: async ({ sessionID }) => ({ data: { id: sessionID, directory: "/work/one", agent: "plan", metadata: { "kilo.goal": { active: state.goal } } } }),
+      get: async ({ sessionID }) => ({ data: { id: sessionID, directory: "/work/one", agent: "plan", metadata: { "kilo.goal": state.goal } } }),
       status: async () => ({ data: { [id]: { type: state.status } } }),
       promptAsync: async (input) => prompts.push(input),
     },
@@ -109,12 +109,15 @@ test("only an opted-in busy chat queues one background turn, preserving director
   state.status = "busy";
   await set();
   await tick();
-  state.goal = true;
+  state.goal = { active: true };
   await set({ at: 1020, handoff: true });
   await tick();
-  assert.deepEqual(prompts, []);
-  state.goal = false;
+  state.goal = { status: "waiting", active: false };
   await set({ at: 1030, handoff: true });
+  await tick();
+  assert.deepEqual(prompts, []);
+  state.goal = undefined;
+  await set({ at: 1040, handoff: true });
   await tick(60_000);
   assert.equal(prompts.length, 1);
   const { parts, ...request } = prompts[0];

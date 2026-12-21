@@ -7,8 +7,10 @@ import {
   getHiddenServices,
 } from "@/lib/openclaw/managed-mcp";
 import ServiceVisibilityPanel from "@/components/services/ServiceVisibilityPanel";
+import EssentialsPanel from "@/components/services/EssentialsPanel";
 import GatewayCatalog from "@/components/flatcode/GatewayCatalog";
 import { modelPresets } from "@/lib/flatcode/catalog";
+import { enabledEssentials } from "@/lib/flatcode/essentials-settings";
 import { PendingButton } from "@/components/PendingButton";
 import { gatewayMode } from "@/lib/gateways/paths";
 import { listGatewayRecords } from "@/lib/gateways/registry";
@@ -140,7 +142,8 @@ export default async function SettingsPage({
       <PageHeader
         eyebrow="Admin"
         title="Settings"
-        description={<>Manage inference, the <a className="underline" href="#gateway-catalog">FlatClaw Gateway catalog</a> and service connections.</>}
+        description={<>Manage inference, the <a className="underline" href="#gateway-catalog">FlatClaw Gateway catalog</a>,{" "}
+          <a className="underline" href="#built-in-tools">built-in tools</a> and <a className="underline" href="#service-visibility">service connections</a>.</>}
       />
       <div className="mx-auto max-w-4xl p-6 space-y-6">
 
@@ -248,16 +251,16 @@ export default async function SettingsPage({
         primary={!inference.url ? "missing" : inference.api === "openai-responses" ? "responses" : "chat"}
         key={JSON.stringify([inference.modelId, inference.contextWindow, inference.maxOutputTokens, inference.imageModelId])} />
 
+      <EssentialsPanel initial={enabledEssentials()} />
+
       <section id="service-visibility" className="space-y-3">
         <div>
           <h2 className="fc-card-title">
-            Service connection visibility
+            Service connections
           </h2>
           <p className="text-xs text-[hsl(var(--fc-fg-muted))] mt-1">
-            Show or hide service connections to simplify demos. Hiding a service
-            only removes its card from the per-user connections panel — it does
-            not disable or deprovision anything. The per-tenant enable/disable
-            stays on each user&apos;s page.
+            <strong>Visible</strong> shows the connection card. <strong>Enabled</strong> lets assigned members use the service.
+            Hiding the card does not disable existing connections. Turning off the service affects the entire Portal.
           </p>
         </div>
         <ServiceVisibilityPanel initial={initial} />

@@ -1,13 +1,9 @@
 use super::reader::{capture, wait, TEXT_LIMIT, TIMEOUT};
-use std::ffi::OsString;
 use std::io::{self, Write};
-use std::os::windows::ffi::OsStringExt;
-use std::os::windows::fs::MetadataExt;
 use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::os::windows::process::CommandExt;
-use std::path::{Component, PathBuf, Prefix};
 use std::process::{Command, Output, Stdio};
-use std::ptr::{null, null_mut};
+use std::ptr::null;
 use std::thread;
 use std::time::Instant;
 
@@ -17,25 +13,10 @@ pub(super) const MISSING: &str = concat!(
 );
 pub(super) const OUTPUT_LIMIT_STATUS: u32 = 0x2000_0001;
 
-const CSIDL_PROGRAM_FILES: i32 = 0x26;
-const CSIDL_WINDOWS: i32 = 0x24;
-const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-#[link(name = "shell32")]
-extern "system" {
-    fn SHGetFolderPathW(
-        hwnd: RawHandle,
-        folder: i32,
-        token: RawHandle,
-        flags: u32,
-        path: *mut u16,
-    ) -> i32;
-}
 
 #[link(name = "kernel32")]
 extern "system" {
-    fn GetDriveTypeW(root: *const u16) -> u32;
     fn CreateJobObjectW(attributes: *const std::ffi::c_void, name: *const u16) -> RawHandle;
     fn SetInformationJobObject(
         job: RawHandle,
@@ -47,46 +28,7 @@ extern "system" {
     fn TerminateProcess(process: RawHandle, code: u32) -> i32;
 }
 
-fn system_folder(id: i32) -> io::Result<PathBuf> {
-    // Query the shell's known folders, not ProgramFiles/SystemRoot in our environment.
-    let mut path = [0u16; 260];
-    // SAFETY: the output buffer is MAX_PATH WCHARs. Neither optional handle is needed.
-    if unsafe { SHGetFolderPathW(null_mut(), id, null_mut(), 0, path.as_mut_ptr()) } != 0 {
-        return Err(io::ErrorKind::NotFound.into());
-    }
-    let len = path
-        .iter()
-        .position(|&c| c == 0)
-        .ok_or(io::ErrorKind::InvalidData)?;
-    let path = PathBuf::from(OsString::from_wide(&path[..len]));
-    let Some(Component::Prefix(prefix)) = path.components().next() else {
-        return Err(io::ErrorKind::InvalidData.into());
-    };
-    let Prefix::Disk(drive) = prefix.kind() else {
-        return Err(io::ErrorKind::InvalidData.into());
-    };
-    let root = [u16::from(drive), b':' as u16, b'\\' as u16, 0];
-    // SAFETY: root is a NUL-terminated drive root. Accept only DRIVE_FIXED.
-    if !path.is_absolute() || unsafe { GetDriveTypeW(root.as_ptr()) } != 3 {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    Ok(path)
-}
-
-pub(super) fn program() -> io::Result<PathBuf> {
-    // Do not follow junctions out of Program Files, or use package-manager shims.
-    let path = system_folder(CSIDL_PROGRAM_FILES)?.join(r"poppler\Library\bin\pdftotext.exe");
-    for entry in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
-        let meta = entry.symlink_metadata()?;
-        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-            || (entry == path.as_path() && !meta.is_file())
-            || (entry != path.as_path() && !meta.is_dir())
-        {
-            return Err(io::ErrorKind::NotFound.into());
-        }
-    }
-    Ok(path)
-}
+pub(super) use crate::windows_paths::poppler as program;
 
 // JOBOBJECT_EXTENDED_LIMIT_INFORMATION (basic limits, IO_COUNTERS, memory limits).
 #[repr(C)]
@@ -136,7 +78,7 @@ fn reader_job() -> io::Result<OwnedHandle> {
 }
 
 pub(super) fn launch(mut command: Command, bytes: &[u8]) -> io::Result<Output> {
-    let system = system_folder(CSIDL_WINDOWS)?;
+    let system = crate::windows_paths::system_root()?;
     command
         .creation_flags(CREATE_NO_WINDOW)
         .current_dir(&system)
@@ -150,7 +92,12 @@ pub(super) fn launch(mut command: Command, bytes: &[u8]) -> io::Result<Output> {
     thread::scope(|scope| {
         let job = reader_job()?;
         let until = Instant::now() + TIMEOUT;
-        let mut child = command.spawn()?;
+        let mut child = command
+            .spawn()
+            .map_err(|error| match error.raw_os_error() {
+                Some(193 | 216) => io::ErrorKind::NotFound.into(), // Wrong binary format or CPU.
+                _ => error,
+            })?;
         // SAFETY: both handles are live. No PDF bytes are sent before assignment.
         if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0 {
             let error = io::Error::last_os_error();

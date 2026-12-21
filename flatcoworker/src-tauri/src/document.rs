@@ -64,7 +64,7 @@ mod reader {
 
     #[cfg(target_os = "macos")]
     fn program() -> io::Result<PathBuf> {
-        for prefix in [Path::new("/opt/homebrew"), Path::new("/usr/local")] {
+        'prefix: for prefix in [Path::new("/opt/homebrew"), Path::new("/usr/local")] {
             let path = prefix.join("bin/pdftotext");
             let target = match path.canonicalize() {
                 Ok(target) => target,
@@ -95,7 +95,7 @@ mod reader {
                     || (info.mode() & 0o020 != 0 && !matches!(info.gid(), 0 | 80))
                 // wheel, admin
                 {
-                    return Err(io::ErrorKind::NotFound.into());
+                    continue 'prefix;
                 }
             }
             return Ok(target);

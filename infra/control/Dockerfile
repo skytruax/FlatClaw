@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
 # FlatClaw control container: the Portal (Next.js standalone), the OpenClaw
-# gateway and every MCP server found in this repository, in ONE image. The
+# gateway and the selected MCP servers in ONE image. The
 # Portal and the gateway share the filesystem (workspace files, openclaw.json,
 # the gateway token), so they run in the same container. See infra/control/README.md.
 #
@@ -13,7 +13,8 @@
 #     in by infra/control/gen-image-env.mjs);
 #   - the service plugins under portal/lib/openclaw/services/ (discovered by the
 #     Portal's prebuild step);
-#   - optional extras under infra/tenant/image/ (see the runtime stage).
+#   - an optional infra/tenant/prepare-control.mjs to narrow the build and
+#     optional extras under infra/tenant/image/ (see the runtime stage).
 # Works with plain `docker build` and with kaniko (no BuildKit-only features).
 
 # OpenClaw 2026.9.3+ requires Node >=24.16 (<25) or >=26.1 — Node 22's
@@ -40,6 +41,9 @@ RUN cd portal && npm ci
 # Portal source + standalone build. prebuild regenerates the plugin barrel from
 # whatever *.plugin.ts files are present in this repository.
 COPY portal ./portal
+COPY infra ./infra
+COPY mcp ./mcp
+RUN if [ -f infra/tenant/prepare-control.mjs ]; then node infra/tenant/prepare-control.mjs; fi
 # The build loads every route in several workers at once, and each opens the
 # portal's database. On one new file they collide now and then ("database is
 # locked") and the build fails, so each worker gets its own in memory.
@@ -66,9 +70,8 @@ RUN cd portal && mkdir -p tools \
     && node_modules/.bin/esbuild scripts/migrate-to-per-user-gateways.ts \
          --bundle --platform=node --format=cjs --external:better-sqlite3 --outfile=tools/migrate-to-per-user-gateways.cjs
 
-# Build every MCP server in the repository (mcp/public/*, and mcp/private/* when
+# Build every selected MCP server (mcp/public/*, and mcp/private/* when
 # the repository has any). Each is a self-contained package.
-COPY mcp ./mcp
 RUN set -eux; for d in mcp/public/* mcp/private/*; do \
       [ -f "$d/package.json" ] || continue; \
       ( cd "$d" && (npm ci || npm install) && npm run build ); \
@@ -80,7 +83,6 @@ RUN set -eux; for d in mcp/public/* mcp/private/*; do \
 #   /out/tenant-image/  the repository's optional image extras (empty when it
 #                       has none; the directory always exists, because kaniko
 #                       cannot copy a path that may be missing).
-COPY infra ./infra
 RUN set -eux; mkdir -p /out/tenant-image; \
     node infra/control/gen-image-env.mjs /src /app > /out/flatclaw.env; \
     cat /out/flatclaw.env; \

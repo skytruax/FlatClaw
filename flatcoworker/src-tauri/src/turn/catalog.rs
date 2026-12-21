@@ -1,4 +1,5 @@
 use super::{notify, Client, Target, Tool, WebviewWindow, INVALID, MIB, STALE};
+use crate::client::reviewed_lookup;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -14,6 +15,7 @@ fn selector(api: &Client) -> Tool {
     Tool {
         alias: SEARCH.into(),
         target: Target::Search,
+        lookup: false,
         name: SEARCH.into(),
         description: "Find and enable company tools for one assigned service. Use a short keyword or exact tool name, or omit query to browse. Call alone. This replaces the previous selection; use only newly listed functions. Does not perform an action.".into(),
         schema: json!({"type":"object","additionalProperties":false,"required":["service"],
@@ -107,6 +109,7 @@ fn definition(service: &str, entry: &Value, key: &str) -> Option<Tool> {
     Some(Tool {
         alias: String::new(),
         target: Target::Remote(service.into()),
+        lookup: entry["_meta"]["flatclaw/automatic"] == true && reviewed_lookup(service, name),
         name: name.into(),
         description: format!("{service}: {name}. {description}"),
         schema: schema.clone(),
@@ -264,6 +267,7 @@ pub(super) async fn revalidate(api: &Client, service: &str, tool: &Tool) -> Resu
     // A provider can remove or redefine a tool without changing the service ID.
     if !discover(api, service, false).await?.iter().any(|current| {
         current.name == tool.name
+            && current.lookup == tool.lookup
             && current.schema == tool.schema
             && current.description == tool.description
     }) {
@@ -279,6 +283,40 @@ mod tests {
 
     fn entry(name: &str) -> Value {
         json!({"name":name,"inputSchema":{"type":"object","properties":{},"additionalProperties":false}})
+    }
+
+    #[test]
+    fn auto_approval_requires_the_exact_service_operation_and_gateway_tag() {
+        for (service, name, eligible) in [
+            ("fireflies", "get_transcript", true),
+            ("fireflies", "fireflies_get_transcript", true),
+            ("fireflies", "fireflies_get_transcripts", true),
+            ("fireflies", "fireflies_share_meeting", false),
+            ("fireflies", "fred_session_interact", false),
+            ("fireflies", "get_transcript_new", false),
+            ("other", "get_transcript", false),
+            ("slack", "slack_search_public", true),
+            ("slack", "slack_search_public_and_private", false),
+            ("slack", "search_messages", false),
+            ("slack", "slack_send_message", false),
+            ("figma", "get_comments", true),
+            ("figma", "post_comment", false),
+            ("google", "calendar_events", true),
+            ("google", "gmail_send", false),
+            ("jira", "confluence_get_page", true),
+            ("jira", "jira_update_issue", false),
+            ("jira", "get_transcript", false),
+            ("essentials", "run_python", true),
+            ("essentials", "create_pdf", false),
+        ] {
+            let mut item = entry(name);
+            item["annotations"] = json!({"readOnlyHint":true});
+            for tag in [Value::Null, json!(false), json!("true"), json!(true)] {
+                item["_meta"] = json!({"flatclaw/automatic":tag});
+                let tool = definition(service, &item, "mock-key").unwrap();
+                assert_eq!(tool.lookup, eligible && tag == true, "{service}/{name}");
+            }
+        }
     }
 
     #[test]

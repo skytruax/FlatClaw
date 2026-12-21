@@ -7,15 +7,17 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth/config";
 import { listGatewayHandles } from "@/lib/gateways/registry";
+import { schedulerUser } from "@/lib/scheduler/server";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export async function GET() {
   const session = await auth();
-  if (!session?.user)
+  const user = session?.user;
+  if (!user?.id)
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  if (session.user.role !== "admin")
+  if (user.role !== "admin" || schedulerUser(user.id)?.role !== "admin")
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
 
   try {
@@ -23,10 +25,11 @@ export async function GET() {
     const gateways = await Promise.all(
       (await listGatewayHandles()).map(async (h) => ({ agentId: h.agentId, status: await h.client.call("cron.status", {}) })),
     );
-    return NextResponse.json({ status: gateways[0]?.status ?? null, gateways });
-  } catch (err) {
+    if (schedulerUser(user.id)?.role !== "admin") return NextResponse.json({ error: "forbidden" }, { status: 403 });
+    return NextResponse.json({ status: gateways[0]?.status ?? null, gateways }, { headers: { "Cache-Control": "no-store" } });
+  } catch {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : String(err) },
+      { error: "Unable to retrieve scheduler status." },
       { status: 502 },
     );
   }

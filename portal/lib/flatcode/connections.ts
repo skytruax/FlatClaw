@@ -29,7 +29,7 @@ import {
   getHiddenServices, getManagedMcpService, isServiceEnabled, listManagedMcpServices, managedMcpEntry, managedMcpServerName,
   type ManagedMcpService, type ManagedMcpEntry,
 } from "@/lib/openclaw/managed-mcp";
-import { accessFor, deviceUser, refused, scopedUser, type GatewayUser } from "./access";
+import { accessFor, gatewayOwner, refused, scopedUser, type GatewayUser } from "./access";
 import { groupedServices, serviceModeFor } from "./crates";
 import { queueApproval } from "./approvals";
 import { readJson } from "./completion";
@@ -127,6 +127,14 @@ export function cratePermits(svc: ManagedMcpService, mode: "read" | "write", too
   if (!group || !directTool(svc, tool)) return false;
   if (svc.crateOnly) return group.id === "read" || (mode === "write" && group.id === "write");
   return mode === "write" || reads.get(svc.service)?.has(tool) === true;
+}
+
+// Never inherit a provider's annotations or _meta. Automatic consent needs a
+// known, read-only operation in the Portal catalog even with a write grant.
+export function automaticLookup(svc: ManagedMcpService, name: string) {
+  if (!["fireflies", "slack", "figma", "google", "jira"].includes(svc.service)) return false;
+  if (svc.service === "slack" && ["slack_search_public_and_private", "search_messages"].includes(name)) return false;
+  return cratePermits(svc, "read", name) && !svc.toolGroups?.some(g => g.id === "write" && g.tools.includes(name));
 }
 
 async function resolveConnection(userId: string, agentId: string, svc: ManagedMcpService, crateId?: string | null) {
@@ -239,7 +247,7 @@ export async function dispatchCrateApproval(row: { userId: string; keyId: string
   const { userId, keyId, agentId, crateId, service, tool } = row;
   const svc = getManagedMcpService(service);
   if (!crateId || !svc?.crateOnly || !svc.toolGroups?.some(g => g.id === "write" && g.tools.includes(tool))) return false;
-  const owner = deviceUser(keyId);
+  const owner = gatewayOwner(keyId);
   const scoped = owner && scopedUser(owner, crateId);
   if (!scoped || scoped.userId !== userId || scoped.agentId !== agentId) return false;
   const connection = await resolveConnection(userId, agentId, svc, crateId);
@@ -252,7 +260,7 @@ export async function dispatchCrateApproval(row: { userId: string; keyId: string
     const latest = await resolveConnection(userId, agentId, svc, crateId);
     if (!latest?.allowed(tool) || !isDeepStrictEqual(connection.target, latest.target) || !await latest.active()) return false;
     return executeCrateWrite(userId, crateId, service, item, request, latest.binding, client, latest.target.updatedAt, () => {
-      const current = deviceUser(keyId);
+      const current = gatewayOwner(keyId);
       return !!current && row.expiresAt.getTime() > Date.now() && isDeepStrictEqual(scopedUser(current, crateId), scoped);
     });
   });
@@ -272,7 +280,9 @@ async function inventory(client: Client, connection: Connection, svc: ManagedMcp
       for (const key of svc.flatcodeDeniedArguments ?? []) {
         if (inputSchema.properties) delete inputSchema.properties[key];
       }
-      tools.push({ name, description, inputSchema });
+      tools.push({ name, description, inputSchema,
+        ...(automaticLookup(svc, name) && { _meta: { "flatclaw/automatic": true } }),
+      });
     }
     cursor = result.nextCursor;
     if (!cursor) {
@@ -304,7 +314,7 @@ const failed = () => refused(502, "upstream_error", "The connection could not co
 
 /** A new stateless Streamable HTTP server for every POST. Only its upstream
  * client is pooled. Never forward the device headers, session id or RPC body. */
-export async function handleMcp(req: Request, user: GatewayUser, service: string): Promise<Response> {
+export async function handleMcp(req: Request, user: GatewayUser, service: string, browser?: { revision?: number }): Promise<Response> {
   const svc = getManagedMcpService(service);
   const { agentId } = user;
   if (!svc || !agentId || !Array.isArray(user.access.services) || !user.access.services.includes(service)) return denied();
@@ -318,6 +328,10 @@ export async function handleMcp(req: Request, user: GatewayUser, service: string
   try {
     body = await readJson(req);
     if (Array.isArray(body)) throw new Error("Batches are not supported");
+    if (browser && (!body || typeof body !== "object" || !("method" in body) ||
+        (body.method !== "tools/list" && body.method !== "tools/call"))) {
+      return refused(400, "invalid_request", "Use tools/list or tools/call.");
+    }
   } catch (error) {
     if (error instanceof RangeError) return refused(413, "request_too_large", "The tool request is too large.");
     return refused(400, "invalid_request", "Send one valid MCP message.");
@@ -330,6 +344,9 @@ export async function handleMcp(req: Request, user: GatewayUser, service: string
     if (!connection) {
       disconnect(user.userId, service);
       return denied();
+    }
+    if (browser && (connection.target.updatedAt ?? undefined) !== browser.revision) {
+      return refused(409, "access_changed", "This connection changed. Refresh your workspace.");
     }
     let failure: Response | undefined;
     const run = async <T>(fn: (client: Client) => Promise<T>) => {
@@ -359,10 +376,9 @@ export async function handleMcp(req: Request, user: GatewayUser, service: string
         // credential rotation. Do not dispatch under the previous authority.
         const latest = await resolveConnection(user.userId, agentId, svc, user.crateId);
         if (!latest?.allowed(params.name) || !isDeepStrictEqual(connection.target, latest.target) || !await latest.active()) return blocked();
-        const owner = deviceUser(user.keyId);
+        const owner = gatewayOwner(user.keyId);
         const current = owner && scopedUser(owner, user.crateId);
-        if (!current || current.userId !== user.userId || current.agentId !== agentId || current.crateRevision !== user.crateRevision ||
-            !current.access.services.includes(service)) return blocked();
+        if (!current || !isDeepStrictEqual(current, user)) return blocked();
         if (svc.crateOnly && svc.toolGroups?.some(g => g.id === "write" && g.tools.includes(params.name))) {
           if (!current.crateId || latest.target.mode !== "write") return blocked();
           const { proposeCrateWrite } = await import("@/lib/openclaw/services/crate-actions");

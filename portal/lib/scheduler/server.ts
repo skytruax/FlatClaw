@@ -22,24 +22,24 @@ export interface ActingAgent {
   agentId: string;
 }
 
-/**
- * Resolve the agent the request operates on. Non-admins always get their own
- * agent; admins may pass `targetUserId` to act on another user (the same
- * pattern the chat-as routes use). Returns `null` (with a `reason`) when the
- * caller has no agent or the target doesn't exist.
- */
-export async function resolveActingAgent(
+// The Portal JWT may outlive the user's role or agent assignment.
+export function schedulerUser(id: string) {
+  const { users } = schema;
+  return db.select({ id: users.id, agentId: users.agentId, role: users.role })
+    .from(users).where(eq(users.id, id)).get();
+}
+
+export function resolveActingAgent(
   callerUserId: string,
   callerIsAdmin: boolean,
   targetUserId: string | null | undefined,
-): Promise<{ ok: true; agent: ActingAgent } | { ok: false; status: number; error: string }> {
-  const userId = callerIsAdmin && targetUserId ? targetUserId : callerUserId;
-  const rows = await db
-    .select()
-    .from(schema.users)
-    .where(eq(schema.users.id, userId))
-    .limit(1);
-  const u = rows[0];
+): { ok: true; agent: ActingAgent } | { ok: false; status: number; error: string } {
+  const caller = callerUserId && schedulerUser(callerUserId);
+  if (!caller) return { ok: false, status: 401, error: "unauthorized" };
+  if (targetUserId && (!callerIsAdmin || caller.role !== "admin")) {
+    return { ok: false, status: 403, error: "forbidden" };
+  }
+  const u = targetUserId ? schedulerUser(targetUserId) : caller;
   if (!u) return { ok: false, status: 404, error: "no such user" };
   if (!u.agentId) {
     return { ok: false, status: 400, error: "user is not provisioned as an agent" };
@@ -50,6 +50,7 @@ export async function resolveActingAgent(
 interface RawCronJob {
   id: string;
   agentId?: string;
+  sessionTarget?: string;
   /** Set on jobs created from a declaration rather than by a user; see below. */
   declarationKey?: string;
   name: string;
@@ -77,6 +78,8 @@ interface RawCronJob {
 
 interface CronListResult {
   jobs?: RawCronJob[];
+  hasMore?: boolean;
+  nextOffset?: number;
 }
 
 /**
@@ -86,13 +89,18 @@ interface CronListResult {
  */
 export async function listCronJobs(agentId: string): Promise<RawCronJob[]> {
   const client = await gatewayClientFor(agentId);
-  const r = (await client.call("cron.list", {
-    includeDisabled: true,
-    sortBy: "nextRunAtMs",
-    sortDir: "asc",
-    limit: 200,
-  })) as CronListResult;
-  return (r.jobs ?? []).filter((job) => !isGatewayOwnedJob(job));
+  const jobs = new Map<string, RawCronJob>();
+  let offset = 0;
+  for (;;) {
+    const r = await client.call<CronListResult>("cron.list", {
+      includeDisabled: true, sortBy: "nextRunAtMs", sortDir: "asc", limit: 200, offset,
+    });
+    for (const job of r.jobs ?? []) if (!isGatewayOwnedJob(job)) jobs.set(job.id, job);
+    if (!r.hasMore) return [...jobs.values()];
+    const next = r.nextOffset ?? offset + (r.jobs?.length ?? 0);
+    if (!Number.isSafeInteger(next) || next <= offset || next > 100000) throw new Error("Invalid cron pagination");
+    offset = next;
+  }
 }
 
 /** Find a job by id and confirm it belongs to `agentId`. Throws otherwise. */
@@ -127,7 +135,7 @@ export function toScheduledTaskDTO(job: RawCronJob): ScheduledTaskDTO {
     name: job.name,
     description: job.description ?? null,
     enabled: !!job.enabled,
-    oneOff: !!job.deleteAfterRun,
+    oneOff: job.schedule.kind === "at",
     schedule: job.schedule,
     scheduleSummary: describeSchedule(job.schedule),
     frequency: frequencyFromSchedule(job.schedule),
@@ -147,6 +155,9 @@ export function toScheduledTaskDTO(job: RawCronJob): ScheduledTaskDTO {
 }
 
 interface RawRunEntry {
+  jobId: string;
+  agentId?: string;
+  sessionId?: string;
   ts: number;
   status?: "ok" | "error" | "skipped";
   error?: string;

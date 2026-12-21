@@ -25,7 +25,7 @@ interface BubbleAttachment {
   dataUrl: string;
 }
 
-interface ChatBubble {
+export interface ChatBubble {
   id: string;
   role: "user" | "assistant";
   text: string;
@@ -1342,12 +1342,14 @@ function FlatclawAvatar() {
   );
 }
 
-function Bubble({
+export function Bubble({
   bubble,
   identityName,
+  restricted = false,
 }: {
   bubble: ChatBubble;
   identityName: string;
+  restricted?: boolean;
 }) {
   const time = formatTime(bubble.timestamp);
 
@@ -1367,7 +1369,7 @@ function Bubble({
           {bubble.attachments && bubble.attachments.length > 0 && (
             <div className="mb-1.5 flex flex-wrap gap-2">
               {bubble.attachments.map((a, i) =>
-                a.mimeType.startsWith("image/") ? (
+                a.mimeType.startsWith("image/") && (!restricted || /^data:image\/(png|jpeg|gif|webp);base64,/i.test(a.dataUrl)) ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
                     key={i}
@@ -1442,7 +1444,10 @@ function Bubble({
                 "prose-p:my-1.5",
               ].join(" ")}
             >
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{bubble.text}</ReactMarkdown>
+              <ReactMarkdown remarkPlugins={[remarkGfm]} disallowedElements={restricted ? ["img"] : undefined}
+                components={restricted ? { a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> } : undefined}>
+                {bubble.text}
+              </ReactMarkdown>
             </div>
           ) : !hasReasoning && !hasTools && bubble.streaming ? (
             <TypingDots />

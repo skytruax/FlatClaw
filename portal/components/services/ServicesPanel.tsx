@@ -3,6 +3,7 @@
 import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { ProviderLink } from "./ProviderLink";
 import Switch from "./Switch";
 
 /**
@@ -61,6 +62,39 @@ interface ServiceDescriptor {
 
 type ServiceList = { ok: true; isAdmin: boolean; services: ServiceDescriptor[] } | { error: string };
 
+// Keep the same provider destination on the card and beside its password input.
+function personalCredential(service: string) {
+  switch (service) {
+    case "jira": return {
+      field: "apiToken", name: "API token", label: "Atlassian API token (without scopes)",
+      link: <ProviderLink to="atlassianTokens">Manage Atlassian API tokens</ProviderLink>,
+      summary: "Use your Jira Cloud site, account email and an unscoped API token. This connector does not support browser sign-in.",
+      help: "Choose Create API token, not Create API token with scopes. Tokens that require a cloud ID are not supported.",
+    };
+    case "fireflies": return {
+      field: "apiKey", name: "API key", label: "Fireflies API key",
+      link: <ProviderLink to="firefliesKey">Get your Fireflies API key</ProviderLink>,
+      summary: "With an API key, Portal can only read meetings, transcripts and summaries.",
+      help: "Copy your own key from Integrations → Fireflies API, not an OAuth client secret.",
+      setup: "/admin/settings/oauth-apps#oauth-fireflies",
+    };
+    case "slack": return {
+      field: "userToken", name: "user token", label: "Slack User OAuth Token (xoxp-)",
+      link: <ProviderLink to="slackApps">Find your user token in Slack apps</ProviderLink>,
+      summary: "For limited reads only, use a personal user token, not a bot token.",
+      help: "In OAuth & Permissions, add User Token Scopes as needed (channels:read, channels:history, groups:read, groups:history, search:read). Install the app and copy the User OAuth Token (xoxp-), not the bot token (xoxb-).",
+      setup: "/admin/settings/oauth-apps#oauth-slack",
+    };
+    case "figma": return {
+      field: "accessToken", name: "personal token", label: "Figma personal access token",
+      link: <ProviderLink to="figmaTokens">How to manage Figma personal tokens</ProviderLink>,
+      summary: "Find personal access tokens in Figma Settings → Security.",
+      help: "Under Personal access tokens, select Generate new token. For basic reads include current_user:read, file_content:read and file_comments:read.",
+      setup: "/admin/settings/oauth-apps#oauth-figma",
+    };
+  }
+}
+
 // Only display local copy, never provider error text, URLs or credentials.
 function googleSignInHelp(reason: string | null) {
   switch (reason) {
@@ -89,13 +123,23 @@ export default function ServicesPanel({ userId, memberTeams }: { userId: string;
   const failed = () => setData({ error: "Could not reach the Portal. Reload to try again." });
 
   useEffect(() => {
-    const request = new AbortController();
-    void loadServices(endpoint, request.signal).then(
-      (result) => { if (!request.signal.aborted) setData(result); },
-      () => { if (!request.signal.aborted) failed(); },
-    );
-    return () => request.abort();
-  }, [endpoint]);
+    let request: AbortController;
+    function refresh() {
+      request?.abort();
+      request = new AbortController();
+      const { signal } = request;
+      void loadServices(endpoint, signal).then(
+        (result) => { if (!signal.aborted) setData(result); },
+        () => { if (!signal.aborted) failed(); },
+      );
+    }
+    refresh();
+    if (member) window.addEventListener("focus", refresh);
+    return () => {
+      request.abort();
+      window.removeEventListener("focus", refresh);
+    };
+  }, [endpoint, member]);
 
   if (data && "error" in data) {
     return (
@@ -164,7 +208,7 @@ function ServiceCard({
   const [showForm, setShowForm] = useState(false);
   const [pending, startTransition] = useTransition();
   const [opError, setOpError] = useState<string | null>(null);
-  const base = `/api/portal/users/${encodeURIComponent(userId)}/services/${descriptor.service}`;
+  const base = `/api/portal/users/${encodeURIComponent(userId)}/services/${encodeURIComponent(descriptor.service)}`;
   const suffix = isAdmin ? "" : "?member=1";
   const oauth = `${base}/oauth/start${suffix}`;
   const browser = descriptor.auth.kind === "oauth" ? descriptor.auth : descriptor.auth.browserAuth;
@@ -172,6 +216,25 @@ function ServiceCard({
   const connected = descriptor.status.connected;
   const unavailable = !descriptor.tenantEnabled && (!isAdmin || descriptor.crateOnly);
   const google = descriptor.service === "google";
+  const restriction = descriptor.ownerOnly ? "Account owner connects"
+    : descriptor.requiresAssignment ? "Requires an assigned FlatCrate"
+    : descriptor.administratorManaged && !isAdmin ? "Managed by your administrator"
+    : descriptor.service === "figma_canvas" ? "Pair in FlatCrates" : null;
+  const canEdit = !unavailable && !restriction;
+  const credential = descriptor.auth.kind === "form" ? personalCredential(descriptor.service) : undefined;
+  const setup = google ? "/admin/settings/oauth-apps#oauth-google" : credential?.setup;
+  const fields = descriptor.auth.kind === "form" ? descriptor.auth.fields.map((f) => {
+    if (f.type === "secret" && f.name === credential?.field) {
+      return { ...f, label: credential.label, help: credential.help };
+    }
+    if (descriptor.service === "jira" && f.name === "workspaceUrl") {
+      return { ...f, label: "Jira Cloud site URL", help: "Use https://example.atlassian.net without /jira, /wiki or an issue path." };
+    }
+    if (descriptor.service === "jira" && f.name === "email" && f.type === "text") {
+      return { ...f, type: "email" as const, help: "Enter the Atlassian account email that created the token. Paste the token in the next field." };
+    }
+    return f;
+  }) : [];
 
   const submitConnect = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -264,7 +327,7 @@ function ServiceCard({
     descriptor.status.connected && !descriptor.tenantEnabled;
 
   return (
-    <div className="fc-card scroll-mt-4 p-4" id={`connection-${descriptor.service}`}>
+    <div className="fc-card min-w-0 scroll-mt-4 wrap-anywhere p-4" id={`connection-${descriptor.service}`}>
       <div className="flex flex-wrap items-start gap-3">
         <div className="w-8 h-8 rounded-full bg-[hsl(var(--fc-bg-tertiary))] flex items-center justify-center text-base shrink-0">
           {descriptor.emoji ?? "🔌"}
@@ -272,20 +335,19 @@ function ServiceCard({
         <div className="flex-1 min-w-[min(100%,12rem)] break-words">
           <div className="flex items-center gap-2 flex-wrap">
             <h3 className="text-sm font-semibold">{descriptor.label}</h3>
-            {!isAdmin && !descriptor.tenantEnabled && <span className="text-xs">Disabled by administrator</span>}
+            {!isAdmin && !descriptor.tenantEnabled && <span className="text-xs">Off for this Portal</span>}
           </div>
           {teams && <p className="mt-1 text-xs text-[hsl(var(--fc-fg-secondary))] wrap-anywhere">{teams.join(", ")}</p>}
           {teams ? <details className="mt-1.5 text-xs text-[hsl(var(--fc-fg-secondary))]">
             <summary className="cursor-pointer">What this connection can do</summary>
             <p className="mt-1 leading-relaxed">{descriptor.description}</p>
           </details> : <p className="text-xs text-[hsl(var(--fc-fg-muted))] mt-0.5">{descriptor.description}</p>}
-          {google && <div className="mt-2 space-y-1 text-xs leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
-            {isAdmin && <Link className="underline" href="/admin/settings/oauth-apps#oauth-google">Google OAuth setup and callback</Link>}
-            {!browser?.appConfigured && <p>{isAdmin ? "Check the Google Web client and redirect URI."
-              : "Ask your administrator to configure Google Workspace in OAuth apps."}</p>}
-            {!descriptor.tenantEnabled && <p>{isAdmin ? "The tenant switch is off. Members cannot sign in."
-              : "Ask your administrator to turn on Google Workspace for this Portal."}</p>}
-            {!descriptor.ownerOnly && !unavailable && browser?.appConfigured && <p>
+          {browser && (google || isAdmin || !browser.appConfigured) && <div className="mt-2 space-y-1 text-xs leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
+            {!browser.appConfigured && <p>Browser sign-in is not configured.{!isAdmin && " Ask your administrator to set it up."}</p>}
+            {isAdmin && setup && <Link className="underline" href={setup}>{browser.providerLabel} OAuth setup and callback</Link>}
+            {google && !descriptor.tenantEnabled && <p>{isAdmin ? "The tenant switch is off. Members cannot sign in."
+              : "Ask your administrator to turn on Enabled for Google Workspace in Settings. Visibility and team permissions are separate."}</p>}
+            {google && canEdit && browser.appConfigured && <p>
               {descriptor.status.meta?.reconnectRequired ? "Reconnect to grant the current permissions. " : ""}
               {connected ? "Signing in again replaces the Google account for all your teams."
                 : "Choose your Google account and review all requested permissions. Portal uses offline access for your approved tools across teams."}
@@ -343,26 +405,20 @@ function ServiceCard({
               />
             </div>
           )}
-          {descriptor.ownerOnly ? (
-            <span className="text-xs">Account owner connects</span>
-          ) : descriptor.requiresAssignment ? (
-            <span className="text-xs">Requires an assigned FlatCrate</span>
-          ) : descriptor.administratorManaged && !isAdmin ? (
-            <span className="text-xs text-[hsl(var(--fc-fg-muted))]">Managed by your administrator</span>
-          ) : descriptor.service === "figma_canvas" ? (
-            <span className="text-xs">Pair in FlatCrates</span>
+          {restriction ? (
+            <span className="text-xs text-[hsl(var(--fc-fg-secondary))]">{restriction}</span>
           ) : (
             <>
-              {!unavailable && browser?.appConfigured && (
+              {canEdit && browser?.appConfigured && (
                 <a
                   href={pending ? undefined : oauth}
                   aria-disabled={pending}
-                  className="fc-btn fc-btn-sm fc-btn-primary whitespace-normal"
+                  className="fc-btn fc-btn-sm fc-btn-primary max-w-full whitespace-normal"
                 >
-                  {connected && usingBrowser ? google ? "Reconnect with Google" : "Re-authorize" : `Connect with ${browser.providerLabel}`}
+                  {connected && usingBrowser ? "Reconnect" : "Connect"} with {browser.providerLabel}
                 </a>
               )}
-              {!unavailable && descriptor.auth.kind === "form" && (
+              {canEdit && descriptor.auth.kind === "form" && (
                 <button
                   type="button"
                   onClick={() => setShowForm((v) => !v)}
@@ -373,15 +429,11 @@ function ServiceCard({
                     : "fc-btn fc-btn-sm fc-btn-primary disabled:opacity-70"}
                 >
                   {showForm ? "Cancel"
+                    : credential ? `${connected && !usingBrowser ? "Replace" : "Use"} ${credential.name}`
                     : browser ? connected && !usingBrowser ? "Replace personal credential" : "Use personal credential"
                     : !connected ? "Connect"
                     : descriptor.auth.fields.some((f) => f.type === "secret") ? "Rotate" : "Edit"}
                 </button>
-              )}
-              {!google && !unavailable && descriptor.auth.kind === "oauth" && !browser?.appConfigured && (
-                <span className="max-w-48 text-xs text-amber-800 sm:text-right">
-                  {isAdmin ? `${descriptor.auth.providerLabel} OAuth app not configured` : `Your administrator needs to enable ${descriptor.auth.providerLabel} sign-in.`}
-                </span>
               )}
               {connected && (
                 <button
@@ -398,20 +450,23 @@ function ServiceCard({
         </div>
       </div>
 
+      {canEdit && credential && <p className="mt-2 text-xs leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
+        {credential.summary} {credential.link}
+      </p>}
       {opError && <div role="alert" className="rounded bg-red-50 text-red-700 text-xs px-3 py-2">{opError}</div>}
-      {connected && descriptor.auth.kind === "form" && browser && !unavailable && !descriptor.ownerOnly && (
+      {connected && descriptor.auth.kind === "form" && browser && canEdit && (
         <p className="text-xs text-[hsl(var(--fc-fg-secondary))] mt-2">A successful connection replaces the current one{teams ? " for all your teams" : ""}.</p>
       )}
-      {showForm && !unavailable && descriptor.auth.kind === "form" && (
+      {showForm && canEdit && descriptor.auth.kind === "form" && (
         <form
           method="post"
           autoComplete="off"
           onSubmit={submitConnect}
           className="mt-3 pt-3 border-t border-[hsl(var(--fc-bg-tertiary))] space-y-3"
         >
-          {descriptor.auth.fields.map((f) => (
+          {fields.map((f) => (
             <div key={f.name} className="space-y-1">
-              <label htmlFor={`${descriptor.service}-${f.name}`} className="block text-[11px] text-[hsl(var(--fc-fg-muted))]">
+              <label htmlFor={`${descriptor.service}-${f.name}`} className="block text-xs font-medium text-[hsl(var(--fc-fg-secondary))]">
                 {f.label}
                 {f.required !== false && (
                   <span className="text-red-500"> *</span>
@@ -444,6 +499,7 @@ function ServiceCard({
                   id={`${descriptor.service}-${f.name}`}
                   name={f.name}
                   type={f.type === "secret" ? "password" : f.type}
+                  aria-describedby={f.help ? `${descriptor.service}-${f.name}-help` : undefined}
                   placeholder={f.placeholder}
                   defaultValue={(() => {
                     if (f.type === "secret") return undefined;
@@ -466,8 +522,8 @@ function ServiceCard({
                 />
               )}
               {f.help && f.type !== "boolean" && (
-                <p className="text-[10px] text-[hsl(var(--fc-fg-muted))]">
-                  {f.help}
+                <p id={`${descriptor.service}-${f.name}-help`} className="text-xs leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
+                  {f.help} {f.type === "secret" && f.name === credential?.field && credential.link}
                 </p>
               )}
             </div>

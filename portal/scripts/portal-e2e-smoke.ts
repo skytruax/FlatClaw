@@ -25,14 +25,13 @@
  *   set -a; . .env.local; set +a
  *   npx tsx scripts/portal-e2e-smoke.ts --yes [--base http://127.0.0.1:3000]
  *
- * Needs PORTAL_ADMIN_EMAIL / PORTAL_ADMIN_PASSWORD. The chat routes act for a
- * portal user who has an agent; the admin acts "as" the first such user in
- * the portal DB (or --as-user <userId>), the way the admin chat page does —
- * but the turn itself runs on the throwaway agent's session, never theirs.
+ * Needs PORTAL_ADMIN_EMAIL / PORTAL_ADMIN_PASSWORD. A temporary user owns
+ * the throwaway chat agent. --as-user only selects the scheduler read probe.
  * Exit code 0 = all passed, 1 = a check failed, 2 = usage.
  */
 import http from "node:http";
 import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { homedir } from "node:os";
 import { getGatewayClient } from "../lib/openclaw/adapter";
 import { deleteGatewayAgent } from "../lib/openclaw/agent-lifecycle";
@@ -215,18 +214,18 @@ async function main(): Promise<number> {
   const me = await json<{ user?: { id?: string; role?: string } }>("/api/auth/session");
   if (!check("login", me.body.user?.role === "admin", `signed in as an admin (callback HTTP ${login.status})`)) return 1;
 
-  // A provisioned user for the admin to act as (see the header).
-  const asUser =
-    option("--as-user") ??
-    (await db.select().from(schema.users)).find((u) => !!u.agentId)?.id;
-  if (!asUser) {
-    console.error("No portal user has an agent yet — provision one, or pass --as-user <userId>.");
+  // Never target an unrelated user's agent or repoint their account.
+  const chatOwner = randomUUID();
+  const asUser = option("--as-user") ?? chatOwner;
+  if (db.select().from(schema.users).where(eq(schema.users.agentId, AGENT)).get()) {
+    console.error("The smoke agent is assigned to a user. Use a disposable Portal.");
     return 2;
   }
 
   await new Promise<void>((resolve, reject) => standIn.once("error", reject).listen(MOCK_PORT, "127.0.0.1", resolve));
   const original = { raw: "" };
   let closeStream: (() => void) | null = null;
+  db.insert(schema.users).values({ id: chatOwner, email: `${chatOwner}@example.invalid`, passwordHash: "!", agentId: AGENT }).run();
   try {
     const status = await json<{ ok?: boolean; openclaw?: { gateway?: string; verified?: string; status?: string }; error?: string }>("/api/portal/gateway-status");
     check("gateway-status", status.body.ok === true && status.body.openclaw?.status === "match",
@@ -242,11 +241,11 @@ async function main(): Promise<number> {
 
     const idempotencyKey = randomUUID();
     const sent = await json<{ ok?: boolean; error?: string; result?: { runId?: string } }>(
-      "/api/runtime/chat-send", post({ targetUserId: asUser, sessionKey: SESSION_KEY, message: "Smoke test. Reply PROBE_OK.", idempotencyKey }));
+      "/api/runtime/chat-send", post({ targetUserId: chatOwner, sessionKey: SESSION_KEY, message: "Smoke test. Reply PROBE_OK.", idempotencyKey }));
     check("chat-send", sent.status === 200 && sent.body.ok === true, sent.body.ok ? `accepted, runId ${sent.body.result?.runId === idempotencyKey ? "= idempotencyKey" : sent.body.result?.runId}` : `HTTP ${sent.status}: ${sent.body.error}`);
 
     const isFinal = (e: StreamEvent) => e.event === "chat" && e.data.sessionKey === SESSION_KEY && ["final", "error", "aborted"].includes(String(e.data.state));
-    for (let i = 0; i < 1200 && !events.some(isFinal); i++) await sleep(100);
+    for (let i = 0; sent.body.ok && i < 1200 && !events.some(isFinal); i++) await sleep(100);
     const final = events.find(isFinal);
     const finalText = ((final?.data.message as { content?: Array<{ type?: string; text?: string }> } | undefined)?.content ?? [])
       .filter((b) => b.type === "text").map((b) => b.text).join("");
@@ -292,6 +291,7 @@ async function main(): Promise<number> {
     }
     standIn.close();
     getGatewayClient().close();
+    db.delete(schema.users).where(eq(schema.users.id, chatOwner)).run();
   }
   console.log(`\n${failed === 0 ? "all checks passed" : `${failed} check(s) failed`}`);
   return failed === 0 ? 0 : 1;

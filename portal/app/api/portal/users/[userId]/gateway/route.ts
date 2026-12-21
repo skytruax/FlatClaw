@@ -1,7 +1,7 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/lib/db/client";
-import { accessFor, createKey, policy, revokeKey, saveAccess } from "@/lib/flatcode/access";
+import { accessFor, createKey, deviceRows, policy, revokeKey, saveAccess } from "@/lib/flatcode/access";
 import { admin, json } from "@/lib/flatcode/admin";
 import { catalog, spaces } from "@/lib/flatcode/catalog";
 import { connectedServices, serviceChoices } from "@/lib/flatcode/connections";
@@ -88,7 +88,7 @@ async function handle(req: Request, { params }: Context) {
     hasAgent: Boolean(user.agentId),
     ...(user.agentId ? await serviceChoices(userId, true) : { services: [], setup: [] }),
     keys: db.select({ id: keys.id, label: keys.label, expiresAt: keys.expiresAt, lastUsedAt: keys.lastUsedAt,
-      lastPanel: keys.lastPanel, revokedAt: keys.revokedAt }).from(keys).where(eq(keys.userId, userId)).all(),
+      lastPanel: keys.lastPanel, revokedAt: keys.revokedAt }).from(keys).where(and(deviceRows, eq(keys.userId, userId))).all(),
   });
 }
 

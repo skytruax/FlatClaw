@@ -72,9 +72,9 @@ export function useApprovals(agentId: string) {
   };
 }
 
-export function ApprovalsInbox({ agentId }: { agentId: string }) {
+export function ApprovalsInbox({ agentId, requestId }: { agentId: string; requestId?: string }) {
   const inbox = useApprovals(agentId);
-  return <ApprovalsPanel {...inbox} />;
+  return <ApprovalsPanel key={requestId} {...inbox} requestId={requestId} />;
 }
 
 function when(ts: number): string {
@@ -171,17 +171,19 @@ function RequestSummary({ composed }: { composed: unknown }) {
 
 export default function ApprovalsPanel({
   agentId,
+  requestId,
   data,
   unavailable,
   onChanged,
 }: {
   agentId: string;
+  requestId?: string;
   data: ApprovalsData | null;
   unavailable: boolean;
   onChanged: () => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
-  const [open, setOpen] = useState<Set<string>>(new Set());
+  const [open, setOpen] = useState(() => new Set(requestId ? [requestId] : []));
   const [error, setError] = useState<string | null>(null);
 
   const toggle = (id: string) =>
@@ -213,8 +215,10 @@ export default function ApprovalsPanel({
     }
   };
 
-  const pending = data?.pending ?? [];
-  const resolved = data?.resolved ?? [];
+  const matches = (item: PendingApproval | ResolvedApproval) => !requestId ||
+    (item.origin === "flatcode" && item.toolCallId === requestId);
+  const pending = data?.pending.filter(matches) ?? [];
+  const resolved = data?.resolved.filter(matches) ?? [];
 
   return (
     <div className="h-full overflow-y-auto p-3 space-y-4 text-sm">
@@ -231,7 +235,7 @@ export default function ApprovalsPanel({
         <p className="text-xs text-[hsl(var(--fc-fg-muted))]">Loading…</p>
       ) : pending.length === 0 ? (
         <div className="rounded-lg border border-dashed border-[hsl(var(--fc-bg-tertiary))] px-3 py-6 text-center text-xs text-[hsl(var(--fc-fg-muted))]">
-          Nothing awaiting your approval.
+          {requestId && !resolved.length ? "This request is no longer available or is assigned to another approver." : "Nothing awaiting your approval."}
         </div>
       ) : (
         <div className="space-y-2.5">

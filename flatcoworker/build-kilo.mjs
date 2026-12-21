@@ -40,7 +40,9 @@ async function buildPinned(target, dir, checkout, { repository, version, tag, co
     throw new Error(`Expected Kilo ${version} at ${commit}. Refusing to use ${repo}.`);
   }
 
-  if (git('rev-parse', `${commit}:LICENSE`).toString().trim() !== 'c5762eb3ad5a0e1788ef155772fe3c240ab23e42' ||
+  const mit = 'c5762eb3ad5a0e1788ef155772fe3c240ab23e42';
+  if (git('rev-parse', `${commit}:LICENSE`).toString().trim() !== mit ||
+      git('rev-parse', `${commit}:packages/kilo-vscode/LICENSE`).toString().trim() !== mit ||
       git('ls-tree', '-r', '--name-only', commit, '--', 'packages/llm', 'packages/schema').toString().split('\n').some(p => /\/(license|copying|notice)(\.|$)/i.test(p))) {
     throw new Error('Kilo Code license changed. Review the new notices before building.');
   }
@@ -71,7 +73,12 @@ async function buildPinned(target, dir, checkout, { repository, version, tag, co
     console.log(`Kilo ${version} ${commit}: ${output.bytes} bytes`);
     const license = await readFile(`${dir}/LICENSE`, 'utf8');
     const sha256 = createHash('sha256').update(await readFile(`${target}/engine.js`)).digest('hex');
-    await writeFile(`${target}/core.json`, JSON.stringify({repository, version, tag, commit, sha256}));
-    return { licenses, notice: `Kilo Code ${version} (packages/llm and packages/schema)\n${url}/tree/${commit}\n${license}` };
+    const helpers = new Map();
+    for (const name of ['typeahead', 'ime-enter']) {
+      helpers.set(name, git('show', `${commit}:packages/kilo-vscode/webview-ui/src/utils/${name}.ts`));
+    }
+    const sources = 'packages/llm, packages/schema and packages/kilo-vscode webview helpers';
+    return { licenses, helpers, manifest: { repository, version, tag, commit, sha256 },
+      notice: `Kilo Code ${version} (${sources})\n${url}/tree/${commit}\n${license}` };
   }
 }

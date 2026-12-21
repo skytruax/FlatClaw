@@ -17,7 +17,7 @@ export interface ScheduledTaskDTO {
   name: string;
   description: string | null;
   enabled: boolean;
-  /** `deleteAfterRun` — true for one-shot "at" jobs; the job removes itself after it fires. */
+  /** One-shot "at" job. A finished job stays disabled so its history remains accessible. */
   oneOff: boolean;
   schedule: CronScheduleDTO;
   /** Plain-English restatement of `schedule` (e.g. "Every weekday at 8:30 AM"). */
@@ -50,9 +50,15 @@ export interface ScheduledRunDTO {
   runId: string | null;
 }
 
+export interface ScheduledTranscript {
+  runId: string;
+  messages: { role: "user" | "assistant"; text: string }[];
+  truncated: boolean;
+}
+
 /** Body accepted by POST /api/portal/scheduled-tasks and (partially) PATCH. */
 export interface CreateScheduledTaskBody {
-  /** Admin only: act on behalf of this user; ignored for non-admins. */
+  /** Portal admin only: act on behalf of this user. */
   targetUserId?: string;
   name: string;
   description?: string;

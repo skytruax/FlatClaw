@@ -116,7 +116,7 @@ package does not update itself. See [PUBLISHING.md](PUBLISHING.md).
 | Who may use FlatClaw Gateway, and until when | yes | |
 | Which models, how many tokens a week, how many requests at once | yes | shows only the allowed models |
 | Which connections and which of their tools | yes | shows only the allowed tools |
-| FlatCrate membership and file upload rights | yes | FlatCode 7.9.5 can offer upload even when the server will refuse it |
+| FlatCrate membership and file upload rights | yes | FlatCode can offer upload even when the server will refuse it |
 | Connector-requested human approvals | yes | FlatCoworker also confirms tool calls locally |
 | Asking before a file is changed or a command is run | | yes |
 | Commands that are never run, files that are never read | | yes |
@@ -146,6 +146,22 @@ Kilo's extension. Three seams connect the two:
 Because all ids are our own, FlatCode and Kilo Code can be installed and used side by side. Each has its own engine,
 sessions, settings and, when built from source, its own folders ([layer/WHERE.md](layer/WHERE.md)). They share the files of a
 project (`kilo.json`, `.kilo/`), so a project set up for one works in the other.
+
+### Unfinished to-dos
+
+Kilo stores the checklist in the local [session database](layer/WHERE.md), in `todo` rows keyed by session ID
+and position. `todowrite` replaces the whole list in one transaction. Compaction summarizes messages, not these
+rows. A queued user message can supersede a turn after the current step drains. Finishing the new reply does not
+automatically resume the old task.
+
+`panel/model-timer.js` tracks open views. `panel/todo-queue.js` keeps a short-lived, opt-in watch per root chat
+in the extension host. It reads the board through `session.todo`, never by opening SQLite. A new send invalidates
+checks in progress. A reminder requires a matching completed reply, idle status, unchanged board and session,
+an available tool model and no pending decision, unfinished goal, wakeup or running job. It uses `promptAsync`
+with a synthetic background part, not a new user instruction. No new Gateway endpoint or permission is involved.
+
+The reminder includes terminal rows so the agent can preserve them when updating the list. The host does not
+check off work, retry uncertain delivery or save a second copy of the board. Only the watch expires, not the list.
 
 ## 8. The server side
 

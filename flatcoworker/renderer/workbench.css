@@ -41,6 +41,18 @@ kbd { margin-left: auto; font: inherit; font-size: 11px; opacity: .8; }
 .history-entry[aria-current=true] { background: #deebff; color: #11488d; }
 .history-entry small { font-size: 11px; }
 #storage-status { padding: 2px 11px; font-size: 11px; }
+#desk:is(.blank,.direct) :is(#scheduled-tasks, #approvals) { display: none; }
+#rail :is(#scheduled-tasks, #approvals) { justify-content: flex-start; }
+.activity .review-request { color: var(--accent, #19599e); font-weight: 600; }
+.project-layout #rail { overflow-y: auto; scrollbar-width: thin; }
+#panel.schedule-panel { width: min(580px, 92vw); }
+.schedule-panel .row { flex-wrap: wrap; }
+.schedule-field, .schedule-fields, .schedule-card { display: grid; gap: 10px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.schedule-field { font-size: 13px; gap: 5px; }
+.schedule-field textarea { resize: vertical; min-height: 96px; }
+.schedule-card { padding: 14px; border: 1px solid var(--line); border-radius: 10px; overflow-wrap: anywhere; }
+.schedule-note { white-space: pre-wrap; line-height: 1.5; font-size: 13px; user-select: text; max-height: 180px; overflow: auto; }
+.schedule-card .row { gap: 2px; }
 #sidebar { padding-top: 16px; width: clamp(216px, 21vw, 310px); }
 #desk.direct header { padding: 0 18px; gap: 10px; }
 .direct .wordmark span { display: none; }
@@ -120,6 +132,37 @@ kbd { margin-left: auto; font: inherit; font-size: 11px; opacity: .8; }
 .activity { font-size: 12px; display: flex; align-items: center; gap: 10px; padding-left: 12px; border-left: 3px solid #76a0d7; color: #465c76; }
 .activity button { color: #1651a3; }
 #desk main { container-type: inline-size; }
+.project-layout :is(#team-projects, #projects) { overflow: auto; scrollbar-width: thin; min-height: 36px; max-height: 19%; }
+.project-layout :is(#projects, #team-projects) .hint { margin: 2px 9px; font-size: 12px; }
+.project-layout #rail .rail-heading h2 { font-size: 14px; white-space: nowrap; }
+.project-layout #team-heading { border-top: 1px solid var(--line); padding-top: 4px; margin-top: 4px; }
+.project-layout #rail .active-project { background: var(--selected, #deebff); border-radius: 8px; gap: 0; }
+.project-layout .join-label { margin-left: auto; font-size: 11px; white-space: nowrap; }
+.project-layout #team-projects .project-entry > svg { color: var(--team-line); }
+.project-layout #rail #account { padding: 9px 5px 0; margin-top: 5px; }
+.project-layout #rail #account .stack { flex: 1; }
+.project-layout .project-panel .panel-top h2 { overflow-wrap: anywhere; }
+.project-layout .project-panel #panel-body .row { flex-wrap: wrap; }
+.reply-content { max-height: 36vh; overflow: auto; font-size: 13px; line-height: 1.5; }
+.project-layout .privacy { flex-wrap: wrap; text-align: center; padding-block: 8px; }
+#auto-approve { font-size: 12px; padding: 4px 7px; color: var(--accent, #19599e); font-weight: 600; }
+#panel.project-panel #panel-body .read-choice { justify-content: flex-start; flex-wrap: nowrap; gap: 12px; cursor: pointer; overflow-wrap: anywhere; }
+.read-choice input { width: 16px; height: 16px; flex: none; }
+@media (max-width: 1320px) {
+  .project-layout #desk #project-actions span { display: none; }
+  .project-layout #desk #project-actions button { gap: 0; }
+}
+@media (max-width: 1040px) {
+  .project-layout #desk #project-actions button { font-size: 0; gap: 0; }
+  .project-layout #desk #project-actions span { display: block; }
+}
+@media (max-height: 680px) {
+  .project-layout #rail .rail-heading { min-height: 30px; }
+  .project-layout #rail .project-entry { padding: 5px 7px; }
+  .project-layout #history { min-height: 46px; }
+  .project-layout :is(#team-projects, #projects) { max-height: 14%; min-height: 32px; }
+  .project-layout #rail #account { margin-top: 0; padding-top: 4px; }
+}
 @container (max-width: 740px) {
   #desk:is(.direct,.blank) header { padding: 0 10px; gap: 5px; }
   :is(.blank,.direct) .wordmark span, .direct #new .wide, .direct .attach-label { display: none; }

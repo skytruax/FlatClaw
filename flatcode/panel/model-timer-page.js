@@ -8,8 +8,14 @@
       const chat = session.currentSession();
       const id = chat && !chat.parentID ? chat.id : undefined;
       const model = id && session.selected(id);
-      const next = { id, title: chat?.title, providerID: model?.providerID, modelID: model?.modelID };
-      // Session updates also arrive for each streamed response. Only publish actual picker changes.
+      const reason = id && session.closeReason();
+      const last = id && session.messages().at(-1);
+      const next = { id, title: chat?.title, providerID: model?.providerID, modelID: model?.modelID,
+        agent: id && session.selectedAgent(id), reply: last?.role === "assistant" ? last.id : undefined,
+        stop: reason === "interrupted" || reason === "error" || (chat?.goal != null && chat.goal.status !== "complete") || !!chat?.revert,
+        ready: reason === "completed" && !session.loading() && !session.submitting() && session.status() === "idle"
+          && !session.inUseFor(id) && !session.scopedSuggestions(id).length && last?.role === "assistant" };
+      // Do not forward message contents or every streaming delta to the scheduler.
       if (previous && Object.keys(next).every((key) => previous[key] === next[key])) return;
       previous = next;
       post("focus", next);
@@ -48,10 +54,12 @@
       <form hidden>
         <div class="timer-row">
           <label>Session<select name="chat"></select></label>
-          <label>Switch to<select name="target" required></select></label>
         </div>
         <p data-current></p>
+        <label><input name="watch" type="checkbox"> Continue unfinished to-dos</label>
+        <p>Waits for a checklist and a finished reply. Checks every 15 seconds for up to an hour. Up to three reminders can use model credits. Stops when the list clears or progress stalls. Stop, closing the chat or changing models cancels the watch. No model switch required.</p>
         <div class="timer-row">
+          <label>Switch to<select name="target" required></select></label>
           <label>When<select name="mode"><option value="after">After a delay</option><option value="at">At a local time</option></select></label>
           <label>Minutes<input name="minutes" type="number" min="1" step="1" value="30" required></label>
           <label hidden>Local date and time<input name="time" type="datetime-local" step="1" disabled required></label>
@@ -62,7 +70,7 @@
         <p role="status"></p><p role="alert"></p>
       </form>`;
     const find = (selector) => root.querySelector(selector);
-    const form = find("form"), { chat, target, mode, minutes, time, handoff } = form.elements;
+    const form = find("form"), { chat, target, mode, minutes, time, handoff, watch } = form.elements;
     const set = find("[type=submit]"), cancel = find("[type=button]"), error = find("[role=alert]");
     let chats = [], models = [];
     const current = () => chats.find((item) => item.id === chat.value);
@@ -83,6 +91,8 @@
       if (!active) return;
       const { timer } = active;
       const model = models.find((item) => key(item) === key(active));
+      watch.checked = active.watching;
+      watch.disabled = !active.watching && !model?.tools;
       find("[data-current]").textContent = `Current model: ${model?.name ?? (active.modelID ? `${active.providerID} / ${active.modelID}` : "Not selected")}`;
       set.textContent = timer ? "Replace timer" : "Set timer";
       cancel.hidden = !timer;
@@ -104,6 +114,7 @@
       if (chat.value) post("models", { id: chat.value });
     }
     chat.onchange = load;
+    watch.onchange = () => post("watch", { id: chat.value, enabled: watch.checked });
     target.onchange = () => { error.textContent = ""; handoff.checked = false; update(); };
     mode.onchange = () => {
       minutes.parentElement.hidden = minutes.disabled = mode.value === "at";

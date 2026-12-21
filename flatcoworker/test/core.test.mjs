@@ -1,18 +1,40 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { run, version } from '../out/native/engine.js';
-import { checkCore } from '../verify-core.mjs';
+import { join } from 'node:path';
+import { builtExecutable, checkCore } from '../verify-core.mjs';
+
+test('explicit target verification does not fall back to a stale host build', () => {
+  for (const triple of ['aarch64-apple-darwin', 'x86_64-apple-darwin', 'x86_64-pc-windows-msvc', 'aarch64-pc-windows-msvc']) {
+    assert.equal(builtExecutable({ CARGO_TARGET_DIR: 'target', CARGO_BUILD_TARGET: triple }),
+      join('target', triple, 'release', triple.includes('windows') ? 'flatcoworker.exe' : 'flatcoworker'));
+  }
+});
+
+test('every desktop ships the same project, approval and scheduler UI', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../out/native/core.json', import.meta.url)));
+  const ui = await readFile(new URL('../out/native/ui.js', import.meta.url), 'utf8');
+  assert.equal(createHash('sha256').update(ui).digest('hex'), manifest.uiSha256);
+  for (const name of ['linkFolder', 'unlinkFolder', 'setFileApprovals', 'openApprovals', 'scheduledTasks', 'undoEdit', 'openLink', 'flatcoworker:auto-lookups', 'x-render-pdf']) {
+    assert.ok(ui.includes(`"${name}"`), `Missing ${name} command`);
+  }
+  const notices = await readFile(new URL('../out/native/NOTICES.txt', import.meta.url), 'utf8');
+  assert.match(notices, /packages\/kilo-vscode webview helpers/);
+});
 
 test('packaging rejects old pins, altered bundles and cached executables independently', async () => {
   const pin = JSON.parse(await readFile(new URL('../../flatcode/upstream.json', import.meta.url)));
   const manifest = JSON.parse(await readFile(new URL('../out/native/core.json', import.meta.url)));
   const engine = await readFile(new URL('../out/native/engine.js', import.meta.url));
-  const binary = Buffer.from(`FlatCoworker/test/KiloCode/${pin.version}/${pin.commit}/${manifest.sha256}`);
-  assert.equal(checkCore(pin, manifest, engine, 'test', binary), binary.toString());
-  assert.throws(() => checkCore({...pin, commit: '0'.repeat(40)}, manifest, engine, 'test', binary), /upstream/);
-  assert.throws(() => checkCore(pin, manifest, engine.subarray(1), 'test', binary), /generated core/);
-  assert.throws(() => checkCore(pin, manifest, engine, 'test', binary.subarray(1)), /native executable/);
+  const ui = await readFile(new URL('../out/native/ui.js', import.meta.url));
+  const binary = Buffer.from(`FlatCoworker/test/KiloCode/${pin.version}/${pin.commit}/${manifest.sha256}/UI/${manifest.uiSha256}`);
+  assert.equal(checkCore(pin, manifest, engine, 'test', binary, ui), binary.toString());
+  assert.throws(() => checkCore({...pin, commit: '0'.repeat(40)}, manifest, engine, 'test', binary, ui), /upstream/);
+  assert.throws(() => checkCore(pin, manifest, engine.subarray(1), 'test', binary, ui), /generated core/);
+  assert.throws(() => checkCore(pin, manifest, engine, 'test', binary, ui.subarray(1)), /desktop UI/);
+  assert.throws(() => checkCore(pin, manifest, engine, 'test', binary.subarray(0, -1), ui), /native executable/);
 });
 
 const turn = { id: 'turn', model: 'company', system: 'Use plain language.',

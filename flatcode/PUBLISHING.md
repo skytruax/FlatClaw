@@ -1,7 +1,8 @@
 # Trying, sharing and publishing FlatCode
 
-**FlatClaw v0.4.12, December 21, 2026:** no new VSIX. Keep the [FlatCode 7.9.5 download manifest](../web/data/flatcode.json)
-on `v0.4.11`, including its original filenames and checksums. FlatCoworker 0.3.4 is a separate source preview.
+**FlatClaw v0.4.13:** FlatCode 7.9.6 uses the [download manifest](../web/data/flatcode.json).
+FlatCoworker 0.3.5 is a separate source preview. Use the [Kilo upgrade checklist](UPSTREAM.md#upgrade-checklist)
+to record the reviewed changes, test runs and hashes for each client.
 
 ## 1. On your own computer, beside Kilo Code
 

@@ -35,7 +35,7 @@ The build works with plain `docker build` and with kaniko. It installs OpenClaw 
 
 ## Run
 
-Mount a persistent volume at `/data`. Route trusted HTTPS ingress to Portal port 3000. Keep OpenClaw RPC and the internal credential bridge private. Run one Portal instance. Before upgrading to **v0.4.12**, [back up the volume and review migration 0014](../../portal/README.md#upgrade-and-migration). It preserves prior file upload and service grants. Include `flatcode-workspaces/crates/` under the Portal data directory in backups, not just SQLite.
+Mount a persistent volume at `/data`. Route trusted HTTPS ingress to Portal port 3000. Keep OpenClaw RPC and the internal credential bridge private. Run one Portal instance. Before upgrading to **v0.4.13**, [back up the volume and review migration 0014](../../portal/README.md#upgrade-and-migration). It preserves prior file upload and service grants. Include `flatcode-workspaces/crates/` under the Portal data directory in backups, not just SQLite. Review enabled built-in tools and existing device access to scheduled tasks before restoring service.
 
 | Variable | Needed | What it does |
 |---|---|---|

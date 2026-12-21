@@ -3,8 +3,9 @@
 The coding agent of FlatClaw, as an extension for VS Code. It reads and changes the files of a project, runs commands,
 and shows every step.
 
-**[Download FlatCode 7.9.5 and verify its checksum](https://flatclaw.org/flatcode/#download)**. Use VS Code 1.105.1 or later.
-FlatClaw v0.4.12 (December 21, 2026) updates the Portal, not the VSIX. The [published packages](https://github.com/skytruax/FlatClaw/releases/tag/v0.4.11) and [checksums](../web/data/flatcode.json) remain those of v0.4.11.
+**[Download FlatCode 7.9.6 and verify its checksum](https://flatclaw.org/flatcode/#download)**. Use VS Code 1.105.1 or later.
+FlatClaw v0.4.13 includes [VSIX packages](https://github.com/skytruax/FlatClaw/releases/tag/v0.4.13) and
+[checksums](../web/data/flatcode.json). Install the matching VSIX over your current extension and reload the window.
 
 ![FlatCode in VS Code: at the left the agent explains what it did and shows the passing tests, at the right the changed files as a comparison](../web/public/flatcode/work.webp)
 
@@ -48,8 +49,30 @@ or change chats. Closing or reloading the VS Code window cancels its timers.
 
 The switch changes the model for the next message, not your defaults. **Continue a running task** also queues
 one follow-up if the session is busy. It does not interrupt a request, start work in an idle chat or change an
-active goal's loop. This can send conversation history to the selected provider and use credits. Text-only models
-such as the local Claude Code integration cannot take over tool use.
+active goal's loop. This can send conversation history to the selected provider and use credits. The timer does
+not queue automatic continuations for the local Claude Code integration.
+
+**Continue unfinished to-dos** is a separate option in the same section, new in 7.9.6.
+Select the open chat and check the box. You do not need to set a timer or switch models.
+If you just reopened an old chat, send a message such as "Continue the unfinished work" so the watch has a new
+turn to check. The option requires a connected model with tools and excludes the local Claude Code integration.
+
+Your checklist survives compaction, but it does not start another turn by itself. A follow-up can take priority
+and leave earlier items open. The watch checks every 15 seconds for up to an hour. It waits for a checklist and
+a normal, idle reply. It can send up to three reminders with the checklist and chat context to the same model.
+These turns can use credits and run tools under your existing permissions. They do not grant approval.
+
+The agent is asked to verify completed work before updating the list. The watch ends when the list is resolved
+or cleared, or when a reminder fails to reduce the number of open items. Uncheck the box or use **Stop** to
+cancel. Changing agents or models, leaving the last view of the chat or reloading VS Code also cancels it.
+The watch does not scan other chats or delete their history.
+
+In a normal chat, the optional [local plugin](local-packages/claude-code/) runs the installed `claude -p` with
+your Claude subscription sign-in, not an API key. FlatCode keeps the session, checks permissions and runs tools.
+Each step sends recent chat text, enabled project memory, available tool definitions and current-turn tool results
+to Claude Code. Each step can use credits. No separate Claude Code session is saved. The plugin limits the chat
+text it sends (`historyChars`, 32,000 by default) instead of using FlatCode's automatic compaction threshold.
+Automatic memory summaries still require a separate `memory_model`.
 
 Project memory starts off. Turn it on in **Settings > Context > Project memory** or use `/memory on`. Check
 `/memory status` in the same project and profile. Save a note with `/memory remember <fact>` and check `/memory show`
@@ -106,7 +129,7 @@ choose **Connect with Google** in the Portal. You do not need a local MCP server
 The same account can read in one team and propose changes in another. Disconnecting affects every team that uses it.
 
 In VS Code, choose **FlatClaw Gateway > Browse FlatClaw files**. Browsing and downloading do not add files to chat.
-Every member can read team files. Only file writers can add new ones. FlatCode 7.9.5 offers **Upload a file** even
+Every member can read team files. Only file writers can add new ones. FlatCode may offer **Upload a file** even
 to readers, but the Portal refuses unauthorized uploads. A service write grant does not change that. Switching teams
 changes the managed chat profile, not your local project files or their permissions.
 
@@ -142,7 +165,7 @@ instead of trying another provider. Unassign an alias before changing its model 
 
 ## Desktop preview
 
-[FlatCoworker 0.3.4](../flatcoworker/README.md) is a separate native source preview, not part of the VSIX.
+[FlatCoworker 0.3.5](../flatcoworker/README.md) is a separate native source preview, not part of the VSIX.
 It can open a local project alongside a team and request [file listings and reads in normal chat](../flatcoworker/README.md#work-with-files).
 Review each request. PDF text extraction needs Poppler installed on the workstation. See [build instructions](../flatcoworker/README.md#build-from-source),
 [upgrading the shared core](UPSTREAM.md#4-taking-over-a-release-of-kilo) and [desktop signing](PUBLISHING.md#7-flatcoworker-desktop).
@@ -171,7 +194,7 @@ absolute path of a FlatCode engine to exercise the coding runtime. Do not supply
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How it works, who enforces what, the dangers, what was tried |
 | [CONTRACT.md](CONTRACT.md) | The FlatClaw Gateway API for FlatCode and FlatCoworker |
-| [UPSTREAM.md](UPSTREAM.md) | How we follow Kilo: what we change, how an upgrade goes, Kilo 8, what if Kilo stops |
+| [Kilo upgrade checklist](UPSTREAM.md#upgrade-checklist) | Change inventory, client boundaries, tests, review record and rollback |
 | [PUBLISHING.md](PUBLISHING.md) | Trying it locally, how a release is made, what every package must contain |
 | [AGENTS.md](AGENTS.md) | Rules for everyone who changes something here |
 

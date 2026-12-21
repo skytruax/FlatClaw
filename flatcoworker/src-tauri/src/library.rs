@@ -93,6 +93,8 @@ struct Activity {
     #[serde(default)]
     target: String,
     outcome: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    automatic: bool,
 }
 
 impl Activity {

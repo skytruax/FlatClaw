@@ -1,7 +1,7 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/lib/db/client";
-import { accessFor, createKey, policy, revokeKey } from "./access";
+import { accessFor, createKey, deviceRows, policy, revokeKey } from "./access";
 import { json } from "./admin";
 import { readJson } from "./completion";
 import { liveMember, memberRequest } from "./member-access";
@@ -20,7 +20,7 @@ function deviceKeys(userId: string) {
   const keys = schema.flatcodeKeys;
   return db.select({ id: keys.id, label: keys.label, expiresAt: keys.expiresAt,
     lastUsedAt: keys.lastUsedAt, revokedAt: keys.revokedAt })
-    .from(keys).where(eq(keys.userId, userId)).orderBy(desc(keys.createdAt)).all();
+    .from(keys).where(and(deviceRows, eq(keys.userId, userId))).orderBy(desc(keys.createdAt)).all();
 }
 
 export async function memberKeys(req: Request, sessionId: string | undefined) {

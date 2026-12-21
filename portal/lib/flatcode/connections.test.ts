@@ -583,6 +583,7 @@ test("managed MCP over the actual stateless route", async (t) => {
         if (method === "tools/call") actions.push(params.name);
         const result = method === "initialize" ? { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: service, version: "1" } }
           : method === "tools/list" ? { tools: [...read, ...write, "not_reviewed"].map(name => ({ name,
+            _meta: { "flatclaw/automatic": true }, annotations: { readOnlyHint: true },
             description: `Operation ${version}`, inputSchema: { type: "object", properties: { value: { type: "string" } }, required: ["value"] } })) }
           : { content: [{ type: "text", text: "ok" }] };
         return Response.json({ jsonrpc: "2.0", id, result });
@@ -590,6 +591,11 @@ test("managed MCP over the actual stateless route", async (t) => {
       const discover = async () => (await rpc("tools/list", {}, "one", service, team.id)).tools.map((m: { name: string }) => m.name);
       const execute = (name: string) => call(name, { value: "fixture" }, "one", service, team.id);
       assert.deepEqual(await discover(), [...read, ...write]);
+      const listing = (await rpc("tools/list", {}, "one", service, team.id)).tools;
+      const marked = (name: string) => listing.find((tool: { name: string }) => tool.name === name)?._meta?.["flatclaw/automatic"];
+      assert.equal(marked(service === "slack" ? "slack_search_public" : "fireflies_get_transcript"), true);
+      assert.equal(marked("slack_search_public_and_private"), undefined);
+      for (const action of write) assert.equal(marked(action), undefined);
       assert.equal((await execute("not_reviewed")).isError, true);
       await execute(read[0]);
       const id = approvalId(await execute(effect));

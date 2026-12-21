@@ -1,7 +1,8 @@
 import {
-  createElement, ArrowLeft, ChevronRight, FilePlus, FileSpreadsheet, FileText, Folder,
+  createElement, ArrowLeft, ChevronRight, FilePlus, FileSpreadsheet, FileText, Folder, FolderUsers,
   FolderOpen, PanelTopClose, PanelTopOpen, Paperclip, Quote, RefreshCw, Save, Search, X,
 } from 'lucide';
+import { commitKey, el, typeahead } from './view.js';
 
 const icon = shape => createElement(shape, { 'aria-hidden': true });
 const basename = path => path.slice(path.lastIndexOf('/') + 1);
@@ -50,8 +51,11 @@ export function createEditor({ host, call, ask, notice, attach, insert, visibili
   }
   const add = button('New file', FilePlus, () => draft(), 'New file');
   add.className = 'ed-new';
-  const reload = button('Refresh files', RefreshCw, refresh);
-  const top = node('div', 'ed-top', node('h2', '', 'Local files'), add, choose, reload, button('Hide editor', X, hide));
+  const reload = button('Refresh files', RefreshCw, () => {
+    if (workspace) return el('refresh').click();
+    return refresh();
+  });
+  const top = node('div', 'ed-top', node('h2', '', 'Workspace Files'), add, choose, reload, button('Hide editor', X, hide));
   const welcome = node('div', 'ed-welcome', icon(Folder), node('b', '', 'Open a local folder'),
     node('p', '', 'Read, edit and attach text files from this device.'), button('Open folder', FolderOpen, pick, 'Open folder'));
 
@@ -67,7 +71,23 @@ export function createEditor({ host, call, ask, notice, attach, insert, visibili
   const trail = node('div', 'ed-trail', back, location, count);
   const list = node('div', 'ed-list');
   list.setAttribute('role', 'group');
-  const browser = node('div', 'ed-browser', bar, trail, list);
+  host.setAttribute('aria-label', 'Workspace Files');
+  search.placeholder = 'Search local text';
+  const shared = node('section');
+  shared.id = 'shared-root';
+  const name = node('span', 'clip');
+  name.id = 'shared-name';
+  const toggle = node('button', '', icon(FolderUsers), name, el('file-access'), icon(ChevronRight));
+  toggle.id = 'shared-folder';
+  toggle.setAttribute('aria-controls', 'shared-content');
+  const files = el('files');
+  const content = node('div', '', el('up').parentNode, files, el('drop'));
+  content.id = 'shared-content';
+  files.setAttribute('aria-label', 'Shared files');
+  shared.append(toggle, content);
+  const browser = node('div', 'ed-browser', bar, trail, node('div', 'ed-tree', shared, list));
+  typeahead(list, 'button');
+  typeahead(files, '.file > button:first-child');
 
   const expand = button('Hide file list', PanelTopClose, () => toggleList(browser.hidden));
   const title = node('div', 'ed-title');
@@ -134,6 +154,7 @@ export function createEditor({ host, call, ask, notice, attach, insert, visibili
   async function loadList() {
     if (!project) return;
     const ticket = ++listing;
+    el('shared-root').hidden = !!(folder || query);
     back.hidden = !folder && !query;
     back.title = query ? 'Back to files' : 'Parent folder';
     back.setAttribute('aria-label', back.title);
@@ -144,9 +165,10 @@ export function createEditor({ host, call, ask, notice, attach, insert, visibili
       const entries = await (query ? local('findFiles', query) : local('browse', folder));
       if (ticket !== listing) return;
       if (!query) entries.sort((a, b) => Number(b.directory) - Number(a.directory) || names.compare(a.name, b.name));
+      const total = entries.length + Number(!folder && !el('shared-folder').hidden);
       count.textContent = query ? `${entries.length} ${entries.length === 1 ? 'match' : 'matches'}`
-        : `${entries.length} ${entries.length === 1 ? 'item' : 'items'}`;
-      const empty = query ? 'No matching text found.' : 'This folder is empty.';
+        : `${total} ${total === 1 ? 'item' : 'items'}`;
+      const empty = query ? 'No matching text found.' : 'No local files here.';
       list.replaceChildren(...(entries.length ? entries.map(row) : [node('p', '', empty)]));
       highlight();
     } catch (e) {
@@ -345,7 +367,12 @@ export function createEditor({ host, call, ask, notice, attach, insert, visibili
     list.replaceChildren();
     list.removeAttribute('aria-label');
     count.textContent = location.textContent = location.title = '';
-    add.hidden = choose.hidden = reload.hidden = !project;
+    add.hidden = reload.hidden = !project;
+    choose.hidden = !!workspace || !project;
+    toggle.hidden = content.hidden = true;
+    toggle.setAttribute('aria-expanded', 'false');
+    el('shared-name').textContent = toggle.title = '';
+    files.replaceChildren();
     welcome.hidden = !!project;
     toggleList(!!project);
     describe();
@@ -354,10 +381,10 @@ export function createEditor({ host, call, ask, notice, attach, insert, visibili
 
   text.oninput = path.oninput = () => { opening++; update(); };
   text.onselect = text.onselectionchange = () => { quote.disabled = text.selectionStart === text.selectionEnd; };
-  path.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) text.focus(); };
+  path.onkeydown = event => { if (commitKey(event)) text.focus(); };
   search.oninput = () => { if (!search.value && query) browse(folder); };
   search.onkeydown = event => {
-    if (event.key === 'Enter' && !event.isComposing) runSearch();
+    if (commitKey(event)) runSearch();
     if (event.key === 'ArrowDown') list.querySelector('button')?.focus();
   };
   list.onkeydown = event => {
@@ -378,5 +405,11 @@ export function createEditor({ host, call, ask, notice, attach, insert, visibili
     }
   });
   reset(null);
-  return { show, hide, reset, dirty, open, refresh, draft, get saving() { return saving; } };
+  function showRoot() {
+    host.hidden = false;
+    visibility(true);
+    toggleList(true);
+    return browse('');
+  }
+  return { show, hide, reset, dirty, open, refresh, draft, showRoot, get saving() { return saving; } };
 }

@@ -31,8 +31,8 @@ export default async function MeLayout({
         ]}
       />
       <main className="flex flex-1 flex-col overflow-auto bg-[hsl(var(--fc-bg-primary))] text-[hsl(var(--fc-fg-primary))]">
-        {/* A plain block (not a flex column): centred pages keep their width, and the chat page can fill the height. */}
-        <div className="min-h-0 flex-1">{children}</div>
+        {/* Keep the content's intrinsic minimum height so the footer follows long pages. */}
+        <div className="flex-1">{children}</div>
         <AppFooter />
       </main>
     </div>

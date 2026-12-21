@@ -30,6 +30,7 @@ export default {
         const chat = message?.role === "user" && message.sessionID === sessionID && message.agent === agent &&
           message.model.providerID === id && message.model.modelID === model.id && !["compaction", "summary"].includes(agent);
         options.turn = chat ? "chat" : "background";
+        if (chat) options.agent = agent;
       },
     };
   },

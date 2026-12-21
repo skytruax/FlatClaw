@@ -59,7 +59,7 @@ export async function run(turn, rpc, signal) {
     for (const call of batch) {
       next = call.id;
       const { result } = await dispatch(tools, call, signal);
-      if (terminal) return terminal;
+      if (terminal) return { ...terminal, interrupted: true };
       if (result.type === 'error') throw new Error('The tool could not be completed. Check the activity before trying again.');
       messages.push(Message.tool({ id: call.id, name: call.name, result }));
     }

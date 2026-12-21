@@ -3,7 +3,7 @@ import { z } from "zod";
 import { isDeepStrictEqual } from "node:util";
 import { SYNTHETIC_URL } from "@/lib/settings/inference-config";
 import { levelsFor, reasoningFor } from "./reasoning";
-import { deviceUser, refused, scopedUser, type GatewayUser } from "./access";
+import { gatewayOwner, refused, scopedUser, type GatewayUser } from "./access";
 import { modelRoutes, modelSelection } from "./model-policy";
 import { completionResponse, readJson } from "./completion";
 import { takePlace } from "./places";
@@ -45,7 +45,9 @@ function rateLimit(code: "limit_reached" | "busy", retryAfter = 2) {
   return response;
 }
 
-export async function chatCompletion(req: Request, user: GatewayUser): Promise<Response> {
+type SessionRoutes = Awaited<ReturnType<typeof modelRoutes>>["routes"];
+
+export async function chatCompletion(req: Request, user: GatewayUser, browserRoutes?: SessionRoutes): Promise<Response> {
   let raw: unknown;
   try {
     raw = await readJson(req);
@@ -69,6 +71,9 @@ export async function chatCompletion(req: Request, user: GatewayUser): Promise<R
   if (denied.has(raw.model)) return deny(refused(403, "model_not_allowed", "OpenClaw does not allow this model for your agent."));
   const settings = routes[0];
   if (!settings) return deny(refused(502, "upstream_error", "Your OpenClaw model is unavailable. Ask your administrator."));
+  if (browserRoutes && !browserRoutes.some(route => isDeepStrictEqual(route, settings))) {
+    return deny(refused(409, "access_changed", "The model assignment changed. Refresh this workspace."));
+  }
   const { model } = settings;
   const parsed = chat.safeParse(raw);
   if (!parsed.success) return deny(refused(400, "invalid_request", "Check the messages and chat options."));
@@ -129,7 +134,7 @@ export async function chatCompletion(req: Request, user: GatewayUser): Promise<R
     });
     for (let attempt = 0; ; attempt++) {
       signal.throwIfAborted();
-      const owner = deviceUser(keyId);
+      const owner = gatewayOwner(keyId);
       if (!owner || !isDeepStrictEqual(scopedUser(owner, user.crateId), user)) {
         finish();
         return refused(403, "model_not_allowed", "Access changed. Refresh your workspace and model.");

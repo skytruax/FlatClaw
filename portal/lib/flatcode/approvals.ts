@@ -8,7 +8,7 @@ import {
   makeConfirmationRef, roleAgents, routeFor,
   type ApprovalDecision, type PendingApproval, type ResolvedApproval,
 } from "@/lib/openclaw/approvals";
-import { audit, deviceUser, scopedUser, type GatewayUser } from "./access";
+import { audit, gatewayOwner, scopedUser, type GatewayUser } from "./access";
 import { groupedServices, serviceModeFor } from "./crates";
 
 const approvals = schema.flatcodeApprovals;
@@ -17,7 +17,7 @@ type Identity = Pick<Row, "id" | "userId" | "keyId" | "agentId" | "service" | "t
 const DAY = 86_400_000;
 
 // Keep only the fields needed for review and execution. The authenticated
-// device and the bridge supply the identity, service and raw MCP tool name.
+// client and the bridge supply the identity, service and raw MCP tool name.
 const request = z.record(z.string(), z.unknown());
 const envelopeSchema = z.object({
   status: z.literal(PENDING_STATUS),
@@ -44,7 +44,7 @@ function aad(row: Identity) {
 }
 
 function activeRequester(row: Identity) {
-  const current = deviceUser(row.keyId);
+  const current = gatewayOwner(row.keyId);
   return current?.userId === row.userId && current.agentId === row.agentId && (row.crateId
     ? serviceModeFor(row.userId, row.crateId, row.service) === "write"
     : !groupedServices().has(row.service) && current.access.services.includes(row.service));

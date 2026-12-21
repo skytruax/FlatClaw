@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -8,12 +7,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { json } from 'node:stream/consumers';
 import { test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { promisify } from 'node:util';
 import { deflateSync } from 'node:zlib';
-import { openDesktop } from './window.mjs';
+import { openDesktop, pickFirstFolder } from './window.mjs';
 import { start } from './server.mjs';
+
+const toolCall = (name, args, id = 'request') => ({ role: 'assistant', content: null,
+  tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
 
 function pdfFixture() {
   const text = 'BT /F1 12 Tf 28 50 Td (Shared proposal number 3815) Tj ET';
@@ -29,7 +29,7 @@ function pdfFixture() {
   return `${pdf}xref\n0 6\n0000000000 65535 f \n${offsets.join('')}trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n${pdf.length}\n%%EOF\n`;
 }
 
-test('Linux: local project beside a read-only FlatCrate and personal files in normal chat', {skip:process.platform !== 'linux'}, async t => {
+test('Linux: independent local projects and a read-only shared folder beside editable files', {skip:process.platform !== 'linux'}, async t => {
   assert.match(process.env.XAUTHORITY || '', /xvfb-run\./);
   const parent = await mkdtemp(join(tmpdir(), 'desktop-fixture-'));
   t.after(() => rm(parent, { recursive:true, force:true }));
@@ -52,29 +52,40 @@ test('Linux: local project beside a read-only FlatCrate and personal files in no
   await click('#sign-in');
   await waitFor(() => js($ => $('#space').value === 'personal' && !$('#switch').disabled));
   await navigation();
-  const workspace = async target => {
-    await click(`#projects [value="${target}"]`);
-    await waitFor(() => js(($, target) => $('#space').value === target, target));
+  assert.doesNotMatch(await content('#rail'), /My files/i);
+  await fill('#prompt', 'Stay here on cancel');
+  const team = `#team-projects [value="${id}"]`;
+  await click(team);
+  await click('#join-folder');
+  await pickFirstFolder('Choose a project folder', true);
+  await navigation();
+  assert.equal(await js($ => $('#prompt').value), 'Stay here on cancel');
+  assert(!gateway.scopes.some(s => s.scope === id || s.route.includes(id)));
+  const create = async name => {
+    await fill('#project-name',name);
+    await click('#create-project');
+    await pickFirstFolder('Choose a parent folder');
+    await waitFor(() => js(($, name) => $('#local-name').textContent === name && !$('#desk').inert, name));
     await navigation();
   };
-  await workspace(id);
+  await click(team);
+  await click('#join-new');
+  await create('Drafts');
+  assert.equal(await content('#editor .ed-top h2'), 'Workspace Files');
+  assert.equal(await content('#shared-name'), 'Proposals');
+  assert.match(await content('#shared-folder'), /Read only/);
+  assert.equal(await js($ => $('#prompt').value), '');
+  await click('#shared-folder');
+  await waitFor(() => js($ => !!$('#files [title="Attach estimate.pdf"]')));
   assert.ok(await js($ => $('#drop').hidden && $('#picker').disabled));
   await fill('#prompt','Compare my local notes with the PDF in this workspace');
-  await click('#new-project');
-  await fill('#project-name','Drafts');
-  await click('#create-project');
-  const xdo = async (...args) => (await promisify(execFile)('xdotool', args, {timeout:10000})).stdout.trim();
-  const dialog = await xdo('search','--onlyvisible','--sync','--name','^Choose a parent folder$');
-  await xdo('windowfocus','--sync',dialog,'key','alt+1');
-  await delay(250);
-  await xdo('key','Home','alt+o');
-  await waitFor(() => js($ => !$('#linked-folder').hidden && !$('#desk').inert));
-  assert.equal(await content('#local-name'),'Drafts');
-  assert.match(await js($ => $('#prompt').value),/^Compare/);
   const notes = join(root, 'Drafts', 'bid.txt');
+  await mkdir(join(root, 'Drafts', 'Proposals'));
   await writeFile(notes, 'Local bid 5922');
   await click('#editor button[title="Refresh files"]');
   await waitFor(() => js($ => !!$('.ed-list [data-path="bid.txt"]')));
+  assert.ok(await js($ => $('.ed-tree #shared-root + .ed-list [data-path="Proposals"]') &&
+    getComputedStyle($('#shared-folder')).backgroundColor !== getComputedStyle($('.ed-folder')).backgroundColor));
   await click('.ed-list [data-path="bid.txt"]');
   await waitFor(() => js($ => $('#editor textarea').value === 'Local bid 5922'));
   await fill('#editor textarea','Local bid 5923');
@@ -94,11 +105,12 @@ test('Linux: local project beside a read-only FlatCrate and personal files in no
       await waitFor(() => js(($, title) => $('#review').open && $('#review-title').textContent.toLowerCase().includes(title), name.replaceAll('_',' ')));
       const request = gateway.completions.at(-1);
       assert.ok(request.tools.some(t=>t.function.name === name));
-      assert.ok(!request.tools.some(t=>/edit_file|create_file/.test(t.function.name)));
+      assert.ok(request.tools.some(t=>t.function.name === 'edit_file'));
+      assert.ok(!request.tools.some(t=>t.function.name === 'create_workspace_file'));
       assert.doesNotMatch(JSON.stringify(request.messages), expected);
       await click('#approve');
     }
-    await waitFor(() => js(($, answer) => !$('#prompt').disabled && $('#thread').textContent.includes(answer),answer));
+    await waitFor(() => js(($, answer) => $('#stop').hidden && $('#thread').textContent.includes(answer),answer));
     const last = gateway.completions.at(-1);
     const replies = last.messages.filter(m => m.role === 'tool');
     assert.equal(replies.length, steps.length);
@@ -109,17 +121,342 @@ test('Linux: local project beside a read-only FlatCrate and personal files in no
   await ask([['list_workspace_files','',/estimate\.pdf/],['read_workspace_file','estimate.pdf',/3815/],
     ['list_files','',/bid\.txt/],['read_file','bid.txt',/5923/]],'Compared both files.');
   assert.deepEqual(gateway.downloads,['estimate.pdf']);
-  await workspace('personal');
-  assert.ok(await js($ => $('#linked-folder').hidden && $('#editor').hidden));
-  await fill('#prompt','What is in my personal workspace?');
-  const personal = await ask([['list_workspace_files','',/own\.md/],['read_workspace_file','own.md',/Private team-free/]],'Checked personal notes.');
-  assert.deepEqual(personal.tools.map(t=>t.function.name),['list_workspace_files','read_workspace_file']);
+  assert.ok(await js($ => !$('.save-team:not([hidden])')));
+  await click('#new-project');
+  await create('Private');
+  assert.ok(await js($ => $('#shared-folder').hidden && !$('#editor').hidden && !$('#files').textContent));
+  await writeFile(join(root, 'Private', 'own.md'), 'Only in local files');
+  await fill('#prompt','What is in my local project?');
+  const personal = await ask([['list_files','',/own\.md/],['read_file','own.md',/Only in local files/]],'Checked personal notes.');
+  assert.deepEqual(personal.tools.map(t=>t.function.name),['list_files','read_file','search_files','create_file','edit_file']);
   assert.doesNotMatch(JSON.stringify(personal),/5923|3815|bid\.txt|estimate\.pdf/);
-  await workspace(id);
+  assert.ok(!gateway.requests.some(route => /personal|local:/.test(route)));
+  assert.equal(gateway.scopes.filter(s => s.route.startsWith('/openai/')).at(-1).scope, undefined);
+  await click('#auto-approve');
+  assert.ok(await js($ => !$('#auto-shared') && !$('#auto-shared-create') && !$('#auto-local-write').checked));
+  await click('#auto-local-write');
+  await click('#panel-body .primary');
+  await waitFor(() => js($ => !$('#panel').open));
+  gateway.complete = input => input.messages.at(-1).role === 'user'
+    ? toolCall('create_file', { path:'local.ts', text:'export const x = 1;' })
+    : { role:'assistant', content:'Created local file.' };
+  await fill('#prompt','Create local.ts');
+  await click('#send');
+    await waitFor(() => js($ => $('#stop').hidden && !!$('.ed-list [data-path="local.ts"]')));
+  assert.equal(await readFile(join(root, 'Private', 'local.ts'), 'utf8'), 'export const x = 1;');
+  assert.match(await content('#thread'), /auto-approved.*create file/);
+  await fill('#prompt', 'Private follow-up');
+  await click('#new-project');
+  await create('Other');
+  assert.equal(await js($ => $('#prompt').value), '');
+  assert.doesNotMatch(await content('#thread'), /Checked personal notes/);
+  await click('#projects [title="Private"]');
+  await navigation();
+  assert.match(await content('#auto-approve'), /Off/);
+  assert.match(await content('#thread'), /auto-approved.*create file/);
+  assert.equal(await js($ => $('#prompt').value), 'Private follow-up');
+  await click(team);
+  await navigation();
   assert.equal(await content('#local-name'),'Drafts');
+  assert.match(await content('#thread'), /Compared both files/);
   await click('#unlink-folder');
-  await waitFor(() => js($ => $('#linked-folder').hidden));
+  await click('#popup[open] .primary');
+  await navigation();
+  assert.equal(await js($ => $('#prompt').value), 'Stay here on cancel');
+  assert.ok(await js($ => !!$('#team-projects .join-label') && $('#editor').hidden));
   assert.equal(await readFile(notes,'utf8'),'Local bid 5923');
+});
+
+test('Linux: shared creation, scoped read consent and revocation during review', {skip:process.platform !== 'linux'}, async t => {
+  const { js, waitFor, click, fill, content, navigation, openTeam } = await openDesktop(t);
+  const gateway = await start(t);
+  const id = `crate-${'e'.repeat(32)}`;
+  const team = { id, name: 'Estimates', kind: 'flatcrate', files: 'write' };
+  gateway.session.user.id = '1'.repeat(64);
+  gateway.session.workspaceId = 'personal';
+  gateway.session.config.mcp = {};
+  gateway.policies.set(id, { ...gateway.session, workspaceId: id });
+  gateway.spaces = [gateway.spaces[0], team];
+  const files = new Map([['original.md', 'Original price']]);
+  gateway.projectFiles.set(id, files);
+  await fill('#address', gateway.address);
+  await fill('#key', gateway.key);
+  await click('#sign-in');
+  await waitFor(() => js($ => $('#space').value === 'personal' && !$('#switch').disabled));
+  const selector = `#team-projects [value="${id}"]`;
+  await openTeam(selector);
+  await navigation();
+  assert.match(await content('#file-access'), /Read & write/);
+  assert.match(await content('#auto-approve'), /Off/);
+  await click('#auto-approve');
+  assert.ok(await js($ => !$('#auto-shared').checked && !$('#auto-local').checked && !$('#auto-local-write').checked && !$('#auto-shared-create').checked));
+  await click('#auto-shared');
+  await click('#panel-body .primary');
+  await waitFor(() => js($ => !$('#panel').open && /shared reads/.test($('#auto-approve').textContent)));
+
+  const proposed = '# Revised price\n\nProposed only.';
+  const send = async (name, args, reply) => {
+    gateway.complete = input => input.messages.at(-1).role === 'user'
+      ? toolCall(name, args)
+      : { role:'assistant', content:reply };
+    await fill('#prompt', `${name}: ${args.path}`);
+    await click('#send');
+  };
+  const review = () => waitFor(() => js($ => $('#review').open));
+  const ready = () => waitFor(() => js($ => $('#stop').hidden && !$('#review').open));
+  await send('read_workspace_file', { path:'original.md' }, proposed);
+  await waitFor(() => js($ => $('#stop').hidden && !!$('.save-team:not([hidden])')));
+  assert.deepEqual(gateway.downloads, ['original.md']);
+  assert.match(await content('#thread'), /auto-approved/);
+  await click('.save-team');
+  assert.equal(await content('.reply-content'), proposed);
+  await fill('#reply-name', 'original.md');
+  await click('#panel-body .primary');
+  await waitFor(() => js($ => /already exists/.test($('#panel-body').textContent)));
+  assert.equal(files.get('original.md'), 'Original price');
+  await fill('#reply-name', 'Copy.md');
+  await click('#panel-body .primary');
+  await waitFor(() => js($ => !$('#panel').open && !!$('#files [title="Attach Copy.md"]')));
+  assert.equal(files.get('Copy.md'), proposed);
+
+  await send('list_files', { path:'' });
+  await review();
+  assert.match(await content('#review-details'), /Local project/);
+  await click('#decline');
+  await ready();
+  const save = async path => {
+    await send('create_workspace_file', { path, text:proposed }, 'Shared draft created.');
+    await review();
+    assert.equal(await content('#review-title'), `Save to team: ${path}`);
+    assert.match(await content('#review-details'), /Everyone in Estimates/);
+    assert.equal(await content('#preview pre'), proposed);
+    assert.ok(!files.has(path));
+  };
+  await save('Declined.md');
+  await click('#decline');
+  await ready();
+  assert.ok(!files.has('Declined.md'));
+  await save('Approved.md');
+  await click('#approve');
+  await waitFor(() => js($ => $('#stop').hidden && !!$('#files [title="Attach Approved.md"]')));
+  assert.equal(files.get('Approved.md'), proposed);
+  assert.match(gateway.completions.at(-1).messages.at(-1).content, /Created shared team file: Approved.md/);
+
+  const policy = gateway.policies.get(id);
+  policy.config.mcp.essentials = { type: 'remote', enabled: true, url: '${FLATCODE}/mcp/essentials' };
+  policy.builtInTools = ['create_pdf'];
+  gateway.catalogs.set('essentials', [{ name: 'create_pdf', inputSchema: { type: 'object' } }]);
+  gateway.pdf = Buffer.from(pdfFixture());
+  gateway.etag = '"pdf"';
+  await click('#refresh');
+  await navigation();
+  await click('.save-team');
+  await fill('#reply-format', 'pdf');
+  assert.equal(await js($ => $('#reply-name').value), 'Draft.pdf');
+  await click('#panel-body .primary');
+  await waitFor(() => js($ => !$('#panel').open));
+  assert.equal(files.get('Draft.pdf'), gateway.pdf.toString());
+  assert.deepEqual(gateway.calls.at(-1), { name:'create_pdf', arguments:{ title:'Draft', text:proposed } });
+  await save('Proposal.pdf');
+  await click('#approve');
+  await ready();
+  assert.equal(files.get('Proposal.pdf'), gateway.pdf.toString());
+  assert.ok(!JSON.stringify(gateway.completions).includes(gateway.pdf.toString('base64')));
+  gateway.holdTool = Promise.withResolvers();
+  await save('Revoked.pdf');
+  await click('#approve');
+  await waitFor(() => gateway.calls.at(-1)?.arguments.title === 'Revoked');
+  team.files = 'read';
+  gateway.holdTool.resolve();
+  await ready();
+  assert.ok(!files.has('Revoked.pdf'));
+  team.files = 'write';
+  await click('#refresh');
+  await navigation();
+
+  await click('#auto-approve');
+  assert.ok(await js($ => !$('#auto-lookups')), 'PDF creation alone does not enable automatic lookups');
+  if (await js($ => $('#auto-shared').checked)) await click('#auto-shared');
+  await click('#auto-shared-create');
+  await click('#panel-body .primary');
+  await waitFor(() => js($ => !$('#panel').open && /shared creation/.test($('#auto-approve').textContent)));
+  await send('read_workspace_file', { path:'original.md' });
+  await review();
+  await click('#decline');
+  await ready();
+  assert.deepEqual(gateway.downloads, ['original.md']);
+  await send('create_workspace_file', { path:'Auto.md', text:proposed }, 'Created automatically.');
+  await ready();
+  assert.equal(files.get('Auto.md'), proposed);
+  assert.match(await content('#thread'), /auto-approved.*create workspace file \/ Auto.md/);
+  await send('create_workspace_file', { path:'original.md', text:'Do not overwrite' });
+  await ready();
+  assert.equal(files.get('original.md'), 'Original price');
+  assert.match(await content('#thread'), /Failed \(auto-approved\): create workspace file/);
+
+  gateway.complete = () => {
+    team.files = 'read'; // Revoke between tool advertisement and the automatic upload.
+    return toolCall('create_workspace_file', { path:'Blocked.md', text:proposed });
+  };
+  await fill('#prompt', 'Share Blocked.md');
+  await click('#send');
+  await ready();
+  assert.ok(!files.has('Blocked.md'));
+  assert.match(await content('#auto-approve'), /Off/);
+  assert.match(await content('#file-access'), /Read only/);
+  team.files = 'write';
+  await click('#refresh');
+  await navigation();
+  await click('.save-team:not([hidden])');
+  await fill('#reply-name', 'Stale.md');
+  team.files = 'read';
+  await click('#panel-body .primary');
+  await waitFor(() => js($ => /access changed/.test($('#panel-body').textContent)));
+  assert.ok(!files.has('Stale.md'));
+  await click('#panel [title="Close panel"]');
+  team.files = 'write';
+  await click('#refresh');
+  await navigation();
+  await save('Revoked.md');
+  team.files = 'read'; // Same session validator, different /workspaces permission.
+  await click('#approve');
+  await ready();
+  assert.ok(!files.has('Revoked.md'));
+  await click('#refresh');
+  await waitFor(() => js($ => $('#drop').hidden && !$('.save-team:not([hidden])') && !$('#desk').inert));
+  await click('#quick-chat');
+  await navigation();
+  await openTeam(selector);
+  assert.match(await content('#auto-approve'), /Off/);
+  assert.match(await content('#file-access'), /Read only/);
+});
+
+test('Linux: managed local edit previews, independent consent, sequential replacements and undo', {skip:process.platform !== 'linux'}, async t => {
+  const { js, waitFor, click, fill, content, profile, openTeam, navigation } = await openDesktop(t);
+  const gateway = await start(t);
+  const id = `crate-${'b'.repeat(32)}`;
+  gateway.session.user.id = '1'.repeat(64);
+  gateway.session.workspaceId = 'personal';
+  gateway.session.config.provider.flatclaw.models.other = { name:'Other model', tool_call:true };
+  gateway.spaces = [gateway.spaces[0], { id, name:'Reports', kind:'flatcrate', files:'read' }];
+  gateway.policies.set(id, { ...gateway.session, workspaceId:id });
+  const path = 'total.ts';
+  const shared = new Map([[path, 'Unrelated shared text']]);
+  gateway.projectFiles.set(id, shared);
+  await fill('#address', gateway.address);
+  await fill('#key', gateway.key);
+  await click('#sign-in');
+  await waitFor(() => js($ => $('#space').value === 'personal' && !$('#switch').disabled));
+  await openTeam(`#team-projects [value="${id}"]`);
+  await navigation();
+  const root = join(dirname(profile), 'Fixture', 'Local', await content('#local-name'));
+  const file = join(root, path);
+  const original = 'export function total(a, b) {\n  return a - b;\n}\n';
+  const revised = original.replace('a - b', 'a + b');
+  const read = ['read_file', { path }];
+  const edit = ['edit_file', { path, old_text:'a - b', text:'a + b' }];
+  const run = async (...steps) => {
+    let i = 0;
+    gateway.complete = () => i < steps.length ? toolCall(...steps[i++], `step${i}`) : { role:'assistant', content:'Finished.' };
+    await fill('#prompt', 'Update the calculation');
+    await click('#send');
+  };
+  const review = name => waitFor(() => js(($, text) => $('#review').open && $('#review-title').textContent.includes(text), name));
+  const ready = () => waitFor(() => js($ => $('#stop').hidden && !$('#review').open));
+  const toggle = async (...ids) => {
+    await click('#auto-approve');
+    assert.ok(await js($ => !$('#auto-shared-create')));
+    for (const scope of ids) await click(`#auto-${scope}`);
+    await click('#panel-body .primary');
+    await waitFor(() => js($ => !$('#panel').open));
+  };
+  await run(['create_file', { path, text:original }]);
+  await review('create file');
+  assert.match(await content('#review-details'), /Local project/);
+  assert.equal(await js($ => $('#preview pre').textContent), original);
+  await click('#decline');
+  await ready();
+  assert.deepEqual(await readdir(root), []);
+  await writeFile(file, original);
+  await run(read, edit);
+  await review('read file');
+  await click('#approve');
+  await review('edit file');
+  assert.deepEqual(await js(() => [...document.querySelectorAll('#preview pre')].map(p => p.textContent)), [original, revised]);
+  assert.equal(await readFile(file, 'utf8'), original);
+  await click('#approve');
+  await ready();
+  assert.equal(await readFile(file, 'utf8'), revised);
+  await click('.ed-list [data-path="total.ts"]');
+  await waitFor(() => js(($, text) => $('#editor textarea').value === text, revised));
+  await click('#undo-edit');
+  await click('#popup .primary');
+  await waitFor(() => js(($, text) => $('#undo-edit').hidden && $('#editor textarea').value === text, original));
+
+  await toggle('local-write');
+  await run(read, edit);
+  await review('read file'); // Write consent does not share file contents.
+  assert.ok(await js($ => $('#editor').inert));
+  await click('#approve');
+  await ready();
+  assert.equal(await readFile(file, 'utf8'), revised);
+  assert.match(await content('#thread'), /auto-approved.*local project \/ edit file/);
+  await fill('#editor textarea', 'Unsaved changes');
+  await run();
+  await ready();
+  assert.ok(!gateway.completions.at(-1).tools.some(t => ['create_file','edit_file'].includes(t.function.name)));
+  assert.doesNotMatch(JSON.stringify(gateway.completions.at(-1)), /Unsaved changes/);
+  await click('#undo-edit');
+  assert.match(await content('#banner'), /Save or discard/);
+  assert.equal(await js($ => $('#editor textarea').value), 'Unsaved changes');
+  await fill('#editor textarea', revised);
+  await toggle('local', 'shared');
+  const helper = 'helper.ts';
+  await run(['list_files', {path:''}], ['search_files', {query:'function total'}], read,
+    ['edit_file', { path, old_text:'total', text:'sum' }], ['create_file', { path:helper, text:'export const n = 1;' }],
+    ['edit_file', { path:helper, old_text:'1', text:'2' }], ['edit_file', { path, old_text:'a + b', text:'b + a' }], read);
+  await ready();
+  assert.equal(await readFile(join(root, helper), 'utf8'), 'export const n = 2;');
+  const final = revised.replace('total','sum').replace('a + b','b + a');
+  assert.equal(await readFile(file, 'utf8'), final);
+  assert.equal(await js($ => $('#editor textarea').value), final);
+  assert.equal(gateway.completions.at(-1).messages.at(-1).content, final);
+  assert.equal(shared.get(path), 'Unrelated shared text');
+  assert.doesNotMatch(JSON.stringify(gateway.completions), /Unrelated shared text|\/tmp\/flatcoworker-webkit-|localWrite|editorClean/);
+  await run(['read_workspace_file', {path}], ['edit_file', {path, text:'Invalid cross-scope edit'}]);
+  await ready();
+  assert.equal(await readFile(file, 'utf8'), final, 'A shared read is not a local edit snapshot');
+  await writeFile(file, 'External change');
+  await click('#undo-edit');
+  await click('#popup .primary');
+  await waitFor(() => js($ => /changed or was removed/.test($('#banner').textContent)));
+  assert.equal(await readFile(file, 'utf8'), 'External change');
+
+  gateway.complete = input => toolCall(input.tools[0].function.name, {quote:42});
+  await fill('#prompt','Use the company connection');
+  await click('#send');
+  await review('lookup');
+  await click('#decline');
+  await ready();
+  assert.deepEqual(gateway.calls, []);
+  for (const model of ['other', 'company']) {
+    await click('#choose-model');
+    await waitFor(() => js($ => !!$('#panel[open] .model-choice')));
+    await click(`.model-choice[value="${model}"]`);
+    await waitFor(() => js($ => !$('#panel').open));
+    assert.match(await content('#auto-approve'), /Off/);
+  }
+  await toggle('local');
+  await run(read, ['edit_file', { path, text:'Will be stale' }]);
+  await review('edit file');
+  await writeFile(file, 'More recent change');
+  await click('#approve');
+  await ready();
+  assert.equal(await readFile(file, 'utf8'), 'More recent change');
+  assert.match(await content('#thread'), /Failed: local project \/ edit file/);
+  await click('#quick-chat');
+  await navigation();
+  assert.ok(await js($ => $('#undo-edit').hidden && $('#auto-approve').hidden));
 });
 
 // Give the disposable project a real HEAD without using the developer's Git config or index.
@@ -172,12 +509,7 @@ test('folder picker, offline save, read-only Git review, approved edit, undo and
   await click('#offline');
   await fill('#prompt', 'Outside project');
   await click('#pick-folder');
-  const xdo = async (...args) => (await promisify(execFile)('xdotool', args, {timeout:10000})).stdout.trim();
-  const dialog = await xdo('search', '--onlyvisible', '--sync', '--name', '^Choose a project folder$');
-  assert.match(dialog, /^\d+$/);
-  await xdo('windowfocus', '--sync', dialog, 'key', 'alt+1');
-  await delay(250);
-  await xdo('key', 'Home', 'alt+o');
+  await pickFirstFolder('Choose a project folder');
   await waitFor(() => js($ => !!$('#projects [title="Workspace"][aria-current=true]') || !$('#banner').hidden));
   assert.equal(await content('#projects [aria-current=true]'), 'Workspace', await content('#banner span'));
   assert.equal(await js($ => $('#prompt').value), '');
@@ -190,7 +522,7 @@ test('folder picker, offline save, read-only Git review, approved edit, undo and
   await waitFor(() => js(() => innerWidth <= 800 && innerHeight <= 570));
   await navigation();
   await fill('#prompt', 'Workspace draft');
-  await click('#projects [title="No folder"]');
+  await click('#quick-chat');
   await click('#popup[open] #buttons .outlined');
   await navigation();
   assert.equal(await js($ => $('#editor textarea').value), 'Offline revision');
@@ -204,7 +536,7 @@ test('folder picker, offline save, read-only Git review, approved edit, undo and
   await click('.ed-save');
   await waitFor(() => js($ => $('.ed-actions small').textContent === 'Saved'));
   assert.equal(await readFile(path, 'utf8'), 'Offline revision');
-  await click('#projects [title="No folder"]');
+  await click('#quick-chat');
   await navigation();
   assert.equal(await js($ => $('#prompt').value), 'Outside project');
   assert.doesNotMatch(await content('#history'), /Workspace draft/);
@@ -236,9 +568,8 @@ test('folder picker, offline save, read-only Git review, approved edit, undo and
     const fn = count === 0 ? 'read_file' : 'edit_file';
     const args = {path: 'Notes.md'};
     if (count) args.text = 'Agent revision';
-    const message = count < 2 ? {role:'assistant', content:null, tool_calls:[{
-      id:`step${count}`, type:'function', function:{name:fn, arguments:JSON.stringify(args)},
-    }]} : {role:'assistant', content:'Saved the revision.'};
+    const message = !body.tools.some(t => t.function.name === 'edit_file') ? {role:'assistant', content:'Read only.'}
+      : count < 2 ? toolCall(fn, args, `step${count}`) : {role:'assistant', content:'Saved the revision.'};
     res.writeHead(200, {'content-type':'application/json'}).end(JSON.stringify({choices:[{message}]}));
   });
   server.listen(0, '127.0.0.1');
@@ -268,7 +599,7 @@ test('folder picker, offline save, read-only Git review, approved edit, undo and
   }
   await prepareEdit();
   await click('#approve');
-  await waitFor(() => js($ => !$('#undo-edit').hidden && !$('#prompt').disabled && !!$('#thread .prose')));
+  await waitFor(() => js($ => !$('#undo-edit').hidden && $('#stop').hidden && !!$('#thread .prose')));
   assert.equal(await readFile(path, 'utf8'), 'Agent revision');
   await click('#undo-edit');
   await click('#popup[open] .primary');
@@ -276,11 +607,11 @@ test('folder picker, offline save, read-only Git review, approved edit, undo and
   await prepareEdit();
   await writeFile(path, 'External revision');
   await click('#approve');
-  await waitFor(() => js($ => !$('#prompt').disabled && $('#prompt').value === 'Update my notes'));
+  await waitFor(() => js($ => $('#stop').hidden && $('#prompt').value === 'Update my notes'));
   assert.match(await content('#thread'), /Failed: edit file/);
   assert.equal(await readFile(path, 'utf8'), 'External revision');
   assert.equal(requests.length, 5);
-  await click('#projects [title="No folder"]');
+  await click('#quick-chat');
   await navigation();
   assert.equal(await js($ => $('#prompt').value), 'Outside project');
   assert.equal(await content('#thread'), '');
@@ -290,4 +621,27 @@ test('folder picker, offline save, read-only Git review, approved edit, undo and
   assert.equal(await js($ => $('#prompt').value), 'Update my notes');
   assert.match(await content('#thread'), /Saved the revision/);
   assert.equal(requests.length, 5);
+  await click('#auto-approve');
+  assert.ok(await js($ => !$('#auto-shared') && !$('#auto-local-write').checked));
+  await click('#auto-local-write');
+  await click('#auto-local');
+  await click('#panel-body .primary');
+  await waitFor(() => js($ => !$('#panel').open));
+  for (const mode of ['chat', 'plan', 'agent']) {
+    await fill('#mode', mode);
+    await fill('#prompt', 'Review this file');
+    await click('#send');
+    await waitFor(() => js($ => $('#stop').hidden));
+    if (mode !== 'agent') {
+      assert.deepEqual(requests.at(-1).tools.map(t => t.function.name), ['list_files','read_file','search_files']);
+      assert.equal(await readFile(path, 'utf8'), 'External revision');
+    }
+  }
+  assert.equal(await readFile(path, 'utf8'), 'Agent revision');
+  assert.match(await content('#thread'), /auto-approved.*edit file/);
+  await click('#choose-model');
+  await fill('#panel-body input', 'another');
+  await click('#panel-body .primary');
+  await waitFor(() => js($ => $('#model-title').textContent === 'another'));
+  assert.match(await content('#auto-approve'), /Off/);
 });

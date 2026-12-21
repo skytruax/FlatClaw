@@ -1,6 +1,6 @@
 {
   "name": "portal",
-  "version": "0.4.12",
+  "version": "0.4.13",
   "private": true,
   "scripts": {
     "gen:plugins": "node scripts/gen-service-plugins.mjs",
@@ -13,11 +13,12 @@
     "pretypecheck": "node scripts/gen-service-plugins.mjs",
     "typecheck": "tsc --noEmit",
     "pretest": "node scripts/gen-service-plugins.mjs",
-    "test": "tsx --test lib/openclaw/*.test.ts lib/openclaw/services/*.test.ts lib/openclaw/services/*/*.test.ts lib/gateways/*.test.ts lib/settings/*.test.ts lib/http/*.test.ts lib/crypto/*.test.ts lib/credentials/*.test.ts lib/scheduler/*.test.ts lib/flatcode/*.test.ts",
+    "test": "tsx --test lib/openclaw/*.test.ts lib/openclaw/services/*.test.ts lib/openclaw/services/*/*.test.ts lib/gateways/*.test.ts lib/settings/*.test.ts lib/http/*.test.ts lib/crypto/*.test.ts lib/credentials/*.test.ts lib/scheduler/*.test.ts lib/flatcode/*.test.ts components/chat/*.test.ts",
     "test:gateway": "tsx scripts/gateway-contract-probe.ts --yes"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",
+    "@pydantic/monty": "1.7.0",
     "bcryptjs": "^3.0.3",
     "better-sqlite3": "^12.9.0",
     "drizzle-orm": "^0.45.4",
@@ -25,6 +26,7 @@
     "lucide-react": "^1.14.0",
     "next": "16.5.3",
     "next-auth": "^5.0.0-beta.32",
+    "pdf-lib": "1.17.1",
     "react": "19.2.9",
     "react-dom": "19.2.9",
     "react-markdown": "^10.1.0",

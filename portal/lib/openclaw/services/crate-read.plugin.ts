@@ -8,7 +8,6 @@ import { crateTools, requireReadAssignment } from "./crate-adapters";
 import { verifyCredential } from "./provider-api";
 import { hosted } from "./hosted-tools";
 import { figmaTools } from "./figma-tools";
-import { canvasStatus, canvasTools, disconnectCanvas } from "./figma-canvas";
 
 const providers = [
   {
@@ -16,7 +15,7 @@ const providers = [
     name: "apiKey", field: "API key", help: "Use your personal key from Fireflies Integrations > Fireflies API.",
   },
   {
-    service: "figma", label: "Figma", description: "Work with design files, comments, developer resources and variables. Pair Canvas separately for live editing.",
+    service: "figma", label: "Figma", description: "Work with design files, comments, developer resources and variables.",
     name: "accessToken", field: "Personal access token",
     help: "In Figma Settings > Security, create a token with current_user:read, file_content:read and file_comments:read.",
   },
@@ -63,13 +62,3 @@ for (const { service, label, name, field, help, description } of providers) {
     },
   });
 }
-
-registerManagedMcpService({
-  service: "figma_canvas", label: "Figma Canvas", description: "Pair the open Figma document from My FlatCrates.",
-  prefix: "figma-canvas-", capabilityScope: "figma_canvas.token", crateOnly: true,
-  auth: { kind: "form", fields: [] },
-  toolGroups: [false, true].map(write => ({ id: write ? "write" : "read", label: write ? "Edit" : "Inspect",
-    description: "Only the paired Figma document", tools: canvasTools.filter(t => t.write === write).map(t => t.tool.name) })),
-  readStatus: async (userId, crateId) => canvasStatus(userId, crateId),
-  deleteCredential: async userId => { disconnectCanvas(userId); },
-});

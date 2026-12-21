@@ -174,7 +174,7 @@ fn selected(folder: &Folder) -> Checked<(Rc<Node>, Rc<Node>, Value)> {
 }
 
 pub fn available(folder: &Folder) -> bool {
-    selected(folder).is_ok()
+    selected(folder).is_ok() && git_program().is_ok()
 }
 
 #[cfg(unix)]
@@ -446,9 +446,15 @@ fn branch(head: &str) -> Checked<&str> {
     Ok(name)
 }
 
-// Never forward repository config. Only reconstruct the two settings needed for
-// reading objects and matching ignored names, from fixed values.
-fn settings(text: &str) -> Checked<(bool, bool)> {
+// Never forward repository config. Only use fixed, validated settings.
+#[derive(Default)]
+struct Settings {
+    sha256: bool,
+    ignore_case: bool,
+    autocrlf: bool,
+}
+
+fn settings(text: &str) -> Checked<Settings> {
     let text = text.to_ascii_lowercase();
     if text
         .split('[')
@@ -468,7 +474,7 @@ fn settings(text: &str) -> Checked<(bool, bool)> {
     {
         return Err(UNSAFE);
     }
-    let (mut sha256, mut ignore_case) = (false, false);
+    let mut settings = Settings::default();
     let mut section = "";
     for line in text.trim_start_matches('\u{feff}').lines() {
         let line = line.trim();
@@ -485,23 +491,26 @@ fn settings(text: &str) -> Checked<(bool, bool)> {
             .trim_matches('"');
         match (section, key.trim()) {
             ("extensions", "objectformat") => {
-                sha256 = match value {
+                settings.sha256 = match value {
                     "sha256" => true,
                     "sha1" => false,
                     _ => return Err(UNSAFE),
                 }
             }
             ("core", "ignorecase") => {
-                ignore_case = match value {
+                settings.ignore_case = match value {
                     "true" | "yes" | "on" | "1" => true,
                     "false" | "no" | "off" | "0" | "" => false,
                     _ => return Err(UNSAFE),
                 }
             }
+            ("core", "autocrlf") => {
+                settings.autocrlf = matches!(value, "true" | "yes" | "on" | "1" | "input");
+            }
             _ => {}
         }
     }
-    Ok((sha256, ignore_case))
+    Ok(settings)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -624,9 +633,15 @@ fn audit(
 }
 
 #[cfg(unix)]
-const GIT: &str = "/usr/bin/git";
+fn git_program() -> io::Result<PathBuf> {
+    let path = PathBuf::from("/usr/bin/git");
+    if !path.metadata()?.is_file() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    Ok(path)
+}
 #[cfg(windows)]
-const GIT: &str = r"C:\Program Files\Git\mingw64\bin\git.exe";
+use crate::windows_paths::git as git_program;
 
 enum Query {
     Head,
@@ -644,6 +659,7 @@ struct Git {
     remaining: usize,
     until: Instant,
     hex_len: usize,
+    autocrlf: bool,
 }
 
 impl Git {
@@ -663,7 +679,11 @@ impl Git {
             .map(|node| node.text())
             .transpose()?
             .unwrap_or_default();
-        let (sha256, ignore_case) = settings(&config)?;
+        let Settings {
+            sha256,
+            ignore_case,
+            autocrlf,
+        } = settings(&config)?;
         let hex_len = if sha256 { 64 } else { 40 };
         if oid(head) && head.len() != hex_len {
             return Err(UNSAFE);
@@ -699,6 +719,7 @@ impl Git {
             remaining: 128 * MIB,
             until,
             hex_len,
+            autocrlf,
         };
         if let Some(reference) = head.strip_prefix("ref: ") {
             if let Some(node) = git.source.get(reference)? {
@@ -741,7 +762,7 @@ impl Git {
         stdin.write_all(input)?;
         stdin.rewind()?;
         let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
-        let mut cmd = Command::new(GIT);
+        let mut cmd = Command::new(git_program().map_err(|_| NO_GIT)?);
         cmd.current_dir(self.view.path())
             .env_clear()
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -776,7 +797,7 @@ impl Git {
         {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000)
-                .env("SystemRoot", std::env::var_os("SystemRoot").ok_or(UNSAFE)?);
+                .env("SystemRoot", crate::windows_paths::system_root()?);
         }
         match query {
             Query::Head => cmd.args(["rev-parse", "--verify", "--quiet", "HEAD"]),
@@ -1170,6 +1191,19 @@ fn candidates(
     Ok(paths)
 }
 
+// Ignore only a uniform checkout conversion. Never normalize editor or disk bytes,
+// mixed endings, or a blob that already contained carriage returns.
+fn checkout_text(text: &str, autocrlf: bool) -> Option<String> {
+    if !autocrlf || !text.contains("\r\n") {
+        return None;
+    }
+    let lf = text.replace("\r\n", "\n");
+    if lf.contains('\r') || text.matches('\n').count() != text.matches("\r\n").count() {
+        return None;
+    }
+    Some(lf)
+}
+
 fn unified(path: &str, before: Option<&str>, after: Option<&str>) -> Checked<String> {
     if before == after {
         return Ok(String::new());
@@ -1335,7 +1369,15 @@ fn compare(folder: &Folder, file: Option<&str>) -> Checked<Value> {
             } else {
                 None
             };
-            diff = Some(unified(&path, before.as_deref(), text.as_deref())?);
+            let lf = match (&before, &text) {
+                (Some(old), Some(new)) if !old.contains('\r') => checkout_text(new, git.autocrlf),
+                _ => None,
+            };
+            diff = Some(unified(
+                &path,
+                before.as_deref(),
+                lf.as_deref().or(text.as_deref()),
+            )?);
             let current = root.document(&path)?;
             if pinned.as_ref().map(|n| &n.info) != current.as_ref().map(|n| &n.info) {
                 return Err(UNSAFE);
@@ -1346,7 +1388,10 @@ fn compare(folder: &Folder, file: Option<&str>) -> Checked<Value> {
             (None, Some(_)) => "A",
             (Some(_), None) => "D",
             (Some(id), Some(text)) => {
-                if object_id("blob", text.as_bytes(), git.hex_len) == id {
+                if object_id("blob", text.as_bytes(), git.hex_len) == id
+                    || checkout_text(&text, git.autocrlf)
+                        .is_some_and(|lf| object_id("blob", lf.as_bytes(), git.hex_len) == id)
+                {
                     continue;
                 }
                 "M"
@@ -1469,9 +1514,32 @@ mod tests {
     }
 
     #[test]
+    fn checkout_crlf_is_only_ignored_for_an_explicit_conversion() {
+        assert_eq!(checkout_text("a\r\nb", true).as_deref(), Some("a\nb"));
+        assert!(checkout_text("a\r\nb\n", true).is_none());
+        assert!(checkout_text("a\r\nb\r", true).is_none());
+        assert!(checkout_text("a\r\nb\r\n", false).is_none());
+        if git_program().is_err() {
+            return;
+        }
+        let (_temp, folder) = fixture();
+        let old = object(&folder, "blob", b"one\ntwo\n");
+        head(&folder, &[("100644 note.txt", old)]);
+        put(&folder, "note.txt", "one\r\ntwo\r\n");
+        assert_eq!(review(&folder, None).unwrap()["files"][0]["status"], "M");
+        put(&folder, ".git/config", "[core]\nautoCRLF = true\n");
+        assert_eq!(review(&folder, None).unwrap()["files"], json!([]));
+        assert_eq!(review(&folder, Some("note.txt")).unwrap(), "");
+        put(&folder, "note.txt", "one\r\nthree\r\n");
+        let diff = review(&folder, Some("note.txt")).unwrap();
+        assert!(diff.as_str().unwrap().contains(" one\n-two\n+three\n"));
+        assert_eq!(folder.read("note.txt").unwrap()["text"], "one\r\nthree\r\n");
+    }
+
+    #[test]
     fn compares_head_to_current_text_and_obeys_ignore_rules() {
         let (_temp, folder) = fixture();
-        assert!(available(&folder));
+        assert_eq!(available(&folder), git_program().is_ok());
         let old = object(&folder, "blob", b"before\n");
         let id = head(
             &folder,
@@ -1500,7 +1568,7 @@ mod tests {
             ".git/config",
             "[filter \"custom\"]\nrequired = true\n[core]\nfsmonitor = unavailable\n",
         );
-        if !Path::new(GIT).is_file() {
+        if git_program().is_err() {
             assert_eq!(review(&folder, None).unwrap_err(), NO_GIT.0);
             return;
         }
@@ -1525,7 +1593,7 @@ mod tests {
 
     #[test]
     fn unborn_branch_keeps_staged_additions_even_if_ignored() {
-        if !Path::new(GIT).is_file() {
+        if git_program().is_err() {
             return;
         }
         let (_temp, folder) = fixture();
@@ -1555,7 +1623,7 @@ mod tests {
 
     #[test]
     fn omitted_entries_are_not_deletions() {
-        if !Path::new(GIT).is_file() {
+        if git_program().is_err() {
             return;
         }
         let (_temp, folder) = fixture();

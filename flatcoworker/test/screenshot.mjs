@@ -11,7 +11,7 @@ import { openDesktop } from './window.mjs';
 test('capture a synthetic Gateway tour for local review', async t => {
   assert.match(process.env.XAUTHORITY || '', /xvfb-run\./, 'Use npm run test:screenshots for a private display');
   const output = join(import.meta.dirname, '../out/screenshots');
-  const { js, click, fill, waitFor, navigation, resize } = await openDesktop(t, { scale: 2 });
+  const { js, click, fill, waitFor, navigation, resize, openTeam } = await openDesktop(t, { scale: 2 });
   const gateway = await start(t);
   await mkdir(output, { recursive: true });
   await resize(1080, 760);
@@ -72,7 +72,7 @@ test('capture a synthetic Gateway tour for local review', async t => {
   await waitFor(() => js($ => $('#space').value === 'personal' && !$('#switch').disabled));
   await navigation();
   await capture('teams');
-  await click('.team-shortcuts button');
+  await openTeam('.team-shortcuts button');
   await navigation();
   await waitFor(() => js($ => !!$('#files [title="Attach Bid B.csv"]')));
   await click('#files [title="Attach Bid A.csv"]');
@@ -88,7 +88,7 @@ test('capture a synthetic Gateway tour for local review', async t => {
   await waitFor(() => js($ => !!$('#review[open] #preview pre')));
   await capture('approval');
   await click('#decline');
-  await waitFor(() => js($ => !$('#review').open && !$('#prompt').disabled));
+  await waitFor(() => js($ => !$('#review').open && $('#stop').hidden));
   assert.deepEqual(gateway.calls, []);
   assert.deepEqual(gateway.downloads, ['Bid A.csv', 'Bid B.csv']);
 });

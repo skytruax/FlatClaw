@@ -1,18 +1,22 @@
-import { answer, busy, chips, connectionInfo, el, node, question, showFiles, showSession, showSpaces } from './view.js';
+import { answer, busy, chips, connectionDetails, el, node, question, showFiles, showSession, showSpaces, isTeam, commitKey } from './view.js';
 import { workbench } from './workbench.js';
+import { messageQueue } from './queue.js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
 const selected = new Map();
+const queue = messageQueue(nextMessage, () => desk.renderSessions());
 let session, space, spaces = [], folder = '', files = [];
 let generation = 0, listing = 0, sending = false, uploading = false, stopping = false;
-let streaming, active;
+let streaming, active, sharedWrite, localWrite;
 
 async function call(action, ...args) {
   try {
     if (action === 'upload') {
-      const [space, path, bytes] = args;
-      return await invoke('upload', bytes, { headers: { 'x-space': space, 'x-connection': session.connection, 'x-file': encodeURIComponent(path) } });
+      const [space, path, bytes, renderPdf] = args;
+      const headers = { 'x-space': space, 'x-connection': session.connection, 'x-file': encodeURIComponent(path), 'x-bytes': String(bytes.byteLength) };
+      if (renderPdf) headers['x-render-pdf'] = '1';
+      return await invoke('upload', bytes, { headers });
     }
     return await invoke('workspace', { action, args, connection: session?.connection ?? null });
   } catch (error) {
@@ -26,6 +30,14 @@ function notice(text, updateKey = false) {
   el('edit-key').hidden = !updateKey;
   el('banner').hidden = !text;
 }
+
+// Delegation also covers restored replies and the copy in Reading view.
+document.addEventListener('click', event => {
+  const link = event.target.closest?.('.prose a[href]');
+  if (!link) return;
+  event.preventDefault();
+  if (event.isTrusted) void call('openLink', link.href).catch(error => notice(error.message));
+});
 
 const theme = el('theme');
 async function appearance(value) {
@@ -45,6 +57,24 @@ async function appearance(value) {
 theme.onchange = () => appearance(theme.value);
 el('setup-theme').onchange = () => appearance(el('setup-theme').value);
 void appearance();
+
+const display = el('chat-display');
+for (const id of ['show-tools', 'show-summaries']) {
+  const toggle = el(id);
+  const key = `flatcoworker:${id}`;
+  try {
+    const setting = localStorage.getItem(key);
+    if (setting !== null) toggle.checked = setting === 'true';
+  } catch { notice('Chat preferences will only apply until you close this window.'); }
+  document.documentElement.classList.toggle(id, toggle.checked);
+  toggle.onchange = () => {
+    document.documentElement.classList.toggle(id, toggle.checked);
+    try { localStorage.setItem(key, String(toggle.checked)); }
+    catch { notice('Could not save this preference. It applies to this window only.'); }
+  };
+}
+document.addEventListener('pointerdown', event => { if (!display.contains(event.target)) display.open = false; });
+display.onkeydown = event => { if (event.key === 'Escape') display.open = false; };
 
 const popup = el('popup');
 function ask(title, details, action) {
@@ -66,6 +96,7 @@ popup.querySelector('button').onclick = () => popup.close('cancel');
 el('banner').querySelector('[data-icon="close"]').onclick = () => notice('');
 
 function resetChat() {
+  queue.restore();
   selected.clear();
   el('thread').replaceChildren();
   el('undo-edit').hidden = true;
@@ -78,21 +109,42 @@ function resetChat() {
 }
 
 const desk = workbench({
-  call, ask, notice, reset: resetChat,
+  call, ask, notice, reset: resetChat, refreshSpaces,
+  async saveReply(id, name, text) {
+    const target = space;
+    if (target?.files !== 'write' || target.id !== id || session?.space !== id) throw new Error('Refresh your team access.');
+    await call('upload', id, name, new TextEncoder().encode(text), /\.pdf$/i.test(name));
+    if (space !== target) return;
+    notice(`Saved ${name} in the ${target.name} shared folder.`);
+    if (sharedOpen()) await list('');
+  },
+  closeSpace(id) {
+    spaces = spaces.filter(p => p.id !== id);
+    desk.removeSpaces([id]);
+    space = null;
+    listing++;
+    files = [];
+    folder = '';
+    el('files').replaceChildren();
+    showSpaces(spaces, space);
+  },
   connection: () => session,
   update: value => { session = value; },
   key: () => configure(session.provider, true),
   locked: () => sending || uploading,
-  snapshot: () => ({ text: el('prompt').value, files: [...selected.values()] }),
+  snapshot: () => ({ text: el('prompt').value, files: [...selected.values()], queue: queue.items }),
   restore(draft) {
+    queue.restore(draft?.queue);
     el('prompt').value = draft?.text || '';
     for (const file of draft?.files || []) selected.set(file.path, file);
     draw();
   },
   activateSpace(next) {
     space = next;
+    listing++;
+    files = [];
+    folder = '';
     showSpaces(spaces, space);
-    void list('');
   },
   attach({ name, text }) {
     if (session && !session.direct) return;
@@ -171,7 +223,23 @@ const listening = listen('coworker:change', ({payload: data}) => {
     showSpaces(spaces, space);
     return;
   }
-  if (session.direct || data.reviewed || (sending && space && (data.review || data.step))) desk.event(data);
+  if (session.direct || data.reviewed || (sending && space && (data.review || data.step || data.undoFile))) desk.event(data);
+  if (sending && streaming && data.summary && el('show-summaries').checked) {
+    const summary = node('details', 'reason-summary');
+    summary.append(node('summary', '', 'Reasoning summary'), node('p', '', data.summary));
+    streaming.before(summary);
+  }
+  if (sending && data.step?.outcome === 'Completed') {
+    if (data.step.name === 'create_workspace_file') sharedWrite = data.step.target;
+    if (['create_file', 'edit_file'].includes(data.step.name)) localWrite = true;
+  }
+  if (data.fileAccessChanged && data.connection === session.connection && data.project === space?.id) {
+    queue.pause();
+    space.files = data.files;
+    session.fileConsent = null;
+    showSpaces(spaces, space);
+    desk.applyPolicy(session);
+  }
   if (data.chunk && streaming) {
     const messages = el('messages');
     const follow = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 80;
@@ -184,6 +252,7 @@ const listening = listen('coworker:change', ({payload: data}) => {
   }
   if (data.session) {
     if (session.direct || data.session.connection !== session.connection || data.session.space !== space?.id) return;
+    queue.pause();
     if (el('panel').classList.contains('model-panel')) el('panel').close();
     desk.applyPolicy(data.session);
   } else if (data.notice) notice(data.notice);
@@ -314,9 +383,12 @@ el('connections').onclick = async () => {
   if (!session || session.direct || sending || desk.navigating) return;
   // Only use the origin validated by the native Gateway client. Keep Portal in
   // the user's browser; the desktop never opens a provider login or passes a key.
-  const setup = new URL('/me/flatcrates', session.address).href;
+  const setup = new URL('/me/flatcrates#connections', session.address).href;
   const closed = ask(space ? `Connections for ${space.name}` : 'Company connections',
-    `${connectionInfo(session)}\n\nIf a service is missing or needs authorization, connect it in Portal, then refresh your projects here. You do not need a new device key.\n\n${setup}\n\nReview pending actions at ${session.address}/me/approvals.`);
+    `If a service is missing or needs authorization, connect it in Portal, then refresh here.\n${setup}`);
+  el('details').prepend(connectionDetails(session));
+  const reload = node('button', 'outlined', 'Refresh');
+  reload.onclick = () => popup.close('refresh');
   const copy = node('button', 'primary', 'Copy setup link');
   copy.id = 'copy-setup';
   copy.onclick = async () => {
@@ -327,14 +399,20 @@ el('connections').onclick = async () => {
       copy.textContent = 'Select the link above to copy';
     }
   };
-  el('buttons').append(copy);
+  el('buttons').append(reload, copy);
   await closed;
+  reload.remove();
   copy.remove();
   if (!popup.open) el('details').replaceChildren();
+  if (popup.returnValue === 'refresh') {
+    const current = generation;
+    await refresh();
+    if (current === generation && !popup.open) el('connections').click();
+  }
 };
 
 function draw() {
-  if (session && !session.direct) showFiles(folder, files, selected, choose, save);
+  if (session && !session.direct && sharedOpen()) showFiles(folder, files, selected, choose, save);
   el('attached').replaceChildren(...chips([...selected.values()], choose));
 }
 
@@ -343,7 +421,6 @@ const pdf = file => /\.pdf$/i.test(file.name);
 function choose(file) {
   if (session && !session.direct && (!space || file.space !== space.id || file.connection !== session.connection)) return;
   if (file.directory) return list(file.path);
-  if (sending) return;
   if (selected.has(file.path)) selected.delete(file.path);
   else {
     const image = /\.(png|webp|jpe?g|gif)$/i.test(file.name);
@@ -369,7 +446,7 @@ async function save(file) {
 }
 
 async function list(path) {
-  if (!space) return;
+  if (!sharedOpen()) return;
   const target = space.id;
   const ticket = ++listing;
   files = [];
@@ -392,7 +469,7 @@ function refresh() {
   return desk.navigate(refreshSpaces);
 }
 
-async function refreshSpaces() {
+async function refreshSpaces(target) {
   const current = generation, previous = space;
   listing++;
   try {
@@ -400,9 +477,10 @@ async function refreshSpaces() {
     if (current !== generation) return;
     const names = new Map();
     spaces = result.map(item => {
-      const count = (names.get(item.name) || 0) + 1;
-      names.set(item.name, count);
-      return count > 1 ? { ...item, name: `${item.name} (${count})` } : item;
+      const group = `${isTeam(item) ? 'team' : item.kind}:${item.name}`;
+      const count = (names.get(group) || 0) + 1;
+      names.set(group, count);
+      return count > 1 ? { ...item, originalName: item.name, name: `${item.name} (${count})` } : item;
     });
     if (space && !spaces.some(item => item.id === space.id)) {
       desk.removeSpaces([space.id]);
@@ -412,13 +490,14 @@ async function refreshSpaces() {
       notice('This workspace is no longer assigned. Choose another project.');
     }
     // Never load a team's files or policy simply because it was listed first.
-    const active = spaces.find(item => item.id === space?.id)
+    const active = spaces.find(item => item.id === target) || spaces.find(item => item.id === space?.id)
       || (previous?.kind === 'flatcrate' ? null : spaces.find(s => s.id === 'personal'));
     await desk.spaces(spaces, active);
     if (current !== generation) return;
     if (active && active.id === previous?.id && space?.id === active.id) {
       space = active;
-      void list(folder);
+      void desk.refreshEditor();
+      if (sharedOpen()) void list(folder);
     }
     showSpaces(spaces, space);
     if (!space) el('files').textContent = spaces.length ? 'Choose an assigned project.' : 'No workspaces assigned.';
@@ -428,9 +507,23 @@ async function refreshSpaces() {
 }
 
 el('new').onclick = () => desk.newSession().catch(e => notice(e.message));
-el('toggle').onclick = () => desk.showSidebar(el('sidebar').hidden);
+el('toggle').onclick = () => desk.showSidebar(el('editor').hidden);
 el('refresh').onclick = () => refresh();
 el('up').onclick = () => list(folder.split('/').slice(0, -1).join('/'));
+function sharedOpen() {
+  return isTeam(space) && !el('shared-content').hidden;
+}
+el('shared-folder').onclick = () => {
+  if (!isTeam(space) || uploading || desk.navigating) return;
+  const open = !sharedOpen();
+  el('shared-folder').setAttribute('aria-expanded', String(open));
+  el('shared-content').hidden = !open;
+  if (open) return list('');
+  listing++;
+  files = [];
+  folder = '';
+  el('files').replaceChildren();
+};
 el('space').onchange = async () => {
   const target = el('space').value;
   el('space').value = space?.id ?? '';
@@ -439,15 +532,17 @@ el('space').onchange = async () => {
 };
 el('attach').onclick = () => {
   if (!session || session.direct) return el('picker').click();
-  desk.showSidebar(true);
-  notice('Select workspace files on the left: TXT, CSV, TSV, JSON, MD, PDFs (16 MiB total, text only) or pictures on supported models.');
-  el('files').querySelector('button')?.focus();
+  void desk.showRoot();
+  if (isTeam(space) && !sharedOpen()) el('shared-folder').click();
+  notice(isTeam(space) ? 'Select a shared file to attach, or open a local file and choose Quote selection.'
+    : 'Open a file and choose Quote selection, or ask a model marked Tools to read it.');
 };
 
-const canUpload = () => space && space.id === session?.space && space.files !== 'read';
+const canUpload = () => sharedOpen() && space.id === session?.space && space.files !== 'read';
+const dropTarget = event => event.target?.closest?.('#shared-root');
 
 async function upload(batch) {
-  if (!batch.length || popup.open || uploading || sending || desk.navigating) return;
+  if (!batch.length || popup.open || uploading || (sending && !session?.direct) || desk.navigating) return;
   if (!session || session.direct) {
     for (const file of batch) {
       if (selected.has(file.name)) return notice('That file name is already attached. Remove it or rename the other file.');
@@ -487,30 +582,36 @@ el('drop').onclick = () => { if (canUpload() && !uploading && !sending && !desk.
 el('picker').onchange = event => { void upload([...event.target.files]); event.target.value = ''; };
 window.ondragover = event => {
   event.preventDefault();
-  if (session && !session.direct && (!canUpload() || event.target?.closest?.('#editor'))) {
+  if (session && !session.direct && (!canUpload() || !dropTarget(event))) {
     el('desk').classList.remove('dragging');
     event.dataTransfer.dropEffect = 'none';
     return;
   }
-  if (!event.dataTransfer.types.includes('Files') || uploading || sending || desk.navigating) return;
-  desk.showSidebar(true);
+  if (!event.dataTransfer.types.includes('Files') || uploading || (sending && !session?.direct) || desk.navigating) return;
   el('desk').classList.add('dragging');
 };
 window.ondragleave = event => { if (!event.relatedTarget) el('desk').classList.remove('dragging'); };
 window.ondrop = event => {
   event.preventDefault();
   el('desk').classList.remove('dragging');
-  if (session && !session.direct && event.target?.closest?.('#editor')) return;
+  if (session && !session.direct && !dropTarget(event)) return;
   void upload([...event.dataTransfer.files]);
 };
 
 function scroll() { el('messages').scrollTop = el('messages').scrollHeight; }
 el('prompt').onkeydown = event => {
-  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+  if (!commitKey(event) || event.shiftKey) return;
   event.preventDefault();
   el('composer').requestSubmit();
 };
-el('composer').onsubmit = async event => {
+el('stop').onclick = () => {
+  if (!sending || stopping) return;
+  stopping = true;
+  queue.pause();
+  active?.abort();
+  void call('stop').catch(e => notice(e.message));
+};
+el('composer').onsubmit = event => {
   event.preventDefault();
   if (desk.navigating || uploading) return;
   if (desk.unavailable) return notice('Reopen the original folder before sending.');
@@ -518,31 +619,56 @@ el('composer').onsubmit = async event => {
     if (!el('switch').disabled) configure();
     return;
   }
-  if (sending) { stopping = true; active?.abort(); return call('stop'); }
   if (!session.direct && (!space || space.id !== session.space)) return notice('Choose an assigned project first.');
   if (!session.model) return el('choose-model').click();
   const text = el('prompt').value.trim();
   if (!text) return el('prompt').focus();
-  const current = generation;
   const attachments = [...selected.values()];
   if (!session.direct && attachments.some(file => file.space !== space.id || file.connection !== session.connection)) {
     return notice('Choose files from this project only.');
   }
-  const input = { space: space?.id, sessionId: desk.sessionId, model: session.model, text, paths: attachments.map(f => f.path) };
+  if (sending && queue.items.length >= 10) return notice('Up to 10 messages can wait in this chat. Your draft is still here.');
+  selected.clear();
+  el('prompt').value = '';
+  draw();
+  const item = { text, files: attachments };
+  if (!sending) return send(item);
+  queue.add(item);
+  desk.renderSessions();
+  el('prompt').focus();
+};
+
+function nextMessage() {
+  if (sending || !queue.ready) return;
+  if (!session?.model || desk.navigating || desk.unavailable || uploading || document.querySelector('dialog[open]') ||
+      (!session.direct && (!space || space.id !== session.space || queue.items[0].files.some(f => f.space !== space.id || f.connection !== session.connection)))) {
+    queue.pause();
+    return notice('Check this project and model before resuming the queue.');
+  }
+  void send(queue.take());
+}
+
+async function send(item) {
+  const { text, files: attachments } = item;
+  const current = generation;
+  const input = { space: space?.id, project: desk.projectId, editorClean: !desk.dirty,
+    automaticReads: desk.automaticReads, showSummary: el('show-summaries').checked,
+    sessionId: desk.sessionId, model: session.model, text, paths: attachments.map(f => f.path) };
   if (!session.direct) {
     input.source = session.models.find(m => m.id === session.model)?.source;
     input.reasoningEffort = desk.reasoningEffort;
   }
   if (!el('thread').childElementCount) el('title').textContent = text.split('\n')[0].slice(0, 80);
   sending = true;
+  sharedWrite = null;
+  localWrite = false;
   const controller = active = new AbortController();
-  let turn;
+  let turn, completed = false;
   stopping = false;
   busy(true);
-  selected.clear();
-  el('prompt').value = '';
-  draw();
-  notice('');
+  el('prompt').focus();
+  notice(!input.editorClean && (!session.direct || el('mode').value === 'agent')
+    ? 'Local files are read only for this request. Save or discard your unsaved edits to allow changes.' : '');
   const submitted = question(text, attachments);
   const pending = node('p', 'pending', 'Working on your request...');
   streaming = pending;
@@ -579,6 +705,7 @@ el('composer').onsubmit = async event => {
     const time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     const actions = answer(result.text, `${time} / ${input.model}`);
     await desk.replied(actions, result).catch(e => notice(e.message));
+    completed = !result.interrupted && !!result.sessionId && result.sessionId === desk.sessionId;
     el('thread').lastElementChild?.scrollIntoView({ block: 'nearest' });
   } catch (e) {
     if (current !== generation || input.space !== space?.id) return;
@@ -587,24 +714,35 @@ el('composer').onsubmit = async event => {
     el('empty').hidden = !!el('thread').childElementCount;
     if (!el('empty').hidden) el('title').textContent = 'New chat';
     notice(stopping ? 'Stopped. Check any actions you approved before trying again.' : e.message, e.updateKey);
-    el('prompt').value = text;
-    for (const file of attachments) selected.set(file.path, file);
+    if (el('prompt').value || selected.size || queue.items.length) queue.add(item, true);
+    else {
+      el('prompt').value = text;
+      for (const file of attachments) selected.set(file.path, file);
+    }
     draw();
     desk.renderSessions();
     scroll();
   } finally {
     if (turn) await call('abort', turn.id).catch(error => notice(error.message));
+    // Search results and open documents must reflect even partial or stopped turns.
+    if (current === generation && localWrite) await desk.refreshEditor().catch(e => { completed = false; notice(e.message); });
     if (current === generation) {
+      el('thread').querySelector('.activity.running')?.remove();
       active = null;
       streaming = null;
       sending = false;
       busy(false);
-      el('prompt').focus();
+      // Listing files during the native turn is forbidden, even after the upload succeeds.
+      if (sharedWrite && sharedOpen()) void list(sharedWrite.split('/').slice(0, -1).join('/'));
+      if (!completed || stopping || input.space !== space?.id || input.model !== session?.model) queue.pause();
+      if (!el('queue').contains(document.activeElement)) el('prompt').focus();
+      nextMessage();
     }
   }
-};
+}
 
 pick('flatclaw');
 listening.then(async () => {
+  await call('listening');
   await login(true);
 }).catch(error => notice(`Could not initialize desktop: ${error}`));

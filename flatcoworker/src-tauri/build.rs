@@ -7,14 +7,17 @@ fn main() {
     const PIN: &str = "../../flatcode/upstream.json";
     const MANIFEST: &str = "../out/native/core.json";
     const ENGINE: &str = "../out/native/engine.js";
+    const UI: &str = "../out/native/ui.js";
     const REBUILD: &str = "Run npm run build:ui in flatcoworker to rebuild the shared engine";
-    for file in [PIN, MANIFEST, ENGINE] {
+    for file in [PIN, MANIFEST, ENGINE, UI] {
         println!("cargo:rerun-if-changed={file}");
     }
     let load =
         |path| serde_json::from_slice::<Value>(&fs::read(path).expect(REBUILD)).expect(REBUILD);
     let pin = load(PIN);
     let manifest = load(MANIFEST);
+    let ui_hash = Sha256::digest(fs::read(UI).expect(REBUILD));
+    assert_eq!(manifest["uiSha256"], format!("{ui_hash:x}"), "{REBUILD}");
     for field in ["repository", "version", "tag", "commit"] {
         assert!(
             pin[field].is_string() && pin[field] == manifest[field],
@@ -28,7 +31,7 @@ fn main() {
     assert!(commit.len() == 40 && commit.bytes().all(|ch| ch.is_ascii_hexdigit()));
     assert!(version.bytes().all(|ch| ch.is_ascii_digit() || ch == b'.'));
     println!(
-        "cargo:rustc-env=FLATCOWORKER_CORE=FlatCoworker/{}/KiloCode/{version}/{commit}/{hash:x}",
+        "cargo:rustc-env=FLATCOWORKER_CORE=FlatCoworker/{}/KiloCode/{version}/{commit}/{hash:x}/UI/{ui_hash:x}",
         env!("CARGO_PKG_VERSION")
     );
     tauri_build::build();

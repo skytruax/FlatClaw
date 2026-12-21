@@ -1,15 +1,15 @@
 import Link from "next/link";
 import { loadUser, requireUser } from "@/lib/auth/guards";
+import { accessFor } from "@/lib/flatcode/access";
 import ChatPanel from "@/components/chat/ChatPanel";
+import GatewayChat from "@/components/chat/GatewayChat";
 import { SidebarTabs } from "@/components/sidebar/SidebarTabs";
 
 export const dynamic = "force-dynamic";
 
 /**
- * A user's own workspace: their sessions and files on the left, the
- * conversation with their agent on the right. The same components the admin
- * sees under "Chat as", scoped by every API route to the signed-in user's own
- * agent (a non-admin cannot name another one).
+ * Pick one composer on the server. Archived session links never switch a
+ * Gateway member back to the OpenClaw send path.
  */
 export default async function ChatPage({
   searchParams,
@@ -48,8 +48,13 @@ export default async function ChatPage({
 
   const requested = typeof sp.session === "string" ? sp.session : undefined;
   // Only this agent's sessions can be opened here; anything else falls back to main.
-  const activeSessionKey =
-    requested && requested.startsWith(`agent:${user.agentId}:`) ? requested : `agent:${user.agentId}:main`;
+  const history = requested?.startsWith(`agent:${user.agentId}:`) ? requested : undefined;
+  const activeSessionKey = history ?? `agent:${user.agentId}:main`;
+
+  if (accessFor(user.id).enabled) {
+    return <GatewayChat key={JSON.stringify([user.id, user.agentId])} account={user.id} agent={user.agentId}
+      identity={user.identityName ?? user.email} history={history} admin={me.role === "admin"} />;
+  }
 
   return (
     <div className="mx-auto grid h-full min-h-[560px] w-full max-w-[1500px] grid-cols-1 gap-4 p-4 lg:grid-cols-[340px_1fr]">

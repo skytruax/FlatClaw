@@ -1,6 +1,6 @@
 # FlatClaw Gateway API contract
 
-**Preview in v0.4.12.** FlatClaw Gateway is the Portal API for FlatCode and FlatCoworker.
+**Preview in v0.4.13.** FlatClaw Gateway is the Portal API for FlatCode, FlatCoworker and browser chat.
 See [administrator setup](README.md#flatclaw-gateway-setup) and [service permissions](../mcp/public/README.md).
 Both clients use `/api/flatcode/v1`. Use a different revocable key for each installation. The desktop
 uses the same headers and protocol version as the panel. A device key is not an email login or federated SSO.
@@ -187,7 +187,7 @@ own file area. Other ids are administrator-assigned shared folders. `GET /api/fl
 lists a directory as `{ files: [{ name, path, directory, size }] }`. Paths are relative to that space.
 `GET` with `&download=1` returns file bytes. `POST` with `?path=<relative-file>` uploads a new file as the raw
 body, never overwriting an existing file. Every request uses the device key and rechecks the user's membership.
-Uploading to a shared space makes a file visible to its members. The desktop app shares explicit attachments or individually approved listings and file reads with the selected model. It extracts PDF text locally. A linked local project stays on the device and is never part of the server workspace listing.
+Uploading to a shared space makes a file visible to its members. The desktop app shares explicit attachments and authorized file listings and reads with the selected model. Scoped automation is optional and separate from service lookup consent. It extracts PDF text locally. A linked local project stays on the device and is never part of the server workspace listing.
 
 ## 9. FlatCrates
 
@@ -206,3 +206,30 @@ Each member has a separate grant for each service: Off (no grant), Read only (re
 `toolRevision` is an optional opaque value for the active connection inventory. Invalidate discovery on changes to either revision, even if the relay URLs are identical. Rediscover tools before using a saved selection. No revision is an authorization grant. A revoked key, lost membership or changed identity must not cause an automatic retry in another workspace.
 
 When changing only the model, preserve the current account, workspace, project, conversation and unsent draft. Do not submit a turn on selection. On the next explicit send, enforce the current model list and reasoning policy. Service authorization is independent of model selection.
+
+## 11. Portal browser chat
+
+The Portal's browser client uses the signed-in member's session at `/api/portal/me/gateway`, not a device key. It sends `X-FlatClaw-Account` and `X-FlatClaw-Agent` to detect stale tabs. These are assertions about the session, not a way to choose another user. Writes require a matching Origin. The browser does not relay tokens or resolve approvals through this API.
+
+- `GET /workspaces` always includes the member's FlatCrates. All other requests require `X-FlatClaw-Workspace`, including for `personal`.
+- `GET /session` returns the same configuration as the device API plus an opaque `X-FlatClaw-Revision` response header. Send that revision on subsequent requests. Reconnect on access changes, never retry in a different workspace.
+- `GET` and `POST /workspaces/<id>` follow section 8. Use the matching FlatCrate scope or, for personal and legacy shared files, the personal scope and its own revision. Upload raw bytes as `application/octet-stream`.
+- `POST /openai/chat/completions` and `POST /mcp/<service>` accept JSON. Browser MCP supports `tools/list` and `tools/call` only. The same agent policies, file grants, approval queue and weekly token budget apply as on devices.
+
+The Portal keeps browser chat in tab memory. Browser-local files remain in that browser's storage, separate from server files. They are not available to unattended tasks.
+
+## Built-in Tools
+
+Browser chat and desktop clients that send `X-FlatClaw-Essentials: 1` on `/session` can discover the `essentials` service. Administrators can disable individual built-ins. `tools/list` is authoritative. No provider login, automatic upload or external action is involved.
+
+The session may also include `builtInTools` (enabled names) and `connectionAccess` (a map from active FlatCrate service ID to `read` or `write`). These fields are for display only. Count active external connections from validated `config.mcp` entries, excluding `essentials`. Never assume write access from a missing mode. A Gateway may mark reviewed read-only operations with `_meta["flatclaw/automatic"]: true`; never trust upstream hints alone or infer approval from tool names.
+
+- `create_pdf` accepts `title` and `text`. The client handles the returned `application/pdf` MCP embedded resource privately and never passes its bytes to the model. This action does not upload the result. Desktop **Save to team** and authorized `create_workspace_file` requests for a new PDF are separate publishing operations. They require PDF access and shared creation permission, recheck the destination and grant after rendering, and use the create-only workspace upload in section 8.
+- `run_python` accepts `code` for isolated Python calculations. No host functions, files, network or installed software are provided.
+- `summarize_numbers` accepts `values`, a list of numbers. `count_text` accepts `text`.
+
+These are interactive Gateway utilities, not commands or credentials that can be registered on the agent host. They never provide permission to run an unapproved connector.
+
+## 12. Scheduled tasks
+
+The desktop uses its device key at `/api/flatcode/v1/scheduled-tasks`. The Portal uses its own signed-in session at `/api/portal/scheduled-tasks`. Both manage jobs on the member's OpenClaw agent. A device cannot select a different account. List or create at the base path, edit or delete at `/<job>`, enqueue a run with `POST /<job>/run`, and read history at `/<job>/runs` and `/<job>/runs/<run>`. Enqueueing is not completion. New one-time jobs stay in the list disabled after completion so their owner can read the result.

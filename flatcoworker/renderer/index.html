@@ -122,6 +122,10 @@
       </div>
       <div class="column bottom">
         <div id="banner" class="row" role="status" hidden><span></span><button id="edit-key" hidden>Update key</button><button data-icon="close" title="Dismiss"></button></div>
+        <section id="queue" hidden aria-label="Queued messages">
+          <div class="row"><strong id="queue-count" role="status"></strong><button id="queue-toggle" type="button">Pause</button></div>
+          <div id="queue-items"></div>
+        </section>
         <form id="composer">
           <div id="attached" class="chips"></div>
           <textarea id="prompt" aria-label="Message" placeholder="Type or paste a message..." maxlength="24000" rows="1" spellcheck="false"></textarea>
@@ -131,6 +135,7 @@
             <button type="button" id="choose-model" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" title="Choose model"><span data-icon="model"></span><span class="clip" id="model-title"></span><span data-icon="down"></span></button>
             <span id="reasoning" hidden></span>
             <small id="keyboard-hint">Shift + Enter for a new line</small>
+            <button id="stop" type="button" data-icon="stop" title="Stop" hidden></button>
             <button id="send" class="primary" data-icon="send" title="Send message"></button>
           </div>
         </form>
@@ -149,6 +154,14 @@
         <option value="dark">Dark</option>
       </select>
     </label>
+    <details id="chat-display">
+      <summary>Chat display</summary>
+      <div class="column">
+        <label><input type="checkbox" id="show-tools"> Show tool calls</label>
+        <label><input type="checkbox" id="show-summaries"> Show reasoning summaries</label>
+        <small>Summaries appear for new replies when provided by the model. Approval requests and errors always appear.</small>
+      </div>
+    </details>
     <img src="partner.svg" width="56" height="11" alt="Kirk Tech Solutions">
   </footer>
   <dialog id="panel" aria-labelledby="panel-title">

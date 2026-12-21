@@ -9,18 +9,18 @@ export const upstreamError = {
 const maxBytes = 8 * 1024 * 1024;
 
 // A Content-Length check alone misses chunked uploads and compressed replies.
-export async function readJson(res: Request | Response): Promise<unknown> {
+export async function readJson(res: Request | Response, limit = maxBytes): Promise<unknown> {
   if (!res.body) throw new SyntaxError();
   const reader = res.body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let text = "", bytes = 0;
   try {
-    if (Number(res.headers.get("content-length")) > maxBytes) throw new RangeError();
+    if (Number(res.headers.get("content-length")) > limit) throw new RangeError();
     for (;;) {
       const { done, value } = await reader.read();
       if (done) return JSON.parse(text + decoder.decode());
       bytes += value.byteLength;
-      if (bytes > maxBytes) throw new RangeError();
+      if (bytes > limit) throw new RangeError();
       text += decoder.decode(value, { stream: true });
     }
   } finally {
@@ -35,6 +35,7 @@ const call = z.object({ name: z.string().nullish(), arguments: z.string().nullis
 const message = z.object({
   role: z.literal("assistant").nullish(), content: z.string().nullish(), refusal: z.string().nullish(),
   reasoning_content: z.string().nullish(), reasoning: z.string().nullish(), function_call: call.nullish(),
+  reasoning_summary: z.string().max(16_384).optional().catch(undefined),
   tool_calls: z.array(z.object({
     index: count.optional(), id: z.string().nullish(), type: z.literal("function").nullish(), function: call.nullish(),
   })).nullish(),
@@ -96,7 +97,7 @@ export async function completionResponse(
       if (!part && !choice.finish_reason) throw new Error("Missing message");
       if (part) {
         outputBytes += Buffer.byteLength(part.content ?? "") + Buffer.byteLength(part.reasoning_content ?? part.reasoning ?? "")
-          + Buffer.byteLength(part.refusal ?? "") + Buffer.byteLength(part.function_call?.arguments ?? "");
+          + Buffer.byteLength(part.reasoning_summary ?? "") + Buffer.byteLength(part.refusal ?? "") + Buffer.byteLength(part.function_call?.arguments ?? "");
         for (const tool of part.tool_calls ?? []) outputBytes += Buffer.byteLength(tool.function?.arguments ?? "");
         if (outputBytes > maxBytes) throw new RangeError();
       }

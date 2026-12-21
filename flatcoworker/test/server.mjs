@@ -31,6 +31,11 @@ export async function start(t) {
   };
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, state.address);
+    if (state.review && url.pathname === '/login') {
+      state.review.push({ path: req.url, method: req.method, hasAuth: !!req.headers.authorization,
+        hasDevice: !!req.headers['x-flatcode-device'], hasScope: !!req.headers['x-flatclaw-workspace'] });
+      return res.writeHead(200, { 'content-type': 'text/html' }).end('<title>Review</title>Sign in');
+    }
     const route = url.pathname.replace(/^\/api\/flatcode\/v1/, '');
     state.requests.push(route);
     const scope = req.headers['x-flatclaw-workspace'];
@@ -43,6 +48,9 @@ export async function start(t) {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = Buffer.concat(chunks).toString();
+    if (state.schedule && route.startsWith('/scheduled-tasks')) {
+      return state.schedule({ method: req.method, route, body, scope, query: url.search, type: req.headers['content-type'] }, respond);
+    }
     if (route === '/session') {
       if (state.redirect) return res.writeHead(302, { location: '/unexpected' }).end();
       if (scope && !state.policies.has(scope)) return refuse(403, 'policy', 'Not assigned');
@@ -93,13 +101,19 @@ export async function start(t) {
         inputSchema: { type: 'object', properties: { quote: { anyOf: [{ type: 'integer' }, { type: 'null' }] } } } }] });
       if (method === 'tools/call') {
         state.calls.push(params);
+        if (state.holdTool) await state.holdTool.promise;
         if (state.toolFailure) return refuse(...state.toolFailure);
+        if (state.pdf && route === '/mcp/essentials' && params.name === 'create_pdf') {
+          return rpc({ content: [{ type: 'text', text: 'PDF prepared for local saving.' },
+            { type: 'resource', resource: { uri: 'flatclaw://document/report.pdf', mimeType: 'application/pdf', blob: state.pdf.toString('base64') } }] });
+        }
         return rpc({ content: [{ type: 'text', text: state.result || 'Quote: 42' }] });
       }
     }
     if (route === '/openai/chat/completions') {
       const input = JSON.parse(body);
       state.completions.push(input);
+      if (state.holdCompletion) await state.holdCompletion.promise;
       if (state.fail) return refuse(...state.fail);
       if (state.complete) return respond({ choices: [{ message: state.complete(input) }] });
       const tool = !state.noTool && input.messages.at(-1).role === 'user';

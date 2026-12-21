@@ -182,7 +182,7 @@ test("per-user managed services (offline)", async (t) => {
   await t.test("Google requires explicit consent and verified identity; no merged unrelated grants", async () => {
     const google = getManagedMcpService("google")!.auth;
     assert.equal(google.kind, "oauth");
-    assert.equal(google.authorizationParams?.prompt, "consent");
+    assert.equal(google.authorizationParams?.prompt, "select_account consent");
     assert.notEqual(google.authorizationParams?.include_granted_scopes, "true");
     for (const scope of ["tasks", "presentations", "forms.body", "chat.messages"]) {
       assert.ok(google.scopes.includes(`https://www.googleapis.com/auth/${scope}`));

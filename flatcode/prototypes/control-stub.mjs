@@ -30,13 +30,16 @@ const catalog = (id) => inventory(mode(id), state.expanded);
 const large = () => !UP && state.inventory === true;
 
 /** The answer to GET /session: who the user is, and their rules. */
-function session(workspaceId) {
+function session(workspaceId, essentials = false) {
   const connections = large() ? Object.keys(catalog(workspaceId)) : [workspaceId === crate.id ? "team" : "demo"];
+  const connectionAccess = workspaceId === "personal" ? {} : Object.fromEntries(connections.map(id => [id, mode(workspaceId)]));
+  if (essentials) connections.unshift("essentials");
   const entry = (m) => [m.id, { name: m.name, reasoning: true, tool_call: true, ...(m.images ? { attachment: true, modalities: { input: ["text", "image"], output: ["text"] } } : {}),
     limit: { context: m.context ?? 524288, input: m.input ?? 262144, output: m.output ?? 32000 } }];
   return {
     server: { name: "Example Company", approvalsUrl: `http://127.0.0.1:${PORT}/me/approvals`, minimumPanel: "7.9.1" },
     user: { name: "Ana Reyes", id: createHash("sha256").update("stand-in-user").digest("hex") }, workspaceId,
+    ...(essentials && { connectionAccess, builtInTools: ["count_text"] }),
     ...(large() && { workspaceRevision: mode(workspaceId), toolRevision: state.expanded ? "expanded" : "standard" }),
     modelSources: Object.fromEntries(models().map((m) => [m.id, m.source ?? "primary"])),
     ...(state.reasoning && { reasoning: Object.fromEntries(models().filter((m) => Object.hasOwn(state.reasoning, m.id)).map((m) => [m.id, state.reasoning[m.id]])) }),
@@ -81,7 +84,23 @@ function scripted(body, rs, requested, workspace) {
     const name = probe === "write" ? "slack_send_message" : `${id}_${probes[id]}`;
     return offered.includes(name) ? use(name, { sample: id }) : { content: "Not offered by this workspace." };
   }
-  const delta = last.role === "tool" ? { content: `The tool said: ${ask.slice(0, 400)}` }
+  function checklist() {
+    if (!state.todoFixture || !tools.includes("todowrite")) return;
+    const content = "Verify the fixture result";
+    const save = status => use("todowrite", { todos: [{ content, status, priority: "high" }] });
+    if (last.role === "tool" && ask.includes(content)) {
+      if (state.reminders) return { content: "Checklist verified." };
+      return { chunks: Array.from({ length: 250 }, (_, i) => ({ content: i ? " step" : "Working on fixture" })) };
+    }
+    if (last.role !== "user") return;
+    if (ask.includes("FlatCode to-do check.")) {
+      state.reminders = (state.reminders ?? 0) + 1;
+      return ask.includes(content) ? save("completed") : { content: "Missing board" };
+    }
+    if (ask.includes("start checklist")) return save("in_progress");
+    if (ask.includes("follow up first")) return { content: "Answered the follow-up first." };
+  }
+  const delta = checklist() ?? (last.role === "tool" ? { content: `The tool said: ${ask.slice(0, 400)}` }
     : probe ? checkInventory()
     : /Scheduled model switch\./.test(ask) ? { content: `Continued with ${body.model}.` }
     : /timer check/i.test(ask) ? { content: `Timer check answered by ${body.model}.` }
@@ -91,7 +110,7 @@ function scripted(body, rs, requested, workspace) {
     : /run: /i.test(ask) && tools.includes("bash") ? use("bash", { command: /run: (.*)/i.exec(ask)[1], description: "Run what was asked" })
     : /reason:/i.test(ask) ? (state.reasonAnswers = (state.reasonAnswers ?? 0) + 1, { reasoning_content: Array.from({ length: 30 }, (_, i) => `Reasoning paragraph ${i + 1}. This is a long scripted thought so the window has to scroll.`).join("\n\n"), content: "The scripted model finished a long reasoning response." })
     : /stream:/i.test(ask) ? { chunks: Array.from({ length: 400 }, (_, i) => ({ content: `Streamed sentence ${i + 1}. The local fixture repeats text while synthetic keys are typed.\n\n` })), content: "Streaming fixture complete." }
-    : { content: `The scripted model answers. It was offered ${tools.length} tools.` };
+    : { content: `The scripted model answers. It was offered ${tools.length} tools.` });
   const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }, finish_reason = delta.tool_calls ? "tool_calls" : "stop", head = { id: "s1", created: 1, model: body.model };
   if (!body.stream) return json(rs, 200, { ...head, object: "chat.completion", choices: [{ index: 0, finish_reason, message: { role: "assistant", content: null, ...delta } }], usage });
   rs.writeHead(200, { "content-type": "text/event-stream" });
@@ -136,7 +155,7 @@ http.createServer(async (rq, rs) => {
       if (path === "/openai/chat/completions") return json(rs, 502, { error: { type: "policy", code: "upstream_error", message: "Your OpenClaw model is unavailable." } });
     }
     if (path === "/session") {
-      const body = session(workspace), etag = `"${createHash("sha256").update(JSON.stringify(body)).digest("hex").slice(0, 16)}"`;
+      const body = session(workspace, rq.headers["x-flatclaw-essentials"] === "1"), etag = `"${createHash("sha256").update(JSON.stringify(body)).digest("hex").slice(0, 16)}"`;
       return rq.headers["if-none-match"] === etag ? rs.writeHead(304, { etag }).end() : json(rs, 200, body, { etag });
     }
     if (path === "/workspaces") return json(rs, 200, { workspaces: [{ id: "personal", name: "My files" }, { id: "estimates", name: "Estimating" }, ...(rq.headers["x-flatclaw-flatcrates"] === "1" ? crates : [])] });
@@ -158,10 +177,19 @@ http.createServer(async (rq, rs) => {
     }
     if (path.startsWith("/mcp/")) {
       const id = path.slice("/mcp/".length);
-      if (!Object.hasOwn(session(workspace).config.mcp, id)) return json(rs, 403, { error: { code: "tool_not_allowed", message: "Connection unavailable." } });
+      if (!Object.hasOwn(session(workspace, true).config.mcp, id)) return json(rs, 403, { error: { code: "tool_not_allowed", message: "Connection unavailable." } });
       if (rq.method !== "POST") return rs.writeHead(405).end();
       const m = JSON.parse(await read(rq)); if (m.id === undefined) return rs.writeHead(202).end();
-      const result = large() ? inventoryRpc(id, catalog(workspace)[id], m, mode(workspace)) : rpc(m);
+      if (id === "essentials" && m.method === "tools/list") return json(rs, 200, { jsonrpc: "2.0", id: m.id, result: {
+        tools: [{ name: "count_text", description: "Count characters.", _meta: { "flatclaw/automatic": true },
+          inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } }],
+      } });
+      if (id === "essentials" && m.method === "tools/call") {
+        const text = m.params?.arguments?.text;
+        if (m.params?.name !== "count_text" || typeof text !== "string") return json(rs, 400, { error: { message: "Invalid tool request." } });
+        return json(rs, 200, { jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: `Characters: ${[...text].length}` }] } });
+      }
+      const result = large() && id !== "essentials" ? inventoryRpc(id, catalog(workspace)[id], m, mode(workspace)) : rpc(m);
       if (large() && m.method === "tools/list" && !m.params?.cursor) state.lists = (state.lists ?? 0) + 1;
       if (large() && m.method === "tools/call" && result.isError) state.denials = (state.denials ?? 0) + 1;
       return json(rs, 200, result ? { jsonrpc: "2.0", id: m.id, result } : { jsonrpc: "2.0", id: m.id, error: { code: -32601, message: `no method ${m.method}` } });

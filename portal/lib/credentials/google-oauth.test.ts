@@ -113,7 +113,8 @@ test("Google Workspace browser authorization and refresh through Portal (offline
     assert.equal(q.get("response_type"), "code");
     assert.equal(q.get("scope"), required.join(" "));
     assert.equal(q.get("access_type"), "offline");
-    assert.equal(q.get("prompt"), "consent");
+    assert.deepEqual(q.getAll("prompt"), ["select_account consent"]);
+    assert.equal(q.has("login_hint"), false);
     assert.equal(q.has("include_granted_scopes"), false);
     assert.equal(q.get("code_challenge_method"), "S256");
     const cookie = response.headers.get("set-cookie")!;

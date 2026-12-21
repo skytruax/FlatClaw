@@ -5,12 +5,27 @@ use reqwest::{
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, HashSet},
-    sync::Mutex,
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::{LazyLock, Mutex},
     time::Duration,
 };
 use uuid::Uuid;
 use zeroize::Zeroizing;
+
+mod schedule;
+
+// A second boundary on the Gateway's tag, not an independent permission.
+// New operations stay manual until their exact service and name are reviewed.
+static LOOKUPS: LazyLock<HashMap<&str, HashSet<&str>>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("client/lookups.json"))
+        .expect("Invalid desktop lookup catalog")
+});
+
+pub fn reviewed_lookup(service: &str, name: &str) -> bool {
+    LOOKUPS
+        .get(service)
+        .is_some_and(|names| names.contains(name))
+}
 
 const MIB: usize = 1024 * 1024;
 const JSON_LIMIT: usize = 8 * MIB;
@@ -36,6 +51,13 @@ fn lower_hex(id: &str, length: usize) -> bool {
 
 fn flatcrate(id: &str) -> bool {
     id.strip_prefix("crate-")
+        .is_some_and(|hex| lower_hex(hex, 32))
+}
+
+// A colon is not a valid Gateway ID. These connection-local projects use
+// personal policy, but never a server file route or a FlatCrate header.
+pub fn local_project(id: &str) -> bool {
+    id.strip_prefix("local:")
         .is_some_and(|hex| lower_hex(hex, 32))
 }
 
@@ -184,6 +206,17 @@ impl Model {
     }
 }
 
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct FileConsent {
+    pub project: String,
+    pub model: String,
+    pub local_read: bool,
+    pub local_write: bool,
+    pub shared_read: bool,
+    pub shared_create: bool,
+}
+
 pub struct Client {
     pub provider: String,
     pub address: String,
@@ -201,6 +234,7 @@ pub struct Client {
     revisions: [Value; 2],
     // Local capability generation. Never export user IDs, validators or keys as tool IDs.
     pub policy_id: Uuid,
+    pub file_consent: FileConsent,
     models: Vec<Model>,
     services: BTreeMap<String, Mutex<&'static str>>,
 }
@@ -279,6 +313,7 @@ impl Client {
             etag: None,
             revisions: [Value::Null, Value::Null],
             policy_id: Uuid::new_v4(),
+            file_consent: FileConsent::default(),
             models,
             services: BTreeMap::new(),
         })
@@ -311,6 +346,9 @@ impl Client {
             return Err("FlatClaw models are assigned by your administrator.".into());
         }
         direct_model(id, self.key())?;
+        if self.view["model"] != id {
+            self.set_file_consent(FileConsent::default());
+        }
         self.models.retain(|m| m.id != id);
         self.models.insert(0, Model::direct(id));
         self.models.truncate(MODEL_LIMIT);
@@ -354,12 +392,29 @@ impl Client {
         self.space.as_deref()
     }
 
+    pub fn file_space(&self) -> Option<&str> {
+        self.space()
+            .filter(|id| *id != "personal" && !local_project(id))
+    }
+
     pub fn services(&self) -> impl Iterator<Item = &str> {
         self.services.keys().map(String::as_str)
     }
 
+    pub fn pdf_enabled(&self) -> bool {
+        self.view["builtInTools"]
+            .as_array()
+            .is_some_and(|tools| tools.iter().any(|t| t == "create_pdf"))
+    }
+
+    pub fn set_file_consent(&mut self, consent: FileConsent) {
+        self.view["fileConsent"] = json!(consent);
+        self.file_consent = consent;
+    }
+
     pub fn clear_policy(&mut self) {
         self.space = None;
+        self.set_file_consent(FileConsent::default());
         self.etag = None;
         self.revisions = [Value::Null, Value::Null];
         self.policy_id = Uuid::new_v4();
@@ -370,6 +425,9 @@ impl Client {
         self.view["model"] = Value::Null;
         self.view["models"] = json!([]);
         self.view["services"] = json!([]);
+        self.view["hasLookups"] = json!(false);
+        self.view["connectionAccess"] = json!({});
+        self.view["builtInTools"] = json!([]);
         self.view["notice"] = json!("");
     }
 
@@ -380,13 +438,16 @@ impl Client {
     // Switching is transactional. Never send the previous project's validator,
     // or commit the new route before its policy has been checked.
     pub async fn refresh_for(&mut self, space: Option<&str>) -> Result<bool, String> {
-        if space.is_some_and(|id| !valid_id(id) || (id.starts_with("crate-") && !flatcrate(id))) {
+        if space.is_some_and(|id| {
+            (!valid_id(id) && !local_project(id)) || (id.starts_with("crate-") && !flatcrate(id))
+        }) {
             return Err(BAD_REPLY.into());
         }
         let scope = space.filter(|id| flatcrate(id));
         let same = space == self.space();
         let response = self
             .send(Method::GET, "/session", 15, |mut req| {
+                req = req.header("x-flatclaw-essentials", "1");
                 if let Some(id) = scope {
                     req = req.header(WORKSPACE, id);
                 }
@@ -500,6 +561,40 @@ impl Client {
         self.view["model"] = json!(selected);
         self.view["models"] = json!(models);
         self.view["services"] = json!(services.keys().collect::<Vec<_>>());
+        let mut modes = json!({});
+        for id in services.keys() {
+            let mode = &data["connectionAccess"][id];
+            if id != "essentials" && (mode == "read" || mode == "write") {
+                modes[id] = mode.clone();
+            }
+        }
+        self.view["connectionAccess"] = modes;
+        let builtins = [
+            "create_pdf",
+            "run_python",
+            "count_text",
+            "summarize_numbers",
+        ];
+        let enabled = builtins
+            .into_iter()
+            .filter(|name| {
+                services.contains_key("essentials")
+                    && data["builtInTools"]
+                        .as_array()
+                        .is_some_and(|tools| tools.iter().any(|t| t == name))
+            })
+            .collect::<Vec<_>>();
+        // A PDF-only catalog cannot use the lookup preference. Discovery still
+        // checks the exact service, name and Gateway tag before dispatch.
+        self.view["hasLookups"] = json!(
+            services
+                .keys()
+                .any(|id| id != "essentials" && LOOKUPS.contains_key(id.as_str()))
+                || enabled
+                    .iter()
+                    .any(|name| reviewed_lookup("essentials", name))
+        );
+        self.view["builtInTools"] = json!(enabled);
         let instructions = self.label(&data["instructions"], "");
         let revisions = [
             data["workspaceRevision"].clone(),
@@ -517,6 +612,9 @@ impl Client {
             return Ok(false);
         }
         self.instructions = instructions.into();
+        // File consent is local to this connection, workspace and policy. A
+        // switch or changed projection must not carry consent to a new route.
+        self.set_file_consent(FileConsent::default());
         self.models = models;
         self.services = services;
         self.etag = tag;
@@ -576,7 +674,7 @@ impl Client {
     }
 
     pub async fn files(&self, space: &str, folder: &str) -> Result<Value, String> {
-        if self.space() != Some(space)
+        if self.file_space() != Some(space)
             || !valid_id(space)
             || (!folder.is_empty() && !valid_path(folder))
         {
@@ -619,7 +717,7 @@ impl Client {
     }
 
     pub async fn download(&self, space: &str, path: &str, limit: usize) -> Result<Vec<u8>, String> {
-        if self.space() != Some(space) || !valid_id(space) || !valid_path(path) {
+        if self.file_space() != Some(space) || !valid_id(space) || !valid_path(path) {
             return Err("Invalid workspace or file name.".into());
         }
         let response = self
@@ -631,7 +729,7 @@ impl Client {
     }
 
     pub async fn upload(&self, space: &str, path: &str, bytes: Vec<u8>) -> Result<(), String> {
-        if self.space() != Some(space) || !valid_id(space) || !valid_path(path) {
+        if self.file_space() != Some(space) || !valid_id(space) || !valid_path(path) {
             return Err("Invalid workspace or file name.".into());
         }
         if bytes.len() > FILE_LIMIT {
@@ -760,8 +858,11 @@ impl Client {
         } else {
             "/chat/completions"
         };
+        // The Gateway gives inference ten minutes. Include time for the
+        // queue and return trip, without retrying a submitted turn.
+        let seconds = if self.managed() { 630 } else { 180 };
         let response = self
-            .send(Method::POST, route, 180, |r| {
+            .send(Method::POST, route, seconds, |r| {
                 r.header(CONTENT_TYPE, "application/json").body(body)
             })
             .await?;
@@ -853,6 +954,7 @@ impl Client {
         if self.managed() == direct_route
             || (self.managed()
                 && !matches!(route, "/session" | "/workspaces")
+                && !route.starts_with("/scheduled-tasks")
                 && self.space.is_none())
         {
             return Err("A connected FlatClaw session is required.".into());
@@ -886,7 +988,19 @@ impl Client {
             } else {
                 None
             };
-            let response = self.http.execute(request).await.map_err(network_error)?;
+            let response = self.http.execute(request).await.map_err(|error| {
+                if !error.is_timeout() {
+                    return network_error(error);
+                }
+                if route.starts_with("/mcp/") {
+                    "The service request timed out. Check its status before retrying.".into()
+                } else if route.ends_with("/chat/completions") {
+                    "The model timed out. Try a shorter section or lower the reasoning effort."
+                        .into()
+                } else {
+                    network_error(error)
+                }
+            })?;
             let status = response.status().as_u16();
             if response.status().is_success() || (route == "/session" && status == 304) {
                 return Ok(response);
@@ -938,6 +1052,10 @@ impl Client {
             }
             return Err(match status {
                 300..=399 => "The server redirected the request. Check the address.".into(),
+                404 if route == "/scheduled-tasks" => "This Gateway does not offer desktop scheduled tasks yet. Use Scheduled tasks in the Portal.".into(),
+                404 if route.starts_with("/scheduled-tasks/") => "Task no longer available. Refresh the list.".into(),
+                400 if route.starts_with("/scheduled-tasks") => "Check the task name, instruction, time and schedule.".into(),
+                409 if route.starts_with("/scheduled-tasks") => "The task changed. Refresh before trying again.".into(),
                 409 if self.managed() => {
                     "That file already exists. Rename your copy and upload it again.".into()
                 }
@@ -1128,6 +1246,7 @@ struct ToolCall {
 struct Completion {
     metadata: Value,
     content: String,
+    summary: String,
     refusal: String,
     calls: Vec<ToolCall>,
     finish_reason: Option<String>,
@@ -1218,6 +1337,11 @@ impl Completion {
             self.refusal
                 .push_str(delta["refusal"].as_str().ok_or(BAD_STREAM)?);
         }
+        if let Some(text) = delta["reasoning_summary"].as_str() {
+            if self.summary.len() + text.len() <= 16_384 {
+                self.summary.push_str(text);
+            }
+        }
         if !delta["content"].is_null() {
             let text = delta["content"].as_str().ok_or(BAD_STREAM)?;
             if !text.is_empty() {
@@ -1233,6 +1357,9 @@ impl Completion {
             return Err(BAD_STREAM.into());
         }
         let mut message = json!({ "role": "assistant", "content": null });
+        if !self.summary.is_empty() {
+            message["reasoning_summary"] = Value::String(self.summary);
+        }
         if !self.content.is_empty() {
             message["content"] = Value::String(self.content);
         }
@@ -1501,6 +1628,7 @@ mod tests {
         assert!(client.refresh_for(Some("personal")).await.unwrap());
         assert!(!client.refresh().await.unwrap());
         assert_eq!(client.view["services"], json!(["office"]));
+        assert_eq!(client.view["hasLookups"], false);
         assert_eq!(client.view["models"].as_array().unwrap().len(), 2);
         assert_eq!(client.view["models"][1]["images"], true);
         assert_eq!(client.instructions, "private prompt");
@@ -1542,7 +1670,13 @@ mod tests {
             && r.contains("x-flatcode-device:")
             && r.contains("authorization: bearer flatcode_")));
         assert!(requests[1].contains("if-none-match: \"v1\""));
-        assert!(requests.iter().all(|r| !r.contains("x-flatclaw-")));
+        assert!(requests.iter().all(|r| !r.contains("x-flatclaw-workspace")));
+        for request in &requests {
+            assert_eq!(
+                request.contains("x-flatclaw-essentials: 1"),
+                request.starts_with("get /api/flatcode/v1/session ")
+            );
+        }
         assert!(!requests[2].contains("mcp-protocol-version:"));
         assert!(requests[4].contains("mcp-protocol-version: 2025-03-26"));
         assert!(requests[5].contains("/openai/chat/completions "));
@@ -1573,6 +1707,50 @@ mod tests {
         assert_eq!(view, client.view);
         assert!(!view.to_string().contains("private-one"));
         server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn local_and_quick_chat_have_no_server_file_scope_or_shared_consent() {
+        let (address, server) = server(vec![(200, "", SESSION), (200, "", SESSION)]);
+        let mut client = Client::new(&gateway(&address)).unwrap();
+        let local = "local:0123456789abcdef0123456789abcdef";
+        for space in [local, "personal"] {
+            assert!(client.refresh_for(Some(space)).await.unwrap());
+            assert_eq!(client.file_space(), None);
+            assert!(!client.file_consent.local_read);
+            assert!(client.files(space, "").await.is_err());
+            assert!(client.upload(space, "notes.md", vec![]).await.is_err());
+            client.set_file_consent(FileConsent {
+                project: space.into(),
+                local_read: true,
+                ..Default::default()
+            });
+        }
+        assert!(server
+            .join()
+            .unwrap()
+            .iter()
+            .all(|r| !r.contains(local) && !r.contains(WORKSPACE)));
+    }
+
+    #[tokio::test]
+    async fn scheduler_only_targets_the_connected_account_even_in_a_team() {
+        let (address, server) = server(vec![(200, "", r#"{"tasks":[]}"#)]);
+        let mut client = Client::new(&gateway(&address)).unwrap();
+        client.space = Some("crate-0123456789abcdef0123456789abcdef".into());
+        let other = json!({"target":"other"});
+        assert!(client
+            .schedule("create", &Value::Null, &other)
+            .await
+            .is_err());
+        client
+            .schedule("list", &Value::Null, &Value::Null)
+            .await
+            .unwrap();
+        let requests = server.join().unwrap();
+        assert!(requests[0].starts_with("get /api/flatcode/v1/scheduled-tasks "));
+        assert!(requests[0].contains("x-flatcode-device:"));
+        assert!(!requests[0].contains(WORKSPACE));
     }
 
     #[tokio::test]

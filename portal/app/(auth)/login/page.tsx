@@ -1,26 +1,32 @@
 import { auth, signIn } from "@/lib/auth/config";
+import { AuthError } from "next-auth";
 import { redirect } from "next/navigation";
 import Image from "next/image";
 
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; approvals?: string; request?: string }>;
 }) {
   const session = await auth();
-  if (session?.user) redirect("/");
-
-  const { error } = await searchParams;
+  const { error, approvals, request } = await searchParams;
+  const review = approvals === "1";
+  const id = typeof request === "string" && /^FC-[0-9A-F]{20}$/.test(request) ? request : null;
+  const destination = review ? `/desktop/approvals${id ? `?request=${id}` : ""}` : "/";
+  if (session?.user) redirect(destination);
 
   async function login(formData: FormData) {
     "use server";
     const email = String(formData.get("email") ?? "");
     const password = String(formData.get("password") ?? "");
-    await signIn("credentials", {
-      email,
-      password,
-      redirectTo: "/",
-    });
+    try {
+      await signIn("credentials", { email, password, redirectTo: destination });
+    } catch (cause) {
+      if (review && cause instanceof AuthError && cause.type === "CredentialsSignin") {
+        redirect(`/login?approvals=1&error=CredentialsSignin${id ? `&request=${id}` : ""}`);
+      }
+      throw cause;
+    }
   }
 
   return (
@@ -37,7 +43,9 @@ export default async function LoginPage({
           />
           <div className="fc-eyebrow mb-1.5">FlatClaw Portal</div>
           <h1 className="fc-title text-2xl text-[hsl(var(--fc-fg-primary))]">Sign in</h1>
-          <p className="mb-5 mt-2 text-sm text-[hsl(var(--fc-fg-secondary))]">Use your work account to connect services and set up FlatCoworker or FlatCode.</p>
+          <p className="mb-5 mt-2 text-sm text-[hsl(var(--fc-fg-secondary))]">{review
+            ? "Sign in with your Portal account to review approvals. Signing in does not approve anything."
+            : "Use your work account to connect services and set up FlatCoworker or FlatCode."}</p>
           {error && (
             <div className="mb-4 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-red-200">
               That email and password do not match an account here.

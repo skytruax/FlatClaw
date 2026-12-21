@@ -1,5 +1,6 @@
 import { and, count, eq, gt, gte, isNull, lt, or, sql } from "drizzle-orm";
 import { db, schema } from "@/lib/db/client";
+import { deviceRows } from "./access";
 
 const usage = schema.flatcodeUsage;
 const DAY = 86_400_000;
@@ -28,7 +29,7 @@ export function gatewayAccounts(now = Date.now()) {
   const { users, flatcodeAccess: access, flatcodeKeys: keys } = schema;
   // Count current keys separately: usage on a revoked key still counts this week.
   const devices = db.select({ userId: keys.userId, active: count().as("active_keys") }).from(keys)
-    .where(and(isNull(keys.revokedAt), or(isNull(keys.expiresAt), gt(keys.expiresAt, new Date(now)))))
+    .where(and(deviceRows, isNull(keys.revokedAt), or(isNull(keys.expiresAt), gt(keys.expiresAt, new Date(now)))))
     .groupBy(keys.userId).as("devices");
   const totals = weeklyTotals(now).as("totals");
   return db.select({

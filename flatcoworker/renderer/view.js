@@ -5,6 +5,8 @@ import {
   FolderOpen, FolderPlus, Columns3, Bookmark, Search, Ellipsis, GitBranch, ShieldCheck, Command, Sun, Moon, Monitor,
 } from 'lucide';
 import MarkdownIt from 'markdown-it/browser';
+import { createTypeahead, isTypeaheadChar } from 'kilo:typeahead';
+export { isEnterKeyCommitNotIme as commitKey } from 'kilo:ime-enter';
 
 export const el = id => document.getElementById(id);
 export const node = (tag, cls, text) => {
@@ -24,7 +26,24 @@ const icons = {
 export const icon = (shape, cls = '') => createElement(shape, { class: cls, 'aria-hidden': true });
 for (const item of document.querySelectorAll('[data-icon]')) item.append(icon(icons[item.dataset.icon]));
 
-const md = new MarkdownIt({ html: false, linkify: false }).disable(['image', 'link', 'autolink']);
+export function typeahead(list, selector) {
+  const items = () => [...list.querySelectorAll(selector)];
+  const search = createTypeahead(() => items().map(item => item.querySelector('span')?.textContent || item.title));
+  list.addEventListener('focusout', e => { if (!list.contains(e.relatedTarget)) search.reset(); });
+  list.addEventListener('keydown', event => {
+    if (event.isComposing || !isTypeaheadChar(event) || (event.key === ' ' && !search.active())) return;
+    event.preventDefault();
+    const index = search.type(event.key);
+    if (index >= 0) items()[index]?.focus();
+  });
+}
+
+export const isTeam = space => !!space && space.id !== 'personal' && space.kind !== 'local';
+
+const md = new MarkdownIt({ html: false, linkify: true });
+// Don't turn filenames into domains or fetch images from a reply.
+md.linkify.set({ fuzzyLink: false, fuzzyEmail: false });
+md.renderer.rules.image = (tokens, i) => md.utils.escapeHtml(tokens[i].content);
 md.renderer.rules.table_open = () => '<div class="table"><table>';
 md.renderer.rules.table_close = () => '</table></div>';
 md.renderer.rules.th_open = () => '<th>';
@@ -85,19 +104,61 @@ const services = new Map([
   ['figma', 'Figma'], ['figma_canvas', 'Figma Canvas'], ['fireflies', 'Fireflies'],
 ]);
 
+const builtIns = new Map([
+  ['create_pdf', 'PDF creation'], ['run_python', 'Python calculations'],
+  ['count_text', 'Text counts'], ['summarize_numbers', 'Number summaries'],
+]);
+
+function connections(session) {
+  if (!session.space) return [];
+  return session.services.filter(id => id !== 'essentials').map(id => ({
+    name: services.get(id) || id.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
+    mode: session.connectionAccess?.[id],
+  }));
+}
+
 export function connectionInfo(session) {
   if (!session.space) return 'Choose a project to see its connections.';
-  if (!session.services.length) return 'No service connections. Check your accounts in Portal or ask your administrator about access.';
-  const names = session.services.map(id => services.get(id) || id.replace(/[-_]/g, ' '));
+  const names = connections(session).map(s => s.name);
+  if (!names.length) return 'No service connections. Check your accounts in Portal or ask your administrator about access.';
   const enabled = session.models.find(model => model.id === session.model)?.tools;
-  return `Connections: ${names.join(', ')}. ${enabled ? 'You review each tool request before it runs.' : 'Choose a model marked Tools to use them.'}`;
+  const review = 'External changes require approval.';
+  return `Connections: ${names.join(', ')}. ${enabled ? review : 'Choose a model marked Tools to use them.'}`;
+}
+
+export function connectionDetails(session) {
+  const list = node('section', 'connection-list');
+  const active = connections(session);
+  if (active.length) {
+    list.append(node('strong', '', `Active connections (${active.length})`));
+    for (const { name, mode } of active) {
+      const row = node('div', 'row connected-service');
+      const info = node('div', 'column');
+      info.append(node('strong', '', name));
+      if (mode) info.append(node('small', '', mode === 'write' ? 'Read & write' : 'Read only'));
+      row.append(icon(Plug), info, node('span', 'connection-status', 'Connected'));
+      list.append(row);
+    }
+  } else list.append(node('p', '', connectionInfo(session)));
+  if (session.space && session.services.includes('essentials')) {
+    const names = session.builtInTools?.map(id => builtIns.get(id)).filter(Boolean);
+    list.append(node('strong', '', 'Built-in tools'), node('p', '', names?.join(', ') || 'Available through the Gateway'));
+  }
+  if (session.space && session.services.length) {
+    const tools = session.models.find(m => m.id === session.model)?.tools;
+    list.append(node('p', 'hint', tools ? 'External changes require approval.' : 'Choose a model marked Tools to use these connections.'));
+  }
+  return list;
 }
 
 export function showSession(session, effort, change) {
   el('user').textContent = session.user;
   el('company').textContent = session.company;
   el('avatar').textContent = session.user.split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase();
-  el('count').textContent = session.services.length;
+  const names = connections(session).map(s => s.name);
+  el('count').textContent = names.length;
+  el('connections').title = names.length ? `Connections: ${names.join(', ')}` : 'Company connections';
+  el('connections').setAttribute('aria-label', `Connections (${names.length})${names.length ? ': ' + names.join(', ') : ''}`);
   const active = session.models.find(model => model.id === session.model);
   el('model-title').textContent = active?.name || 'Choose model';
   showReasoning(!session.direct && active?.reasoning, effort, change);
@@ -106,6 +167,7 @@ export function showSession(session, effort, change) {
 }
 
 export function spaceIcon(space) {
+  if (space?.kind === 'local') return icon(Folder);
   return icon(space?.kind === 'flatcrate' ? Package : space?.id === 'personal' ? UserRound : Users);
 }
 
@@ -114,18 +176,26 @@ export function showSpaces(spaces, space) {
   el('space').value = space?.id ?? '';
   el('prompt').readOnly = !space;
   el('space-name').textContent = space?.name ?? 'No workspace';
-  el('space-kind').textContent = !space ? 'Choose a project' : space.kind === 'flatcrate' ? 'FlatCrate' : space.id === 'personal' ? 'Personal workspace' : 'Shared workspace';
+  const team = isTeam(space);
+  el('space-kind').textContent = !space ? 'Choose a project' : team ? 'Team Project' : space.kind === 'local' ? 'Local Project' : 'Quick chat';
   const readOnly = space?.files === 'read';
-  el('file-access').textContent = readOnly ? 'Read only' : space?.files === 'write' ? 'Read and write' : '';
-  el('file-access').hidden = !el('file-access').textContent;
-  el('drop').disabled = el('drop').hidden = el('picker').disabled = !space || readOnly;
+  const name = team ? space.originalName || space.name : '';
+  el('shared-folder').hidden = !team;
+  el('shared-name').textContent = name;
+  el('shared-folder').title = team ? `Shared with ${name}` : '';
+  el('file-access').textContent = readOnly ? 'Shared / Read only' : space?.files === 'write' ? 'Shared / Read & write' : 'Shared';
+  el('file-access').hidden = !team;
+  if (!team) el('shared-content').hidden = true;
+  el('browse').textContent = 'browse to upload';
+  el('drop').disabled = el('drop').hidden = el('picker').disabled = !team || readOnly;
   if (el('drop').disabled) el('desk').classList.remove('dragging');
-  el('drop-label').textContent = space?.id === 'personal' ? 'Upload to My files' : 'Upload to team';
+  el('drop-label').textContent = 'Upload to team';
   document.querySelector('.space-icon').replaceChildren(spaceIcon(space));
 }
 
 export function showFiles(path, files, selected, choose, save) {
   el('up').hidden = !path;
+  el('up').parentNode.hidden = !path;
   el('folder').textContent = path.split('/').pop() || 'Workspace files';
   el('folder').title = path;
   const rows = files.map(file => {
@@ -184,8 +254,20 @@ export function answer(text, time) {
   logo.alt = '';
   byline.append(logo, node('b', '', 'FlatCoworker'), node('small', '', time));
   const prose = node('div', 'prose');
-  // Raw HTML, images and links are disabled. Never navigate to a model-supplied URL.
   prose.innerHTML = md.render(text);
+  for (const link of prose.querySelectorAll('a')) {
+    // Check the original destination before the WebView resolves relative paths.
+    // Linkify can also stop just before the credentials in a bare URL.
+    if (!/^https?:\/\/[^/?#@\\\s]+(?:[/?#]|$)/i.test(link.getAttribute('href')) ||
+        !link.hostname || /^(tauri|ipc)\.localhost\.?$/.test(link.hostname) || link.href.length > 8192 ||
+        /^(?::[^\s/?#]*)?@/.test(link.nextSibling?.nodeValue ?? '')) {
+      link.replaceWith(link.textContent);
+      continue;
+    }
+    link.title = link.href;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+  }
   const copy = node('button', 'copy');
   copy.append(icon(Copy), 'Copy');
   copy.onclick = async () => {
@@ -204,9 +286,13 @@ export function answer(text, time) {
 }
 
 export function busy(active) {
-  el('send').replaceChildren(icon(active ? Square : ArrowUp));
-  el('send').title = active ? 'Stop' : 'Send message';
-  for (const id of ['prompt', 'space', 'new', 'refresh', 'attach', 'switch', 'account', 'mode', 'choose-model', 'session-menu', 'git', 'undo-edit']) el(id).disabled = active;
+  el('auto-approve').disabled = active;
+  el('editor').inert = active && (!el('desk').classList.contains('direct') || el('mode').value === 'agent');
+  el('stop').hidden = !active;
+  el('send').replaceChildren(active ? 'Queue' : icon(ArrowUp));
+  el('send').title = active ? 'Queue message' : 'Send message';
+  el('prompt').placeholder = active ? 'Type a follow-up and press Enter to queue...' : 'Type or paste a message...';
+  for (const id of ['space', 'new', 'refresh', 'switch', 'account', 'mode', 'choose-model', 'session-menu', 'git', 'undo-edit']) el(id).disabled = active;
   el('rail').inert = active;
   const effort = el('reasoning-effort');
   if (effort) effort.disabled = active;

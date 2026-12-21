@@ -3,6 +3,7 @@ import { constants, type Stats } from "node:fs";
 import { link, lstat, mkdir, open, opendir, unlink, type FileHandle } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { Readable } from "node:stream";
+import { isDeepStrictEqual } from "node:util";
 import { gatewayMode, portalDataDir, workspacePathFor } from "@/lib/gateways/paths";
 import { authorize, refused, type GatewayUser } from "./access";
 import { spaces } from "./catalog";
@@ -144,7 +145,9 @@ async function download(dir: FileHandle, uid: number, name: string, head: boolea
   }
 }
 
-async function upload(req: Request, user: GatewayUser, id: string, parts: string[]) {
+type Recheck = () => GatewayUser | Response;
+
+async function upload(req: Request, user: GatewayUser, id: string, parts: string[], recheck: Recheck) {
   const length = req.headers.get("content-length");
   if (length !== null && !/^\d+$/.test(length)) return refused(400, "invalid_length", "Check the file size and try again.");
   if (Number(length) > MAX_UPLOAD) return tooLarge();
@@ -172,7 +175,7 @@ async function upload(req: Request, user: GatewayUser, id: string, parts: string
     if (req.signal.aborted || (length !== null && size !== Number(length))) {
       throw refused(400, "incomplete_upload", "The upload did not finish. Try again.");
     }
-    const current = user.keyId === "portal" ? user : authorize(req);
+    const current = recheck();
     if (current instanceof Response) return current;
     if (current.userId !== user.userId || current.agentId !== user.agentId || !canAccess(current, id, true)) {
       return denied();
@@ -180,7 +183,9 @@ async function upload(req: Request, user: GatewayUser, id: string, parts: string
     const { dir, owner } = await directory(root, parts, true);
     try {
       if (owner) await file.chown(owner.uid, owner.gid);
-      if (crateId.test(id) && fileModeFor(user.userId, id) !== "write") return denied();
+      const latest = recheck();
+      if (latest instanceof Response) return latest;
+      if (!isDeepStrictEqual(latest, user) || !canAccess(latest, id, true)) return denied();
       // link, unlike rename, cannot replace an existing entry, even when two
       // members drop the same name at once.
       await link(temp, join(fdPath(dir), name));
@@ -207,10 +212,10 @@ function canAccess(user: GatewayUser, id: string, writing: boolean) {
   return user.keyId !== "portal" && workspaces(user).some(s => s.id === id);
 }
 
-export async function workspaceFiles(req: Request, user: GatewayUser, id?: string): Promise<Response> {
+export async function workspaceFiles(req: Request, user: GatewayUser, id?: string, browserCheck?: Recheck): Promise<Response> {
   try {
     if (id === undefined) {
-      const groups = req.headers.get("x-flatclaw-flatcrates") === "1"
+      const groups = browserCheck || req.headers.get("x-flatclaw-flatcrates") === "1"
         ? cratesFor(user.userId).map(({ id, name, kind, files }) => ({ id, name, kind, files })) : [];
       return Response.json({ workspaces: [...workspaces(user), ...groups] }, { headers: noStore });
     }
@@ -225,7 +230,7 @@ export async function workspaceFiles(req: Request, user: GatewayUser, id?: strin
         ((writing || reading) && !path) || parts.length > MAX_PARTS || Buffer.byteLength(path) > MAX_PATH_BYTES || !parts.every(safeName)) {
       return refused(400, "invalid_path", "Choose a valid file or folder name inside this workspace.");
     }
-    if (writing) return await upload(req, user, id, parts);
+    if (writing) return await upload(req, user, id, parts, browserCheck ?? (() => user.keyId === "portal" ? user : authorize(req)));
     const name = reading ? parts.pop() : undefined;
     const location = await directory(rootFor(user, id), parts, false).catch(err => {
       if (!path && errno(err) === "ENOENT") return null; // No files yet.

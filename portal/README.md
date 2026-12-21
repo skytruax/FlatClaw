@@ -1,37 +1,70 @@
 # FlatClaw Portal
 
-**v0.4.12 | December 21, 2026**
+**Portal 0.4.13 | FlatClaw v0.4.13 | December 21, 2026**
 
-The Portal runs the browser interface and the FlatClaw Gateway preview. It stores users, settings, credentials, assignments, approvals and audit data in SQLite. OpenClaw manages browser chat sessions, schedules, agent settings and per-agent memory. A desktop conversation does not become an OpenClaw chat.
+The Portal runs the browser interface and FlatClaw Gateway. It stores users, settings, credentials, assignments, usage, Gateway approvals and audit data in SQLite. OpenClaw owns its agent sessions and transcripts, schedules, agent settings and per-agent memory. Gateway chat does not create an OpenClaw session.
 
 ## FlatClaw Gateway
 
-Use the **v0.4.12 Portal** with the [FlatCode 7.9.5 VSIX from v0.4.11](../flatcode/README.md) or [FlatCoworker 0.3.4 from source](../flatcoworker/README.md). The Portal enforces the new permissions. Updating a client alone does not change an older server's grants. There is no separate Gateway installer. Direct provider connections do not use Gateway controls.
+There is no separate Gateway installer. [Upgrade the control service](#upgrade-and-migration) for the browser and server changes. [FlatCoworker 0.3.5](../flatcoworker/README.md#build-from-source) is a desktop source preview. Unsigned installers remain private. [FlatCode 7.9.6](../flatcode/README.md) is the VS Code extension. Updating a client alone does not change an older server's permissions.
+
+The Gateway checks the member's assignments against live OpenClaw policy and forwards chat to the selected model's Chat Completions endpoint. Browser and device clients share model access, the weekly token limit, workspace permissions and the approval queue. A direct provider connection bypasses these controls.
+
+### Browser chat
+
+Sign in to the Portal and go to **Chat** (`/me/chat`). With Gateway access enabled and an assigned agent, you use **Browser chat**. No device key is needed. Choose **Personal** or a **FlatCrate**, then check **Model** and **Tools & services**. Use a tool-capable model with **Use tools** checked for file and service requests. You can turn tools off and send a question without them.
+
+| Where | What happens |
+|---|---|
+| **Chats in this tab** | Conversations are separate by project and kept in memory. Save important answers before leaving or reloading. A change in access can clear chat and require a reload. |
+| **Local files** | Import a copy or create and edit text in this browser profile. Files use IndexedDB, scoped to account, agent and project. They can survive a reload but not clearing site data. Download a copy for safekeeping. |
+| Server files | Personal server files and team uploads are separate from Local files. **Upload** copies to the chosen writable destination. Check the folder and who can read it. There is no automatic sync. |
+| Chat attachments | **Send** shares the selected content with the model, not the team. Attach up to five files, 4 MiB total, with UTF-8 text up to 256 KiB per file or images on supported models. For an existing PDF, attach extracted text instead. |
+
+File tools ask before listing, searching, reading or changing files. A search can send names and excerpts to the model. For a model to edit a local file, it must read or save the file in the same turn and match the text exactly once. Close the editor before allowing an edit. In the active server workspace, browser file tools can list files and read text. Use **Upload** yourself to publish a copy.
+
+**OpenClaw history** opens earlier agent conversations read-only. It does not import them or switch the member back to the old composer. Members without Gateway access still use OpenClaw chat. Administrator **Chat As** is a separate OpenClaw path. Check its agent permissions separately.
 
 ### Connect your apps
 
 1. Sign in to your organization's **HTTPS Portal** in a browser. Open **Your apps and teams** (`/me/flatcrates`, or **My apps** for administrators). Check the team names and permissions. You can use assigned models without a team or a connected service.
-2. Under **Personal connections**, authorize each assigned service you need **once**. Check the account and requested scopes before consenting. Use **Connect with Google** for [Google Workspace](#google-workspace). Other services may offer a personal credential form. Both apps reuse your connection wherever permitted. [Figma Canvas](../mcp/public/README.md#pair-figma-canvas) pairs separately to one open document.
-3. Under **Device keys**, check **Starting model** and the provider list. Choose **New key**, name the installation, set an optional expiration and choose **Create key**. Use a different key for each app installation, even on the same computer. Do not make a key per team or project. Keep the dialog open until connected: the full key is shown only once.
+2. Under **Personal connections**, authorize each assigned service you need **once**. Check the account and requested scopes before consenting. See [service setup](#service-setup) for sign-in and token options. Replacing a connection affects the browser and both apps wherever permitted. [Figma Canvas](../mcp/public/README.md#pair-figma-canvas) pairs separately to one open document. For browser-only use, return to **Chat**.
+3. For FlatCode or FlatCoworker, check **Starting model** and the provider list under **Device keys**. Choose **New key**, name the installation, set an optional expiration and choose **Create key**. Use a different key for each app installation, even on the same computer. Do not make a key per team or project. Keep the dialog open until connected: the full key is shown only once.
 4. Use the **Portal address** shown there, without an API path. In FlatCode use **Connect to FlatClaw** and the device key field. In FlatCoworker choose **FlatClaw Gateway**, enter the address and **Device token**, then **Connect to Gateway**. Never put a key in chat, a project file, a URL or a screenshot. This is not your Portal password or a model provider key.
-5. Start in **Personal** with a non-sensitive question. Check the displayed provider, then choose the intended FlatCrate for a read-only trial. FlatCode's status bar offers **Switch FlatClaw workspace**; finish active work before reloading the window. In FlatCoworker choose the project and check **Connections**. Do not upload a file just to test the connection.
+5. Start with a non-sensitive question. Check the displayed provider, then choose the intended FlatCrate for a read-only trial. FlatCode's status bar offers **Switch FlatClaw workspace**; finish active work before reloading the window. In FlatCoworker, use **Quick chat** without project files where available, or select a team under **Team Projects** and check **Connections**. Do not upload a file just to test the connection.
 
-**Switching models** keeps the project and conversation. Select another assigned model in the app for the next turn. Earlier messages, attachments and tool results may go to the new provider. Start a fresh chat and review project memory and attachments if material should not cross providers. Reasoning choices vary by model and may be locked. A missing default blocks session startup; the Gateway does not fail over to another provider.
+**Switching models** keeps the project and conversation. The next send may share earlier messages, including excerpts from attachments and tool results, with a different provider. Browser chat carries forward the visible questions and answers, not raw attachments or tool responses. Start a fresh chat and review project memory and selected files if material should not cross providers. Reasoning choices vary by model and may be locked. A missing default blocks session startup; the Gateway does not fail over to another provider.
 
 **Switching teams** changes the available connections and shared files, not your model grant. FlatCode keeps local chat profiles separate by account and workspace. FlatCoworker keeps managed sessions in memory by workspace during the connection. Neither app shares chats or sign-ins with teammates. A FlatCrate does not restrict a service to team records or isolate a local project directory.
 
 **Sharing files.** Under **My FlatCrates**, expand **Shared files** to list or download files. Only writers can upload. Uploading shares the file with all members, including future members. Attaching it to a question or approving a file read in FlatCoworker sends content to the selected model. A linked local folder stays separate from the team's storage.
 
-**Review actions** in **Approvals** (`/me/approvals`). A local permission prompt is separate. A pending request has not run. Check the account, destination and changes before approving. If an outcome is unclear, verify it in the service before proposing it again. [Service capabilities and exceptions](../mcp/public/README.md) explain which tools can act directly.
+### Human approvals
+
+**Automatic lookups are on by default** in browser chat and FlatCoworker where supported. Both the Gateway and client must recognize the operation. Results can reach the model without a prompt. To review each lookup, uncheck **Tools & services > Auto-approve service lookups** for new messages in the browser tab, or turn off **Auto-approve > Service lookups and built-in calculations** in FlatCoworker and choose **Apply**. The desktop setting covers Gateway chats on that device. [Desktop file permissions](../flatcoworker/README.md#approvals) are separate, project-specific and off by default.
+
+1. Check the tool, arguments, account, destination and proposed changes. **Allow once** lets the client submit a request. It does not approve a held action. Supported writes for Google Workspace, Atlassian Cloud, hosted Slack and Fireflies, Figma and Canvas require a separate Portal decision. [Mailbox, cPanel and some custom tools can act immediately](../mcp/public/README.md#direct-action-connectors).
+2. **Pending means not performed.** Open **Review proposed action** in browser chat, **Review request** in FlatCoworker or **Approvals** (`/me/approvals`) in the trusted Portal. FlatCoworker opens a separate private Portal window (`/desktop/approvals`) for human sign-in. Check the signed-in account. The reviewer's own permissions determine which requests they can decide, not a device key, a request link or **Chat As**.
+3. **Deny** sends nothing. **Approve** permits one dispatch using the requester's credentials after current access checks. For team proposals, both requester and reviewer need write access to that service in that team. Check **Recent decisions**. An approval awaiting confirmation is not a completed action. If the outcome is unclear or failed, check the service before proposing again. The Gateway does not automatically retry a consumed approval.
+
+Pending Gateway proposals expire after seven days or when the FlatCrate is edited. Closing a window does not cancel a request. See [Security](../SECURITY.md) for retention and revocation.
+
+### Scheduled tasks
+
+Open **Scheduled tasks** (`/me/scheduled`) or the same control in managed FlatCoworker. Both manage the **same jobs on your personal OpenClaw agent**, not a copy per project. You can create, edit, pause, resume, run or delete a task. Choose a future time, daily, weekly, monthly, an interval or a custom five-field cron expression. Check the time zone and leave announcements off unless you have checked the configured destination.
+
+New tasks run in isolated OpenClaw sessions even when the client is closed. They use the agent's model, tools and permissions, not the selected FlatCrate, chat history, browser-local files, linked desktop folder or local approvals. Review the agent separately before scheduling unattended work. Do not rely on an interactive Gateway budget or a workstation prompt to limit a job.
+
+**Run now** can queue work. A queued run is not a completed run. Check **Run history** for the result and **View transcript** for available read-only user and agent text. Some runs have no transcript or show only part of one. New one-time tasks remain in the list as disabled after completion so you can review their history. Review results before deleting a task. A queued FlatCoworker follow-up or a FlatCode to-do reminder is not a server schedule.
 
 ### Remove access
 
 | Need | Action |
 |---|---|
 | Lost device or exposed key | In **Device keys**, choose **Revoke** and confirm. That key fails on the next request. Create a replacement only for a trusted installation. Forgetting a key locally does not revoke it. |
-| Wrong service account | Disconnect or replace the personal connection. This affects both apps and all teams using it. Revoke the grant or token at the provider as well if compromised. |
+| Wrong service account | Disconnect or replace the personal connection. This affects all managed clients and teams using it. Revoke the grant or token at the provider as well if compromised. |
 | Team change | In **FlatCrates**, reduce the member's file or service access, or remove the member to stop all team access. Previous downloads and completed actions remain. |
-| All managed devices | Disable the person's Gateway access and save. Revoke outstanding keys before re-enabling. Portal sign-in, team membership and direct providers are separate. |
+| All Gateway clients | Disable the person's Gateway access and save. Revoke outstanding keys before re-enabling. This does not end Portal sign-in, disable OpenClaw chat, cancel jobs or revoke external grants. Review scheduled tasks and pending approvals separately. |
 
 ## Administrator setup
 
@@ -39,10 +72,25 @@ Use the [Linux control image](../infra/control/README.md) with a persistent `/da
 
 1. **Admin > Settings > Inference**: configure a trusted OpenAI-compatible base URL (including `/v1` if required), served model ID and credential. Choose **Chat completions** and **Save and apply**. A Responses-only endpoint is not a Gateway route. A primary endpoint change can affect Portal chat too. For a separate private SGLang route configure `FLATCLAW_PRIVATE_INFERENCE_URL` and `FLATCLAW_PRIVATE_MODEL_ID` together, plus `FLATCLAW_PRIVATE_INFERENCE_API_KEY` if required.
 2. **Settings > FlatClaw Gateway catalog**: add named models actually served by the endpoint. Check context, output, image support and concurrency. A preset or Synthetic import registers choices with OpenClaw, not proof of provider entitlement or a user grant. Unassign an alias before changing its destination.
-3. **Admin > Users**: provision the person's OpenClaw agent and check **Tool access**. Under **FlatClaw Gateway**, refresh, select permitted models, star one available default, enable access and **Save access**. **Assign models** alone does not enable access. For private-only managed inference, assign only a verified private model. The optional weekly limit covers uncached input plus output across the person's devices, models and teams and resets Monday at 00:00 UTC. It is not a provider billing cap.
-4. **Admin > OAuth apps**: for browser sign-in, register the displayed callback and scopes with the provider and save the app credentials. Follow the [Google setup](#google-workspace) or the [connector guide](../mcp/public/README.md) for prerequisites. Under **Admin > Settings > Service connection visibility**, show the service. Under **Admin > Users > Service connections** on a user's page, turn on the **tenant** switch. Saving an OAuth app does neither. Hiding a card is not revocation.
-5. **Admin > FlatCrates**: [set permissions for each member](#flatcrate-permissions). Have each person authorize their own accounts and create their own device keys.
+3. **Admin > Users**: provision the person's OpenClaw agent and check **Tool access**. Under **FlatClaw Gateway**, refresh, select permitted models, star one available default, enable access and **Save access**. **Assign models** alone does not enable access. For private-only managed inference, assign only a verified private model. The optional weekly limit covers uncached input plus output across the person's Gateway browser chats, devices, models and teams and resets Monday at 00:00 UTC. It is not a provider billing cap.
+4. **Admin > Settings**: review [Built-in tools](#built-in-tools) and [Service connections](#service-setup). For provider sign-in, register the callback and scopes shown in **Admin > OAuth apps**. Check both **Visible** and **Enabled** for each intended service.
+5. **Admin > FlatCrates**: [set permissions for each member](#flatcrate-permissions). Have each person authorize their own accounts and create a key only for each installed client.
 6. **Admin > Gateway > Check access** explains saved assignments, not provider connectivity. Confirm the default, an allowed model switch, team boundaries, a harmless read and a denied proposal with test accounts. Revoke a test key and verify the next request is refused. Check the audit log before rolling out more broadly.
+
+### Built-in tools
+
+Under **Admin > Settings > Built-in tools** (`/admin/settings#built-in-tools`), each switch applies to everyone on the next call. All four default **on** for Gateway members with an active agent, including in Personal and files-only FlatCrates. No external service login is required. Select a model that supports tools. Calls check the member's remaining weekly budget; the calculation itself does not add model tokens.
+
+| Gateway tool | Use and limits |
+|---|---|
+| `count_text` | Count words, characters, lines and bytes in up to 64,000 UTF-8 bytes. |
+| `summarize_numbers` | Count, sum, mean, median, minimum and maximum for 1 to 1,000 finite numbers. |
+| `create_pdf` | Supply a title up to 120 characters and up to 64,000 UTF-8 bytes of Western European text. Simple headings and lists, up to 40 pages and 1 MiB. |
+| `run_python` | Short calculations in an isolated Python subset. Simple `math`, `statistics` or `decimal` imports only. Up to 8,000 UTF-8 bytes of code, 0.5 seconds of execution and 16 KiB of output. No host files, network, installed packages or persistent interpreter. |
+
+The browser and FlatCoworker ask before creating a private PDF. The Gateway renders the supplied text. The browser saves the result in **Local files**; FlatCoworker offers a native save dialog. The client does not send the PDF bytes back to the model or upload them automatically. **Upload** in the browser or **Save to team** on a desktop reply is a separate sharing action. Poppler is only for [desktop PDF reading](../flatcoworker/README.md#build-from-source).
+
+Text counts and number summaries can run automatically in both clients. Python asks first in the browser and can run automatically in FlatCoworker under its lookup setting. The [calculation worker](lib/flatcode/python-worker.mjs) uses Monty WebAssembly in a disposable process, not system Python or the Google Workspace reader. The [essentials service](lib/flatcode/essentials.ts) is separate from OpenClaw's own tools.
 
 ### FlatCrate permissions
 
@@ -57,7 +105,23 @@ Choose **New FlatCrate** or **Edit FlatCrate**. Check a member to add them. Choo
 
 **Off** means no grant for that service in this team. Files have no Off setting. For example, a member can upload reports but only read Google Workspace, while another can propose Google changes but cannot upload. Saving an edit expires pending Gateway proposals for the whole FlatCrate. Refresh the apps after changes.
 
-The Gateway uses only the selected team's service grants. Once a service is managed by FlatCrates it cannot fall back to Personal for anyone, even after the last grant is removed. **Company connections** and **Shared folders** on a user's Gateway card are separate personal assignments. Check browser agent access separately: FlatCrate service modes apply to managed apps, not to OpenClaw chat.
+The Gateway uses only the selected team's service grants. Once a service is managed by FlatCrates it cannot fall back to Personal for anyone, even after the last grant is removed. **Company connections** and **Shared folders** on a user's Gateway card are separate personal assignments. FlatCrate modes apply to Gateway browser and device requests, not OpenClaw chat or scheduled runs.
+
+### Service setup
+
+In **Admin > Settings > Service connections**, **Visible** shows the setup card and **Enabled** allows assigned members to use the service. Hiding a card is not revocation. Configure the provider where required, grant the service to each intended member in **Admin > FlatCrates**, then have the member connect under **Personal connections** (`/me/flatcrates#connections`). Refresh the client and try a harmless read in the intended team.
+
+For OAuth, use **Copy URI** in **Admin > OAuth apps**. Register the exact HTTPS callback (`/api/portal/oauth/{service}/callback`) and displayed scopes with the provider, then save the matching client ID and secret in the Portal. **Configured in Portal** does not mean the provider has registered the callback, the tenant enabled the service or a member granted consent. The setup cards link to the provider's settings.
+
+| Service | What to configure |
+|---|---|
+| [Google Workspace](#google-workspace) | Web OAuth client, exact redirect URI, APIs and offline access. Each member selects and authorizes their own account. |
+| Atlassian Cloud | No browser sign-in. Use the Jira Cloud site origin without `/jira` or `/wiki`, the account email and **Create API token** without scopes. Tokens requiring a cloud ID are not supported. |
+| Slack | For hosted MCP, use an MCP-enabled app with PKCE, **OAuth & Permissions > Redirect URLs** and user scopes. A personal user token, not a bot token, offers limited reads only. |
+| Fireflies | Register a client supporting `client_secret_post` and the displayed scopes for hosted MCP. A personal API key allows only meeting, transcript and summary reads. |
+| Figma | Register the redirect URL on a REST OAuth app or use a personal access token with the required scopes. Variables require Enterprise. [Pair Figma Canvas](../mcp/public/README.md#pair-figma-canvas) separately for one open document and FlatCrate. |
+
+Use the [connector guide](../mcp/public/README.md) to compare supported operations and administrator-managed connections. A team grant limits operations, not which records the connected account can see.
 
 ### Google Workspace
 
@@ -65,17 +129,19 @@ Members connect their own Google accounts **after** signing in to the Portal. Us
 
 1. Set `PORTAL_PUBLIC_URL` to the public HTTPS origin. In **Admin > OAuth apps > Google Workspace** (`/admin/settings/oauth-apps#oauth-google`), locate the redirect URI and expand **Required scopes**. HTTP is for loopback development only.
 2. In one Google Cloud project enable the Gmail, Calendar, Drive, Docs, Sheets, Slides, Forms, Chat, Tasks and People APIs. Configure the Chat app for user access. In Google Auth Platform set up the consent screen, branding, audience and data access. Add test users if testing. Restricted scopes may require Workspace administrator approval and Google verification.
-3. Register the exact Portal URI under **Authorized redirect URIs** on the Web client, for example `https://portal.example/api/portal/oauth/google/callback`. Do not add a trailing slash or use a CLI loopback callback. Save the matching client ID and secret in the Portal. If the origin changes, update the registration and save the app again.
-4. Check the visibility and tenant switches from [administrator setup](#administrator-setup). Grant **Google Workspace** to each intended member in at least one FlatCrate. Membership alone does not make the connection available. Check the member's OpenClaw agent and **Tool access** as well.
+3. In **Google Cloud > Clients**, open the matching Web client. Register the exact Portal URI under **Authorized redirect URIs**, not JavaScript origins, for example `https://portal.example/api/portal/oauth/google/callback`. Do not add a trailing slash or use a CLI loopback callback. Save in Google Cloud, then save the matching client ID and secret in the Portal. If the origin changes, update the registration and save the app again.
+4. Check **Visible** and **Enabled** in [service setup](#service-setup). Grant **Google Workspace** to each intended member in at least one FlatCrate. Membership alone does not make the connection available. Check the member's OpenClaw agent and **Tool access** as well.
 5. Each member opens **Your apps and teams > Personal connections** (`/me/flatcrates#connections`), chooses **Connect with Google**, selects the intended account and reviews all permissions. Finish in the same browser with cookies enabled. Check the connected identity, select the team in the app and refresh before trying a read.
 
-The Portal uses the authorization code flow with [S256 PKCE and browser-bound state](lib/credentials/oauth-browser.ts). It requests consent and offline access (`prompt=consent`, `access_type=offline`) so the server can refresh tokens. A new connection requires a refresh token, a verified Google email and [all 18 scopes](lib/openclaw/services/google.plugin.ts). A read-only FlatCrate grant limits Gateway operations, not Google consent. Review write-capable scopes such as `gmail.modify`, `gmail.settings.basic` and `drive` even for readers. Form responses, Chat spaces and memberships, other contacts and the directory have read-only scopes.
+The Portal uses the authorization code flow with [S256 PKCE and browser-bound state](lib/credentials/oauth-browser.ts). It requests account selection, consent and offline access (`prompt=select_account consent`, `access_type=offline`) so the server can refresh tokens. A new connection requires a refresh token, a verified Google email and [all 18 scopes](lib/openclaw/services/google.plugin.ts). A read-only FlatCrate grant limits Gateway operations, not Google consent. Review write-capable scopes such as `gmail.modify`, `gmail.settings.basic` and `drive` even for readers. Form responses, Chat spaces and memberships, other contacts and the directory have read-only scopes.
 
 If Google reports `redirect_uri_mismatch`, compare the client type and exact callback. For an expired or incomplete grant, choose **Reconnect with Google**. External apps in Testing can require consent again after seven days. If Google withholds offline access, remove the app from the Google account's connections and reconnect. Disconnect existing Google accounts before replacing or clearing the client ID. You can rotate the secret for the same client. See the [Google Workspace reader](../mcp/public/README.md#google-workspace-reader) for server requirements and write safeguards.
 
 ### Access checks
 
-The [v1 API](../flatcode/CONTRACT.md) lives at `/api/flatcode/v1`. The [minimum panel protocol](lib/flatcode/access.ts) is `7.9.1`, not a guarantee of team support in older clients. FlatCoworker's wire version is independent of its app version.
+The [device API](../flatcode/CONTRACT.md) lives at `/api/flatcode/v1`. The [minimum panel protocol](lib/flatcode/access.ts) is `7.9.1`, not a guarantee of team support in older clients. FlatCoworker's wire version is independent of its app version. Compatible devices request `X-FlatClaw-Essentials: 1` on `/session` for built-in discovery. Use `tools/list` for the current roster, not cached display labels.
+
+[Browser requests](lib/flatcode/browser.ts) use the signed-in session at `/api/portal/me/gateway`, not bearer tokens. The tab pins the account, agent, workspace and session revision. Writes require a matching origin. [Scheduling](lib/scheduler/tasks.ts) uses the Portal session at `/api/portal/scheduled-tasks` or a device key in personal scope at `/api/flatcode/v1/scheduled-tasks`. Only a Portal administrator can target another owner. A device never inherits administrator privileges.
 
 | Symptom | Check |
 |---|---|
@@ -83,15 +149,18 @@ The [v1 API](../flatcode/CONTRACT.md) lives at `/api/flatcode/v1`. The [minimum 
 | Missing connection or tool | Check the selected team, that member's service grant, visibility during setup, tenant enablement, account authorization, provider scopes, model tool support and OpenClaw tool policy. |
 | File upload refused | Check **Shared files** for this member, not the service mode. Use a new filename and a file no larger than 50 MiB. |
 | 401 / 403 / 426 | Check key expiry or revocation / current permissions / client update respectively. Never send a key to support. |
+| 409 `access_changed` | Reload and confirm the account, model, workspace and permissions. Do not retry in another workspace. |
 | 429 | Distinguish `busy` from `limit_reached`. Check the weekly balance before retrying. |
 
 ## Upgrade and migration
 
-1. Schedule downtime, finish or stop active work and review pending approvals. Back up the **whole control volume** with writers stopped, including SQLite, OpenClaw state, device identity and workspaces. Preserve the matching secrets separately, especially the vault key. Test restoration in an isolated environment.
-2. Rebuild the [control image](../infra/control/README.md#build) from v0.4.12 so Portal, Node connectors and the Python reader match. Keep the [OpenClaw pin](lib/openclaw/version-pin.ts) at `2026.12.1` on Node 24. An older OpenClaw state upgrade by `doctor --fix` is one-way. Roll back with the previous image **and** its matching backup, not an older image against migrated data.
-3. Start one instance. [Portal boot](instrumentation.ts) applies pending [SQLite migrations](lib/db/migrations/) in order. `0011` through `0013` introduced Gateway access, teams and policy. [0014_flatcrate_member_grants](lib/db/migrations/0014_flatcrate_member_grants.sql) gives **existing members** file write access, including in files-only teams, and copies each team's previous service modes to each member. Previously managed services stay reserved, even for empty teams. Do not reapply SQL by hand.
-4. Review the migrated permissions before admitting traffic. The [new-member defaults](#flatcrate-permissions) are not retroactive. Legacy `FLATCLAW_CRATES` deployment seeds still assign file write and the seed's services to each listed member on first creation only. Check old personal grants and replace any legacy `default` model assignment that should have a fixed destination.
-5. Check startup logs, Google callback registration and existing account grants. Ask members to reconnect if the verified identity or required scopes are missing. Test a reader and a writer in the same team, including an upload refusal, a denied proposal and a membership change. Repeat the device and model checks before restoring normal use.
+**From v0.4.12:** no new SQLite migration after `0014` and no new OpenClaw pin. The behavior change still needs review. Existing Gateway members switch to managed browser chat, share their weekly limit with the browser and see prior OpenClaw conversations as read-only history. Built-ins default on. Device keys can manage the owner's OpenClaw tasks and read available run history.
+
+1. Schedule downtime. Finish or stop active work, check scheduled runs and review pending approvals. With writers stopped, back up the **whole control volume**, including SQLite, OpenClaw state, schedules, device identity, workspaces and `flatcode-workspaces/crates/` under the Portal data directory. Preserve matching secrets separately, especially the vault key. Test restoration in isolation.
+2. Rebuild the [control image](../infra/control/README.md#build) from v0.4.13 with the matching Portal lockfile, Node connectors and Google reader. Keep [OpenClaw 2026.12.1](lib/openclaw/version-pin.ts) and Node 24. For custom standalone builds, include the [traced Python worker and Monty dependencies](next.config.ts). If upgrading older OpenClaw state, `doctor --fix` is one-way. Roll back with the previous image **and** matching backup, not an older image against migrated data.
+3. Start one instance. [Portal boot](instrumentation.ts) applies pending [SQLite migrations](lib/db/migrations/) in order. **From earlier releases**, include `0011` through `0013` for Gateway access, teams and policy, then [0014_flatcrate_member_grants](lib/db/migrations/0014_flatcrate_member_grants.sql). It preserves upload rights for existing members, even in files-only teams, copies previous service modes to each member and reserves managed services even for empty teams. Do not reapply SQL by hand.
+4. Review device keys, default models, [built-in switches](#built-in-tools), agent schedules and member grants before admitting traffic. The [new-member defaults](#flatcrate-permissions) are not retroactive. Legacy `FLATCLAW_CRATES` deployment seeds still assign file write and the seed's services to each listed member on first creation only. Check old personal grants and replace any legacy `default` model assignment that should have a fixed destination.
+5. Check startup logs, callback registrations and existing grants. Reconnect Google accounts if verified identity or scopes are missing. With synthetic data, compare a reader and writer in one team, deny a proposal, revoke a device key and check that browser access remains independent. Check PDF saving, a short calculation and a one-time task's history before normal use.
 
 **Changing OpenClaw isolation is separate.** The default shared process is for mutually trusted users. For an existing tenant, follow the [two-phase migration](scripts/migrate-to-per-user-gateways.ts): export while the shared gateway runs, stop it, then apply in `FLATCLAW_GATEWAY_MODE=per-user` and restart the Portal. Verify distinct Unix accounts, file ownership, sessions, schedules and tools. The switch alone does not copy state. A non-root supervisor or `FLATCLAW_GATEWAY_ISOLATION=none` does not provide OS isolation. See [Security](../SECURITY.md).
 
@@ -101,6 +170,7 @@ Use Node 24 as pinned in the [control Dockerfile](../infra/control/Dockerfile), 
 
 ```sh
 npm ci
+npm run lint
 npm run typecheck
 npm test
 npm run dev

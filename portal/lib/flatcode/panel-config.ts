@@ -1,12 +1,17 @@
 import { createHash } from "node:crypto";
 import { minimumPanel, type GatewayUser } from "./access";
 import type { Model } from "./catalog";
+import type { EssentialTool } from "./essentials-settings";
 import { modelSource } from "./model-groups";
 import { levelsFor, reasoningFor } from "./reasoning";
 
-export function panelConfig(user: GatewayUser, models: (Model & { synthetic?: boolean })[], connections: { id: string; revision?: number }[], approvalsUrl: string) {
+export function panelConfig(user: GatewayUser, models: (Model & { synthetic?: boolean })[], connections: { id: string; revision?: number }[],
+  approvalsUrl: string, essentials: EssentialTool[] = []) {
   const model = `flatclaw/${user.access.defaultModelId}`;
-  const managed = connections.filter(({ id }) => user.access.services.includes(id));
+  // This id is reserved. An installed service must never supply a built-in or its approval hints.
+  const managed: { id: string; revision?: number | EssentialTool[] }[] = connections.filter(({ id }) =>
+    id !== "essentials" && user.access.services.includes(id));
+  if (user.agentId && user.access.enabled && essentials.length) managed.unshift({ id: "essentials", revision: essentials });
   const visible = models.filter(m => user.access.modelIds.includes(m.id));
   return {
     server: { name: "FlatClaw", minimumPanel, approvalsUrl },
@@ -47,7 +52,8 @@ export function panelConfig(user: GatewayUser, models: (Model & { synthetic?: bo
 export function sessionResponse(req: Request, config: ReturnType<typeof panelConfig>) {
   const body = JSON.stringify(config);
   const etag = `"${createHash("sha256").update(body).digest("hex")}"`;
-  const headers = { etag, "Cache-Control": "private, no-store", "Content-Type": "application/json", Vary: "Authorization, X-FlatClaw-Workspace" };
+  const headers = { etag, "Cache-Control": "private, no-store", "Content-Type": "application/json",
+    Vary: "Authorization, X-FlatClaw-Workspace, X-FlatClaw-Essentials" };
   return req.headers.get("if-none-match") === etag
     ? new Response(null, { status: 304, headers }) : new Response(body, { headers });
 }

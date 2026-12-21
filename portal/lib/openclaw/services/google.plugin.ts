@@ -159,7 +159,7 @@ registerManagedMcpService({
     authorizationUrl: "https://accounts.google.com/o/oauth2/v2/auth",
     authorizationParams: {
       access_type: "offline",
-      prompt: "consent",
+      prompt: "select_account consent",
     },
     async exchangeCode(code, clientId, clientSecret, redirectUri, codeVerifier): Promise<OauthTokenBundle> {
       if (!/^[\x21-\x7e]{1,4096}$/.test(code) || !codeVerifier || !/^[A-Za-z0-9._~-]{43,128}$/.test(codeVerifier)) {

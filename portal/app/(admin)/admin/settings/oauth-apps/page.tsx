@@ -6,17 +6,19 @@ import "@/lib/openclaw/services";
 import { isServiceEnabled, isServiceHidden, listManagedMcpServices } from "@/lib/openclaw/managed-mcp";
 import { browserAppStatus, browserAuth } from "@/lib/credentials/oauth-browser";
 import { OauthAppForm } from "@/components/services/OauthAppForm";
+import { ProviderLink } from "@/components/services/ProviderLink";
 
 export const dynamic = "force-dynamic";
 
 export default async function OauthAppsPage() {
-  const admin = await requireAdmin();
+  await requireAdmin();
   // Let the callback helper use the same origin rules as the API, including
   // loopback development. No usable fallback if the origin is missing.
   const request = new Request("http://portal.invalid", { headers: await headers() });
   const [enabled, hidden] = await Promise.all([isServiceEnabled("google"), isServiceHidden("google")]);
 
-  const services = listManagedMcpServices().flatMap((svc) => {
+  const registered = listManagedMcpServices();
+  const services = registered.flatMap((svc) => {
     const oauth = browserAuth(svc);
     return oauth ? [{ svc, oauth }] : [];
   });
@@ -40,9 +42,9 @@ export default async function OauthAppsPage() {
       <PageHeader
         eyebrow="Admin"
         title="OAuth applications"
-        description="Configure one OAuth app per provider. Members then sign in with their own accounts. Slack, Fireflies and Figma also accept personal credentials."
+        description="Register each callback with the provider, then save the app here. Members sign in with their own accounts. Slack, Fireflies and Figma also accept personal credentials. The Atlassian connector requires a personal API token."
       />
-      <div className="mx-auto max-w-4xl p-6 space-y-4">
+      <div className="mx-auto max-w-4xl space-y-4 wrap-anywhere p-4 sm:p-6">
 
       {tiles.length === 0 ? (
         <div className="fc-card p-4 text-sm text-[hsl(var(--fc-fg-muted))]">
@@ -69,7 +71,7 @@ export default async function OauthAppsPage() {
                   </span>
                   {t.status.configured ? (
                     <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded text-[hsl(var(--brand-accent))] bg-[hsl(var(--brand-accent))/0.12]">
-                      configured
+                      configured in Portal
                     </span>
                   ) : (
                     <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded text-amber-600 bg-amber-50">
@@ -84,23 +86,32 @@ export default async function OauthAppsPage() {
                   <div className="mt-3 space-y-2 text-xs leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
                     <h3 className="font-semibold">Set up Google sign-in</h3>
                     <ol className="list-decimal space-y-1 pl-4">
-                      <li>In one <a className="underline" href="https://console.cloud.google.com/apis/library" target="_blank" rel="noreferrer">Google Cloud project</a>,
+                      <li>In one <ProviderLink to="googleApis">Google Cloud project</ProviderLink>,
                         enable the Gmail, Calendar, Drive, Docs, Sheets, Slides, Forms, Chat, Tasks and People APIs. Configure the Chat app for user access.</li>
-                      <li>In <a className="underline" href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noreferrer">Google Auth Platform</a>,
+                      <li>In <ProviderLink to="googleAuth">Google Auth Platform</ProviderLink>,
                         configure branding, audience and the scopes below. Add test users if testing. Restricted scopes may need Workspace admin approval and Google verification.</li>
-                      <li>Create an OAuth client of type <strong>Web application</strong>, not Desktop. Add the exact redirect URI below to Authorized redirect URIs, then save its ID and secret here.</li>
-                      <li>Make Google visible in <Link className="underline" href="/admin/settings#service-visibility">Settings</Link> ({hidden ? "hidden" : "visible"}) and turn on the
-                        {" "}<Link className="underline" href={`/admin/users/${encodeURIComponent(admin.id)}#service-connections`}>Google tenant switch</Link> ({enabled ? "on" : "off"}).
-                        Saving this app does not change either setting.</li>
+                      <li>In <ProviderLink to="googleClients">Google Cloud → Clients</ProviderLink>, open the <strong>Web application</strong> matching the client ID below or create one if needed.
+                        Under <strong>Authorized redirect URIs</strong> (not JavaScript origins), add the exact URI below and save in Google Cloud, even if Portal already shows configured.</li>
+                      <li>In <Link className="underline" href="/admin/settings#service-google">Settings → Google Workspace</Link>, turn on both Visible ({hidden ? "off" : "on"}) and Enabled ({enabled ? "on" : "off"}). Saving this app does not change either setting.</li>
                       <li>Grant each member Google access in <Link className="underline" href="/admin/flatcrates">FlatCrates</Link>. Each signs in separately under
                         {" "}<Link className="underline" href="/me/flatcrates#connections">Personal connections</Link> using Connect with Google.</li>
                     </ol>
                     <p>If Google reports <code>redirect_uri_mismatch</code>, check the client type, URL and trailing slash. External apps in Testing may need sign-in again after seven days.</p>
                   </div>
                 )}
-                {t.service === "slack" && <p className="mt-1 text-xs">Use a Slack app enabled for MCP and PKCE with user scopes, not bot scopes.</p>}
-                {t.service === "figma" && <p className="mt-1 text-xs">This is a Figma REST app. Variables require Enterprise. Pair Canvas separately in FlatCrates.</p>}
-                <details className="text-[10.5px] mt-2 text-[hsl(var(--fc-fg-muted))]">
+                {t.service === "slack" && <p className="mt-2 text-xs leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
+                  In <ProviderLink to="slackApps">Slack apps</ProviderLink>, use an internal or Marketplace app enabled for MCP and PKCE.
+                  Under <strong>OAuth &amp; Permissions → Redirect URLs</strong>, add the exact URI below and save. Add the listed scopes as user scopes, not bot scopes.
+                </p>}
+                {t.service === "figma" && <p className="mt-2 text-xs leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
+                  Open the REST OAuth app in <ProviderLink to="figmaApps">Figma My Apps</ProviderLink>. Under <strong>OAuth credentials → Add a redirect URL</strong>,
+                  save the exact URI below. Select the listed OAuth scopes. Variables require Enterprise.{registered.some(s => s.service === "figma_canvas") && " Pair Canvas separately in FlatCrates."}
+                </p>}
+                {t.service === "fireflies" && <p className="mt-2 text-xs leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
+                  See <ProviderLink to="firefliesMcp">Fireflies MCP setup</ProviderLink>. Ask your integration administrator to register the exact URI below and the listed scopes for a client that supports <code>client_secret_post</code>.
+                  Portal needs the registered client ID and secret. It cannot register the app automatically. Use API keys in Personal connections instead.
+                </p>}
+                <details className="text-xs mt-2 text-[hsl(var(--fc-fg-muted))]">
                   <summary className="cursor-pointer hover:text-[hsl(var(--fc-fg-secondary))]">
                     Required scopes ({t.scopes.length})
                   </summary>
@@ -131,17 +142,12 @@ export default async function OauthAppsPage() {
 
       <div className="fc-card p-4 text-xs text-[hsl(var(--fc-fg-muted))]">
         <h3 className="text-sm font-medium text-[hsl(var(--fc-fg-secondary))] mb-1">
-          How redirect URIs work
+          After registering the redirect URI
         </h3>
         <p>
-          The redirect URI generated by this Portal must match exactly what the
-          provider has registered for this OAuth client. The portal&apos;s
-          callback path follows the pattern{" "}
-          <code className="font-mono">
-            {"{portal-base}"}/api/portal/oauth/{"{service}"}/callback
-          </code>
-          . Use the public HTTPS origin of this Portal (HTTP only for local development).
-          Register the same URL and scopes with the provider before members connect.
+          Saving an app here does not change the provider settings or enable the service. Check Visible and Enabled in{" "}
+          <Link className="underline" href="/admin/settings">Settings</Link>, grant access in <Link className="underline" href="/admin/flatcrates">FlatCrates</Link>,
+          then test sign-in under <Link className="underline" href="/me/flatcrates#connections">Personal connections</Link>.
         </p>
       </div>
       </div>

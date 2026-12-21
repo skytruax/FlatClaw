@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdir, rmdir } from 'node:fs/promises';
+import { mkdir, readFile, rmdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
@@ -8,10 +8,47 @@ import { test } from 'node:test';
 import { start } from './server.mjs';
 import { openDesktop } from './window.mjs';
 
-const fileTools = ['list_workspace_files', 'read_workspace_file'];
+const fileTools = ['list_workspace_files', 'read_workspace_file', 'list_files', 'read_file', 'search_files', 'create_file', 'edit_file'];
+
+test('reply links open in the default browser only on user activation', async t => {
+  const { js, waitFor, click, activate, opened, fill, navigation } = await openDesktop(t, { captureLinks: true });
+  const gateway = await start(t);
+  const meeting = 'https://meet.example/view/demo?t=441.29&lang=en#notes';
+  const docs = 'http://docs.example/guide_(intro)';
+  const source = 'https://source.example/page';
+  const credentials = new URL('https://user@example.org/');
+  credentials.password = 'fixture';
+  gateway.complete = () => ({ role: 'assistant', content: [
+    `[**Meeting**](${meeting} "not the real address") and ${docs}. See <${source}>.`,
+    '`https://code.example/` ![preview](https://images.example/pixel) <img src=x>',
+    '[local](/login) [script](javascript:alert(1)) [file](file:///tmp/demo) [custom](other:example)',
+    `[credentials](${credentials}) https://user@example.org/ [ipc](http://ipc.localhost/upload)`,
+    '```\nhttps://code.example/block\n```',
+  ].join('\n\n') });
+  await fill('#address', gateway.address);
+  await fill('#key', gateway.key);
+  await click('#sign-in');
+  await navigation();
+  await fill('#prompt', 'Find sources');
+  await click('#send');
+  await waitFor(() => js($ => !!$('.prose') && $('#stop').hidden));
+  assert.deepEqual(await js(() => Array.from(document.querySelectorAll('.prose a'), link => link.href)), [meeting, docs, source]);
+  assert.equal(await js($ => $('.prose a').title), meeting);
+  assert(await js($ => !$('.prose img, .prose script') && !!$('.prose code')));
+  await click('.prose a'); // A script's click() is not a trusted input event.
+  await fill('#prompt', 'Unsent draft');
+  await activate('.prose a strong');
+  await waitFor(async () => (await readFile(opened, 'utf8')).length > 0);
+  assert.equal(await readFile(opened, 'utf8'), `${meeting}\n`);
+  await activate('.prose a:nth-of-type(2)', '\uE007'); // WebDriver Enter
+  await waitFor(async () => (await readFile(opened, 'utf8')).includes(docs));
+  assert.equal(await readFile(opened, 'utf8'), `${meeting}\n${docs}\n`);
+  assert.equal(await js($ => $('#prompt').value), 'Unsent draft');
+  assert.equal(gateway.completions.length, 1);
+});
 
 test('native FlatCoworker: offline, personal streaming, managed approval and revocation', async t => {
-  const { js, waitFor, click, fill, content, profile, navigation } = await openDesktop(t);
+  const { js, waitFor, click, fill, content, profile, navigation, openTeam } = await openDesktop(t);
   const marker = join(profile, 'remember-v1');
   const ctrlK = () => js($ => $('#prompt').dispatchEvent(new KeyboardEvent('keydown', {
     key: 'k', ctrlKey: true, bubbles: true, cancelable: true,
@@ -60,7 +97,7 @@ test('native FlatCoworker: offline, personal streaming, managed approval and rev
     await click('#send');
     await waitFor(() => js($ => $('#thread .stream')?.textContent === 'Personal'));
     stream.end(delta(' reply') + 'data: [DONE]\n\n');
-    await waitFor(() => js($ => !!$('#thread .prose') && !$('#prompt').disabled));
+    await waitFor(() => js($ => !!$('#thread .prose') && $('#stop').hidden));
     assert.equal(await content('#thread .prose'), 'Personal reply');
   }
 
@@ -109,8 +146,8 @@ test('native FlatCoworker: offline, personal streaming, managed approval and rev
   await fill('#prompt', 'Cancel this draft');
   await click('#send');
   await waitFor(() => js($ => $('#thread .stream')?.textContent === 'Personal'));
-  await click('#send[title="Stop"]');
-  await waitFor(() => stream.destroyed && js($ => !$('#prompt').disabled && !$('.stream')));
+  await click('#stop[title="Stop"]');
+  await waitFor(() => stream.destroyed && js($ => $('#stop').hidden && !$('.stream')));
   assert.equal(await js($ => $('#prompt').value), 'Cancel this draft');
   assert.doesNotMatch(await content('#thread'), /Cancel this draft/);
   await click('#new-session');
@@ -137,7 +174,7 @@ test('native FlatCoworker: offline, personal streaming, managed approval and rev
   assert(await js($ => !$('#thread').textContent && !$('#prompt').value));
   await connect(gateway.address, gateway.key);
   await waitFor(() => js($ => $('#space').value === 'personal' && !$('#switch').disabled));
-  await click('#projects [value="team"]');
+  await openTeam('#team-projects [value="team"]');
   await waitFor(() => js($ => !!$('#files button[title="Attach Bid A.csv"]') && !$('#switch').disabled));
   assert.equal(await content('#space-name'), 'Estimating');
   await navigation();
@@ -156,7 +193,7 @@ test('native FlatCoworker: offline, personal streaming, managed approval and rev
   assert.deepEqual(JSON.parse(await content('#preview pre')), { quote: 42 });
   assert.deepEqual(gateway.calls, []);
   await click('#review[open] #approve');
-  await waitFor(() => js($ => !$('#review').open && !!$('.prose strong') && !$('#prompt').disabled));
+  await waitFor(() => js($ => !$('#review').open && !!$('.prose strong') && $('#stop').hidden));
   assert.equal(await content('.prose strong'), '42');
   assert.deepEqual(gateway.downloads, ['Bid A.csv']);
   assert.deepEqual(gateway.calls, [{ name: 'lookup', arguments: { quote: 42 } }]);
@@ -170,7 +207,7 @@ test('native FlatCoworker: offline, personal streaming, managed approval and rev
   await click('#send');
   await waitFor(() => js($ => !!$('#review[open] #preview pre')));
   await click('#decline');
-  await waitFor(() => js($ => !$('#review').open && !$('#prompt').disabled));
+  await waitFor(() => js($ => !$('#review').open && $('#stop').hidden));
   assert.equal(gateway.calls.length, 1);
   assert.match(await content('#thread'), /declined/i);
 
@@ -179,7 +216,7 @@ test('native FlatCoworker: offline, personal streaming, managed approval and rev
   await click('#send');
   await waitFor(() => js($ => !!$('#review[open] #preview pre')));
   await click('#approve');
-  await waitFor(() => js($ => !$('#review').open && !$('#prompt').disabled));
+  await waitFor(() => js($ => !$('#review').open && $('#stop').hidden));
   assert.match(await content('#thread'), /Not done yet/);
   assert.equal(gateway.calls.length, 2);
   assert.equal(gateway.completions.length, 4);
@@ -187,7 +224,7 @@ test('native FlatCoworker: offline, personal streaming, managed approval and rev
   gateway.fail = [429, 'limit_reached', 'Do not expose server diagnostics'];
   await fill('#prompt', 'Budget-limited draft');
   await click('#send');
-  await waitFor(() => js($ => !$('#prompt').disabled && $('#banner').textContent.includes('weekly token limit')));
+  await waitFor(() => js($ => $('#stop').hidden && $('#banner').textContent.includes('weekly token limit')));
   assert.doesNotMatch(await content('#banner'), /diagnostics/);
   assert.equal(await js($ => $('#prompt').value), 'Budget-limited draft');
   assert.equal(gateway.completions.length, 5);
@@ -205,7 +242,7 @@ test('native FlatCoworker: offline, personal streaming, managed approval and rev
   delete gateway.session.config.provider.flatclaw.models.company;
   await fill('#prompt', 'Keep this draft unsent');
   await click('#send');
-  await waitFor(() => js($ => $('#model-title').textContent === 'Choose model' && !$('#prompt').disabled));
+  await waitFor(() => js($ => $('#model-title').textContent === 'Choose model' && $('#stop').hidden));
   await click('#send');
   await waitFor(() => js($ => !!$('#panel[open] .model-choice')));
   assert.deepEqual(await choices(), ['images']);
@@ -263,7 +300,7 @@ test('native FlatCoworker: offline, personal streaming, managed approval and rev
 });
 
 test('Gateway projects isolate sessions, drafts, attachments and model context until disconnect', async t => {
-  const { js, waitFor, click, fill, content, navigation, resize } = await openDesktop(t);
+  const { js, waitFor, click, fill, content, navigation, resize, openTeam } = await openDesktop(t);
   const gateway = await start(t);
   gateway.noTool = true;
   async function connect() {
@@ -271,7 +308,7 @@ test('Gateway projects isolate sessions, drafts, attachments and model context u
     await fill('#key', gateway.key);
     await click('#sign-in');
     await waitFor(() => js($ => $('#space').value === 'personal' && !$('#switch').disabled));
-    await click('#projects [value="team"]');
+    await openTeam('#team-projects [value="team"]');
     await waitFor(() => js($ => !!$('#files [title="Attach Bid A.csv"]') && !$('#switch').disabled));
     await navigation();
   }
@@ -279,7 +316,7 @@ test('Gateway projects isolate sessions, drafts, attachments and model context u
     const count = gateway.completions.length;
     await fill('#prompt', message);
     await click('#send');
-    await waitFor(() => gateway.completions.length > count && js($ => !$('#prompt').disabled && !!$('#thread .answer')));
+    await waitFor(() => gateway.completions.length > count && js($ => $('#stop').hidden && !!$('#thread .answer')));
   }
   async function select(selector) {
     await click(selector);
@@ -291,7 +328,7 @@ test('Gateway projects isolate sessions, drafts, attachments and model context u
   await navigation();
   await click('#toggle');
   await navigation();
-  assert(await js($ => !$('#sidebar').offsetWidth));
+  assert(await js($ => !$('#sidebar').offsetWidth && !$('#editor').offsetWidth));
   assert(await js($ => $('#pick-folder').offsetWidth && $('#new-project').offsetWidth));
   await click('#toggle');
   await send('First team question');
@@ -306,7 +343,7 @@ test('Gateway projects isolate sessions, drafts, attachments and model context u
   assert.doesNotMatch(await content('#thread'), /Second team/);
   assert.equal(await js($ => $('#prompt').value), 'Team follow-up');
   assert.match(await content('#attached'), /Schedule.txt/);
-  await select('#projects [value="personal"]');
+  await select('#quick-chat');
   assert.equal(await content('#thread'), '');
   assert.equal(await content('#attached'), '');
   assert.equal(await js($ => $('#prompt').value), '');
@@ -314,7 +351,7 @@ test('Gateway projects isolate sessions, drafts, attachments and model context u
   await send('My separate question');
   assert.doesNotMatch(JSON.stringify(gateway.completions[2]), /team question|Schedule|Team follow-up/);
   await fill('#prompt', 'My own draft');
-  await fill('#space', 'team');
+  await click('#team-projects [value="team"]');
   await navigation();
   assert.equal(await js($ => $('#prompt').value), 'Team follow-up');
   assert.match(await content('#attached'), /Schedule.txt/);
@@ -328,20 +365,15 @@ test('Gateway projects isolate sessions, drafts, attachments and model context u
   await fill('#prompt', 'Remove me');
   const team = gateway.spaces.pop();
   await click('#refresh');
-  await waitFor(() => js($ => $('#prompt').value === 'My own draft' && !$('#projects [value="team"]')));
+  await waitFor(() => js($ => $('#prompt').value === 'My own draft' && !$('#team-projects [value="team"]')));
   await navigation();
   assert.match(await content('#thread'), /My separate question/);
   assert.doesNotMatch(await content('#desk'), /team question|Remove me/);
   gateway.spaces.push(team);
-  const listings = () => gateway.requests.filter(path => path === '/workspaces/personal').length;
-  const prior = listings();
-  gateway.holdListing = Promise.withResolvers();
-  t.after(() => gateway.holdListing.resolve());
   await click('#refresh');
-  await waitFor(() => listings() > prior && js($ => !$('#desk').inert && !!$('#projects [value="team"]')));
-  await click('#projects [value="team"]');
-  await waitFor(() => js($ => $('#desk').inert && $('#space').value === 'personal'));
-  gateway.holdListing.resolve();
+  await waitFor(() => js($ => !$('#desk').inert && !!$('#team-projects [value="team"] .join-label')));
+  assert(!gateway.requests.includes('/workspaces/personal'));
+  await openTeam('#team-projects [value="team"]');
   await navigation();
   assert.equal(await js($ => $('#space').value), 'team');
   assert.equal(await content('#thread'), '');
@@ -349,7 +381,7 @@ test('Gateway projects isolate sessions, drafts, attachments and model context u
   await fill('#prompt', 'Revoked before send');
   gateway.spaces.pop();
   await click('#send');
-  await waitFor(() => js($ => !$('#prompt').disabled && !$('#projects [value="team"]')));
+  await waitFor(() => js($ => $('#stop').hidden && !$('#team-projects [value="team"]')));
   assert.equal(await js($ => $('#prompt').value), '');
   assert.equal(await content('#thread'), '');
   assert.equal(gateway.completions.length, 4);
@@ -359,7 +391,7 @@ test('Gateway projects isolate sessions, drafts, attachments and model context u
   gateway.spaces.push(team);
   await click('[data-provider="flatclaw"]');
   await connect();
-  await select('#projects [value="personal"]');
+  await select('#quick-chat');
   assert.equal(await content('#thread'), '');
   assert.equal(await js($ => $('#prompt').value), '');
   assert.doesNotMatch(await content('#history'), /My separate question|My own draft/);
@@ -367,7 +399,7 @@ test('Gateway projects isolate sessions, drafts, attachments and model context u
 });
 
 test('Portal onboarding, explicit team selection and two models in the same conversation', async t => {
-  const { js, click, fill, navigation, waitFor, content, resize } = await openDesktop(t);
+  const { js, click, fill, navigation, waitFor, content, resize, openTeam } = await openDesktop(t);
   const gateway = await start(t);
   const id = `crate-${'f'.repeat(32)}`;
   gateway.session.user.id = '2'.repeat(64);
@@ -394,8 +426,8 @@ test('Portal onboarding, explicit team selection and two models in the same conv
   await waitFor(() => js($ => $('#space').value === 'personal' && !$('#switch').disabled));
   await resize(800, 570);
   await navigation();
-  assert.equal(await content('#team-count'), '1 team');
-  assert.match(await content('#empty-help'), /personal workspace/);
+  assert.equal(await content('#team-count'), '2 teams');
+  assert.match(await content('#empty-help'), /open a local folder/);
   assert.equal(await content('.team-shortcuts button'), 'Design group');
   assert(gateway.scopes.every(s => !s.scope && !s.route.includes(id) && !s.route.includes('/team')));
   assert.deepEqual(gateway.rpc, []);
@@ -405,21 +437,25 @@ test('Portal onboarding, explicit team selection and two models in the same conv
   // Intercept even the test clipboard write. No external browser or account is opened.
   await js(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: text => { window.setupCopy = text; } } }) && true);
   await click('#copy-setup');
-  assert.equal(await js(() => window.setupCopy), `${gateway.address}/me/flatcrates`);
+  assert.equal(await js(() => window.setupCopy), `${gateway.address}/me/flatcrates#connections`);
   await click('#buttons .outlined');
   await fill('#prompt', 'Personal draft');
-  await click('.team-shortcuts button');
+  await openTeam('.team-shortcuts button');
   await navigation();
   await waitFor(() => js($ => !!$('#files [title="Attach design.txt"]')));
   assert.equal(await js($ => $('#prompt').value), '');
   assert.match(await content('#managed-home'), /Slack/);
+  await click('#connections');
+  assert.match(await content('.connected-service'), /Slack.*Connected/s);
+  assert.doesNotMatch(await content('#details'), /Fireflies/);
+  await click('#buttons .outlined');
   assert.deepEqual(gateway.rpc, []);
   const send = async model => {
     await click('#send');
     await waitFor(() => js($ => $('#review').open));
     assert.equal(await content('#review-title'), 'Send read_thread to slack?');
     await click('#approve');
-    await waitFor(() => js(($, m) => !$('#prompt').disabled && $('#thread').textContent.includes(`Answer from ${m}`), model));
+    await waitFor(() => js(($, m) => $('#stop').hidden && $('#thread').textContent.includes(`Answer from ${m}`), model));
   };
   await fill('#prompt', 'Team opening');
   await send('company');
@@ -453,7 +489,7 @@ test('Portal onboarding, explicit team selection and two models in the same conv
   assert.equal(await js(() => document.querySelectorAll('#history .history-entry').length), 1);
   assert.match(await content('#history'), /2 replies/);
   assert(!gateway.requests.some(route => route.startsWith('/me/') || route.includes('oauth')));
-  await click('#projects [value="personal"]');
+  await click('#quick-chat');
   await navigation();
   assert.equal(await js($ => $('#prompt').value), 'Personal draft');
   assert.equal(await content('#thread'), '');
@@ -461,7 +497,7 @@ test('Portal onboarding, explicit team selection and two models in the same conv
 });
 
 test('team-only account waits for a choice and explains missing tools without opening Portal', async t => {
-  const { js, fill, click, waitFor, content, navigation } = await openDesktop(t);
+  const { js, fill, click, waitFor, content, navigation, openTeam } = await openDesktop(t);
   const gateway = await start(t);
   const id = `crate-${'e'.repeat(32)}`;
   gateway.session.user.id = '3'.repeat(64);
@@ -476,7 +512,7 @@ test('team-only account waits for a choice and explains missing tools without op
   await waitFor(() => js($ => !!$('.team-shortcuts button') && !$('#switch').disabled));
   assert(await js($ => $('#prompt').readOnly && !$('#space').value));
   assert.deepEqual(gateway.requests, ['/session', '/workspaces']);
-  await click('.team-shortcuts button');
+  await openTeam('.team-shortcuts button');
   await navigation();
   assert.match(await content('#managed-home'), /No (tools|service connections).*Portal/);
   await click('#connections');
@@ -486,8 +522,49 @@ test('team-only account waits for a choice and explains missing tools without op
   assert(!gateway.requests.some(route => route.startsWith('/me/')));
 });
 
+test('Connections names active services, separates built-ins, and refreshes without provider calls', async t => {
+  const { js, click, fill, waitFor, content, navigation, openTeam } = await openDesktop(t);
+  const gateway = await start(t);
+  const id = `crate-${'f'.repeat(32)}`;
+  gateway.session.workspaceId = 'personal';
+  gateway.session.user.id = '1'.repeat(64);
+  gateway.session.config.mcp = {};
+  const team = structuredClone(gateway.session);
+  team.workspaceId = id;
+  const service = id => ({ type: 'remote', enabled: true, oauth: false, url: '${FLATCODE}/mcp/' + id });
+  team.config.mcp = { fireflies: service('fireflies'), essentials: service('essentials'), slack: { ...service('slack'), enabled: false } };
+  team.connectionAccess = { fireflies: 'read', slack: 'write', office: gateway.key };
+  team.builtInTools = ['create_pdf', 'run_python', gateway.key];
+  gateway.spaces.push({ id, kind: 'flatcrate', name: 'Meetings', files: 'write' });
+  gateway.projectFiles.set(id, new Map());
+  gateway.policies.set(id, team);
+  await fill('#address', gateway.address);
+  await fill('#key', gateway.key);
+  await click('#sign-in');
+  await waitFor(() => js($ => !!$('.team-shortcuts button') && !$('#switch').disabled));
+  await openTeam(`#team-projects [value="${id}"]`);
+  await navigation();
+  assert.equal(await content('#count'), '1');
+  await click('#connections');
+  assert.match(await content('.connected-service'), /Fireflies.*Read only.*Connected/s);
+  assert.match(await content('#details'), /Built-in tools.*PDF creation, Python calculations/s);
+  assert.doesNotMatch(await content('#details'), /Slack|office/i);
+  assert.ok(!(await content('#details')).includes(gateway.key));
+  team.connectionAccess.fireflies = 'write';
+  gateway.etag = '"v2"';
+  await click('#buttons button:nth-child(2)');
+  await waitFor(() => js($ => $('#popup').open && $('.connected-service')?.textContent.includes('Read & write')));
+  delete team.config.mcp.fireflies;
+  gateway.etag = '"v3"';
+  await click('#buttons button:nth-child(2)');
+  await waitFor(() => js($ => $('#popup').open && $('#count').textContent === '0'));
+  assert.doesNotMatch(await content('#details'), /Fireflies/);
+  assert.match(await content('#details'), /No service connections/);
+  assert.deepEqual(gateway.rpc, []);
+});
+
 test('six assigned services: bounded search, scoped approval, stale capabilities and direct isolation', async t => {
-  const { js, click, fill, navigation, waitFor, content } = await openDesktop(t);
+  const { js, click, fill, navigation, waitFor, content, openTeam } = await openDesktop(t);
   const gateway = await start(t);
   const crate = `crate-${'c'.repeat(32)}`;
   const matrix = [
@@ -537,13 +614,13 @@ test('six assigned services: bounded search, scoped approval, stale capabilities
     await click('#send');
   }
   const review = () => waitFor(() => js($ => !!$('#review[open] #preview pre')));
-  const rejected = () => waitFor(() => js($ => !$('#review').open && !$('#prompt').disabled
+  const rejected = () => waitFor(() => js($ => !$('#review').open && $('#stop').hidden
     && !!$('#prompt').value && !$('#banner').hidden));
   await fill('#address', gateway.address);
   await fill('#key', gateway.key);
   await click('#sign-in');
   await waitFor(() => js($ => $('#space').value === 'personal' && !$('#switch').disabled));
-  await click(`#projects [value="${crate}"]`);
+  await openTeam(`#team-projects [value="${crate}"]`);
   await navigation();
   assert.equal(await content('#count'), '6');
   const aliases = [];
@@ -566,7 +643,7 @@ test('six assigned services: bounded search, scoped approval, stale capabilities
     assert(selected.tools[0].function.description.includes(`${service}-selected`));
     assert(!JSON.stringify(selected).includes('-filler'));
     await click('#approve');
-    await waitFor(() => js(($, id) => !$('#prompt').disabled && $('#thread').textContent.includes(`${id} complete`), service));
+    await waitFor(() => js(($, id) => $('#stop').hidden && $('#thread').textContent.includes(`${id} complete`), service));
     assert.equal(gateway.calls.length, before + 1);
     assert.deepEqual(gateway.rpc.at(-1), { scope: crate, service, method: 'tools/call', params: { name, arguments: args } });
     assert.equal(await content('#review-title'), '');
@@ -574,6 +651,35 @@ test('six assigned services: bounded search, scoped approval, stale capabilities
   assert(gateway.rpc.some(r => r.service === 'google' && r.params?.cursor === 'cursor-128'));
   assert(gateway.rpc.every(r => r.scope === crate && matrix.some(([id]) => id === r.service)));
   assert.equal(gateway.devices.size, 1);
+
+  // With large catalogs, aliases selected via search must keep the same consent
+  // boundary as a tool listed directly in Quick chat.
+  const transcript = ['fireflies', 'fireflies_get_transcript', { transcriptId: 'fixture' }];
+  const [service, name, args] = transcript;
+  gateway.catalogs.get(service).push({ ...tool(name, 'Read a transcript', args), _meta: { 'flatclaw/automatic': true } });
+  gateway.complete = select(transcript);
+  await send('Find the meeting transcript');
+  await waitFor(() => gateway.calls.length === 7 && js($ => $('#stop').hidden && !$('#review').open));
+  assert.deepEqual(gateway.rpc.at(-1), { scope: crate, service, method: 'tools/call', params: { name, arguments: args } });
+  await click('#auto-approve');
+  assert.ok(await js($ => $('#auto-lookups').checked && !$('#auto-local').checked && !$('#auto-local-write').checked));
+  await click('#auto-local');
+  await click('#panel-body .primary');
+  await waitFor(() => js($ => !$('#panel').open));
+  assert.equal(await content('#auto-approve'), 'Auto-approve: eligible lookups, local reads');
+  const requestCount = gateway.requests.length;
+  await click('#auto-approve');
+  await click('#auto-lookups');
+  await click('#panel-body .primary');
+  await waitFor(() => js($ => !$('#panel').open));
+  assert.equal(gateway.requests.length, requestCount, 'opting out does not renew existing file grants');
+  assert.equal(await content('#auto-approve'), 'Auto-approve: local reads');
+  await send('Ask before looking up the transcript');
+  await review();
+  assert.equal(await content('#review-title'), `Send ${name} to ${service}?`);
+  await click('#decline');
+  await waitFor(() => js($ => $('#stop').hidden));
+  assert.equal(gateway.calls.length, 7);
 
   // A second page must replace (not append to or reinterpret) the first page.
   let stale;
@@ -596,7 +702,7 @@ test('six assigned services: bounded search, scoped approval, stale capabilities
   assert.equal(JSON.parse(secondPage.messages.at(-1).content).matches, 145);
 
   for (const [name, args] of [[search, { service: 'disabled' }], [search, { service: 'google', command: 'forbidden' }],
-    [search, { service: '../other' }], [aliases[0], {}], ['read_file', { path: 'notes.txt' }]]) {
+    [search, { service: '../other' }], [aliases[0], {}], ['read_file', { path: '../notes.txt' }], ['edit_file', { path: 'notes.txt', text: 'denied' }]]) {
     gateway.complete = () => call('denied', name, args);
     await send('Invalid action');
     await rejected();
@@ -627,7 +733,7 @@ test('six assigned services: bounded search, scoped approval, stale capabilities
   await click('#approve');
   await rejected();
   assert.equal(gateway.onList, null);
-  assert.equal(gateway.calls.length, 6);
+  assert.equal(gateway.calls.length, 7);
   for (const turn of gateway.completions) {
     assert.equal(turn.parallel_tool_calls, false);
     assert.deepEqual(turn.tools.filter(t => fileTools.includes(t.function.name)).map(t => t.function.name), fileTools);
@@ -642,7 +748,7 @@ test('six assigned services: bounded search, scoped approval, stale capabilities
   gateway.revoked = true;
   await click('#approve');
   await waitFor(() => js($ => !!$('#welcome[open]') && !$('#review').open));
-  assert.equal(gateway.calls.length, 6);
+  assert.equal(gateway.calls.length, 7);
   assert.equal(await content('#thread'), '');
   assert.equal(await content('#preview'), '');
 
@@ -673,7 +779,7 @@ test('six assigned services: bounded search, scoped approval, stale capabilities
   await send('First private request');
   await rejected();
   await send('Fresh direct request');
-  await waitFor(() => js($ => !$('#prompt').disabled && $('#thread').textContent.includes('Direct reply')));
+  await waitFor(() => js($ => $('#stop').hidden && $('#thread').textContent.includes('Direct reply')));
   assert.equal(gateway.requests.length, count);
   assert.equal(requests.length, 2);
   for (const { url, headers, body } of requests) {
@@ -689,7 +795,7 @@ test('six assigned services: bounded search, scoped approval, stale capabilities
 });
 
 test('FlatCrates bind policy, tools, model choices, conversations and files to the current assignment', async t => {
-  const { js, waitFor, click, fill, content, navigation } = await openDesktop(t);
+  const { js, waitFor, click, fill, content, navigation, openTeam } = await openDesktop(t);
   const gateway = await start(t);
   const a = `crate-${'a'.repeat(32)}`, b = `crate-${'b'.repeat(32)}`;
   gateway.session.workspaceId = 'personal';
@@ -707,7 +813,7 @@ test('FlatCrates bind policy, tools, model choices, conversations and files to t
     gateway.projectFiles.set(id, new Map([['notes.txt', id === a ? 'First body' : 'Second body']]));
   }
   const select = async id => {
-    await click(`#projects [value="${id}"]`);
+    await openTeam(`#team-projects [value="${id}"]`);
     await navigation();
     assert.equal(await js($ => $('#space').value), id);
   };
@@ -715,15 +821,15 @@ test('FlatCrates bind policy, tools, model choices, conversations and files to t
     await fill('#prompt', text);
     await click('#send');
   };
-  const ready = () => waitFor(() => js($ => !$('#prompt').disabled && !!$('#thread .answer')));
+  const ready = () => waitFor(() => js($ => $('#stop').hidden && !!$('#thread .answer')));
   await fill('#address', gateway.address);
   await fill('#key', gateway.key);
   await click('#sign-in');
   await waitFor(() => js($ => $('#space').value === 'personal' && !$('#switch').disabled));
   await navigation();
-  assert.equal(await js(() => document.querySelectorAll('.crate-label').length), 2);
+  assert.equal(await js(() => document.querySelectorAll('#team-projects [value^="crate-"] .join-label').length), 2);
   await select(a);
-  assert.equal(await content('#space-kind'), 'FlatCrate');
+  assert.equal(await content('#space-kind'), 'Team Project');
   assert(await js($ => $('#reasoning').hidden));
   assert.equal(await content('#count'), '1');
   assert.equal(gateway.scopes.find(s => s.scope === a).tag, undefined);
@@ -773,7 +879,7 @@ test('FlatCrates bind policy, tools, model choices, conversations and files to t
   await click('.model-choice[value="private"]');
   assert.equal(await js($ => $('#reasoning-effort').value), '', 'Same alias, different FlatCrate');
   await waitFor(() => js($ => !!$('#files [title="Attach notes.txt"]')));
-  await js(() => window.ondrop({ preventDefault() {}, dataTransfer: { files: [new File(['Second upload'], 'upload.txt')] } }));
+  await js($ => window.ondrop({ target: $('#drop'), preventDefault() {}, dataTransfer: { files: [new File(['Second upload'], 'upload.txt')] } }));
   assert.match(await content('#popup h2'), /FlatCrate: Notes \(2\)/);
   await click('#popup[open] .primary');
   await waitFor(() => js($ => !!$('#files [title="Attach upload.txt"]')));
@@ -813,7 +919,7 @@ test('FlatCrates bind policy, tools, model choices, conversations and files to t
   await waitFor(() => js($ => $('#review').open));
   gateway.spaces = gateway.spaces.filter(s => s.id !== a);
   await click('#approve');
-  await waitFor(() => js($ => !$('#prompt').disabled && $('#prompt').readOnly && !$('#review').open));
+  await waitFor(() => js($ => $('#stop').hidden && $('#prompt').readOnly && !$('#review').open));
   assert.equal(gateway.calls.length, 1, 'Lost membership while awaiting approval');
   assert.equal(await content('#thread'), '');
   assert.equal(await content('#attached'), '');
@@ -853,7 +959,7 @@ test('managed reasoning follows defaults, respects locks and forgets stale overr
     const before = gateway.completions.length;
     await fill('#prompt', text);
     await click('#send');
-    await waitFor(() => gateway.completions.length > before && js($ => !$('#prompt').disabled));
+    await waitFor(() => gateway.completions.length > before && js($ => $('#stop').hidden));
     const body = gateway.completions.at(-1);
     if (effort) assert.equal(body.reasoning_effort, effort);
     else assert(!Object.hasOwn(body, 'reasoning_effort'));
@@ -877,7 +983,7 @@ test('managed reasoning follows defaults, respects locks and forgets stale overr
   gateway.session.reasoning.company = { levels: ['max'], default: 'max', locked: true };
   await fill('#prompt', 'Review me before sending');
   await click('#send');
-  await waitFor(() => js($ => !$('#prompt').disabled && !!$('.effort-lock')));
+  await waitFor(() => js($ => $('#stop').hidden && !!$('.effort-lock')));
   assert.equal(await content('#reasoning'), 'Max');
   assert(await js($ => !$('#reasoning select') && $('.effort-lock').title.includes('Locked')));
   assert.equal(await js($ => $('#prompt').value), 'Review me before sending');

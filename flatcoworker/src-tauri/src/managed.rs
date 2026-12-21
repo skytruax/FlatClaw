@@ -1,6 +1,6 @@
 use crate::{workspace::string, Reply};
 use serde_json::{json, Value};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use uuid::Uuid;
 
 const UNASSIGNED: &str = "Workspace no longer assigned. Refresh your workspaces.";
@@ -8,7 +8,9 @@ const UNASSIGNED: &str = "Workspace no longer assigned. Refresh your workspaces.
 // Connection-local only. No personal library, disk serialization, tool payloads or file bodies.
 #[derive(Default)]
 pub struct ManagedSessions {
-    assigned: HashSet<String>,
+    // A writable destination needs an explicit grant from the Gateway. A
+    // legacy listing without a file mode is never enough for a model write.
+    assigned: HashMap<String, Option<String>>,
     items: VecDeque<Conversation>,
 }
 
@@ -19,27 +21,41 @@ struct Conversation {
 }
 
 impl ManagedSessions {
+    pub fn write_destination(&self, space: &str) -> Option<&str> {
+        self.assigned.get(space)?.as_deref()
+    }
+
     pub fn remove(&mut self, space: &str) {
         self.assigned.remove(space);
         self.items.retain(|item| item.space != space);
     }
 
     pub fn assign(&mut self, spaces: &Value) -> Vec<String> {
-        let next = spaces
+        let next: HashMap<_, _> = spaces
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|s| s["id"].as_str().map(str::to_owned))
+            .filter_map(|s| {
+                let name = s["name"]
+                    .as_str()
+                    .filter(|_| s["kind"] == "flatcrate" && s["files"] == "write");
+                Some((s["id"].as_str()?.to_owned(), name.map(str::to_owned)))
+            })
             .collect();
-        let removed = self.assigned.difference(&next).cloned().collect();
+        let removed = self
+            .assigned
+            .keys()
+            .filter(|k| !next.contains_key(*k))
+            .cloned()
+            .collect();
         self.assigned = next;
         self.items
-            .retain(|item| self.assigned.contains(&item.space));
+            .retain(|item| self.assigned.contains_key(&item.space));
         removed
     }
 
     fn index(&self, space: &str, id: &Value) -> Result<Option<usize>, String> {
-        if !self.assigned.contains(space) {
+        if !self.assigned.contains_key(space) {
             return Err(UNASSIGNED.into());
         }
         if id.is_null() {
@@ -90,7 +106,7 @@ impl ManagedSessions {
         Ok(json!({"items": items}))
     }
 
-    pub fn record(&mut self, input: &Value, answer: &str) -> Reply {
+    pub fn record(&mut self, input: &Value, answer: &str, activity: &[Value]) -> Reply {
         let space = string(&input["space"])?;
         let mut item = match self.index(space, &input["sessionId"])? {
             Some(i) => self.items.remove(i).expect("selected conversation"),
@@ -104,9 +120,9 @@ impl ManagedSessions {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
-        item.turns
-            .push(json!({"question":input["text"], "answer":answer,
-            "model":input["model"], "files":input["paths"], "time":time}));
+        let turn = json!({"question":input["text"], "answer":answer,
+            "model":input["model"], "files":input["paths"], "time":time, "activity":activity});
+        item.turns.push(turn);
         let id = json!(item.id);
         self.items.push_front(item);
         Ok(id)
@@ -125,12 +141,12 @@ mod tests {
         sessions.assign(&both);
         let mut input =
             json!({"space":"team", "text":"Budget", "model":"test", "paths":["bids.csv"]});
-        let id = sessions.record(&input, "First reply").unwrap();
+        let id = sessions.record(&input, "First reply", &[]).unwrap();
         assert!(sessions.turns("personal", &id).is_err());
         assert_eq!(sessions.list("personal", "").unwrap()["items"], json!([]));
         input["sessionId"] = id.clone();
         input["space"] = json!("personal");
-        assert!(sessions.record(&input, "Wrong scope").is_err());
+        assert!(sessions.record(&input, "Wrong scope", &[]).is_err());
         assert_eq!(
             sessions.list("team", "REPLY").unwrap()["items"][0]["id"],
             id
@@ -150,13 +166,13 @@ mod tests {
         let mut sessions = ManagedSessions::default();
         sessions.assign(&json!([{"id":"team"}]));
         let mut input = json!({"space":"team", "text":"Initial", "model":"test", "paths":["bids.csv"], "local":"private data"});
-        let id = sessions.record(&input, "Initial reply").unwrap();
-        let other = sessions.record(&input, "Another chat").unwrap();
+        let id = sessions.record(&input, "Initial reply", &[]).unwrap();
+        let other = sessions.record(&input, "Another chat", &[]).unwrap();
         assert_ne!(id, other);
         input["sessionId"] = id.clone();
         for n in 1..=21 {
             input["text"] = json!(format!("Question {n}"));
-            assert_eq!(sessions.record(&input, "Reply").unwrap(), id);
+            assert_eq!(sessions.record(&input, "Reply", &[]).unwrap(), id);
         }
         let turns = sessions.turns("team", &id).unwrap();
         assert_eq!(turns.len(), 22);

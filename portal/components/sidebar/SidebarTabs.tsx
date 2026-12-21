@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import FileExplorer from "@/components/files/FileExplorer";
 import { SessionList } from "@/components/sessions/SessionList";
 import ApprovalsPanel, { useApprovals } from "@/components/approvals/ApprovalsPanel";
@@ -11,6 +11,7 @@ interface SidebarTabsProps {
   activeSessionKey: string;
   className?: string;
   initialTab?: "sessions" | "files" | "approvals";
+  gatewayFiles?: ReactNode;
 }
 
 type TabKey = "sessions" | "files" | "approvals";
@@ -21,8 +22,9 @@ export function SidebarTabs({
   activeSessionKey,
   className,
   initialTab = "sessions",
+  gatewayFiles,
 }: SidebarTabsProps) {
-  const [tab, setTab] = useState<TabKey>(initialTab);
+  const [tab, setTab] = useState<TabKey>(gatewayFiles ? "files" : initialTab);
 
   const approvals = useApprovals(agentId);
   const pendingCount = approvals.data?.pending.length ?? 0;
@@ -38,7 +40,7 @@ export function SidebarTabs({
         role="tablist"
         className="flex border-b border-[hsl(var(--fc-bg-tertiary))] text-xs"
       >
-        <Tab label="Sessions" active={tab === "sessions"} onClick={() => setTab("sessions")} />
+        {!gatewayFiles && <Tab label="Sessions" active={tab === "sessions"} onClick={() => setTab("sessions")} />}
         <Tab label="Files" active={tab === "files"} onClick={() => setTab("files")} />
         <Tab
           label="Approvals"
@@ -48,20 +50,21 @@ export function SidebarTabs({
         />
       </div>
       <div className="flex-1 min-h-0">
-        {tab === "sessions" ? (
+        {gatewayFiles && <div className={tab === "files" ? "flex h-full min-h-0 flex-col" : "hidden"}>{gatewayFiles}</div>}
+        {tab === "approvals" ? (
+          <ApprovalsPanel {...approvals} />
+        ) : gatewayFiles ? null : tab === "sessions" ? (
           <SessionList
             agentId={agentId}
             targetUserId={targetUserId}
             activeKey={activeSessionKey}
           />
-        ) : tab === "files" ? (
+        ) : (
           <FileExplorer
             agentId={agentId}
             targetUserId={targetUserId}
             className="h-full border-0 rounded-none ring-0 bg-transparent"
           />
-        ) : (
-          <ApprovalsPanel {...approvals} />
         )}
       </div>
     </div>

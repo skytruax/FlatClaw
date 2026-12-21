@@ -1,6 +1,6 @@
 use crate::{
     changes,
-    client::{valid_model, Client},
+    client::{valid_model, Client, FileConsent},
     credentials,
     folder::Folder,
     library::Library,
@@ -67,7 +67,7 @@ pub fn context(turns: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-fn save_copy(path: &Path, data: &[u8]) -> Reply {
+pub(crate) fn save_copy(path: &Path, data: &[u8]) -> Reply {
     let error = "Choose a new file name in a writable folder.";
     let mut file =
         tempfile::NamedTempFile::new_in(path.parent().ok_or(error)?).map_err(|_| error)?;
@@ -83,33 +83,44 @@ fn read_file(folder: &Folder, path: &str) -> Reply {
     folder.read(path)
 }
 
-async fn pick_project(name: &Value) -> Result<Option<Folder>, String> {
-    let new_name = if name.is_null() {
-        None
-    } else {
-        Some(string(name)?.to_owned())
-    };
-    let title = if new_name.is_some() {
+pub(crate) async fn choose_file<
+    F: std::future::Future<Output = Option<rfd::FileHandle>> + Send + 'static,
+>(
+    window: &WebviewWindow,
+    open: impl FnOnce(rfd::AsyncFileDialog) -> F + Send + 'static,
+) -> Result<Option<rfd::FileHandle>, String> {
+    let dialog = crate::on_ui(window, move |main| {
+        open(rfd::AsyncFileDialog::new().set_parent(&main))
+    })
+    .await?;
+    Ok(dialog.await)
+}
+
+async fn pick_folder(window: &WebviewWindow, create: bool) -> Result<Option<Folder>, String> {
+    let title = if create {
         "Choose a parent folder"
     } else {
         "Choose a project folder"
     };
-    let Some(handle) = rfd::AsyncFileDialog::new()
-        .set_title(title)
-        .pick_folder()
-        .await
-    else {
+    let Some(handle) = choose_file(window, move |d| d.set_title(title).pick_folder()).await? else {
         return Ok(None);
     };
-    blocking(move || {
-        let selected = Folder::from_picker(handle.path())?;
-        match new_name {
-            None => Ok(selected),
-            Some(name) => selected.create_project(&name),
-        }
-    })
-    .await
-    .map(Some)
+    blocking(move || Folder::from_picker(handle.path()))
+        .await
+        .map(Some)
+}
+
+async fn pick_project(window: &WebviewWindow, name: &Value) -> Result<Option<Folder>, String> {
+    let Some(parent) = pick_folder(window, !name.is_null()).await? else {
+        return Ok(None);
+    };
+    if name.is_null() {
+        return Ok(Some(parent));
+    }
+    let name = string(name)?.to_owned();
+    blocking(move || parent.create_project(&name))
+        .await
+        .map(Some)
 }
 
 impl Workspace {
@@ -151,6 +162,14 @@ impl Workspace {
         }
     }
 
+    pub fn project_id(&self) -> Option<&str> {
+        let folder = self.local_folder()?;
+        match self.client.as_ref().filter(|api| api.managed()) {
+            Some(api) => api.space(),
+            None => Some(&self.projects.get(folder.root())?.id),
+        }
+    }
+
     fn clear(&mut self) -> Reply {
         self.turn = None;
         self.undo = None;
@@ -163,9 +182,98 @@ impl Workspace {
 
     pub async fn assignments(&mut self, window: &WebviewWindow) -> Reply {
         let spaces = self.gateway()?.spaces().await;
+        let spaces = spaces.and_then(|list| self.project_spaces(list));
+        let destination = self
+            .gateway()?
+            .space()
+            .and_then(|id| self.managed.write_destination(id))
+            .map(str::to_owned);
         let removed = self.managed.assign(spaces.as_ref().unwrap_or(&Value::Null));
         self.removed(window, removed)?;
+        // File grants can change independently of the /session validator.
+        if let Some(space) = self.gateway()?.space() {
+            if destination.as_deref() != self.managed.write_destination(space) {
+                let files = spaces
+                    .as_ref()
+                    .ok()
+                    .and_then(Value::as_array)
+                    .and_then(|list| list.iter().find(|entry| entry["id"] == space))
+                    .map(|entry| &entry["files"]);
+                let event = json!({"connection":self.gateway()?.view["connection"],"project":space,"files":files,"fileAccessChanged":true});
+                self.client
+                    .as_mut()
+                    .ok_or("Not connected.")?
+                    .set_file_consent(FileConsent::default());
+                notify(window, event)?;
+            }
+        }
         spaces
+    }
+
+    fn project_spaces(&self, mut list: Value) -> Reply {
+        let spaces = list.as_array_mut().ok_or("Invalid workspace list.")?;
+        let mut personal = false;
+        for entry in spaces.iter_mut() {
+            let id = string(&entry["id"])?;
+            if id == "personal" {
+                personal = true;
+                entry["name"] = json!("Quick chat");
+            } else {
+                entry["linked"] = json!(self.linked.contains_key(id));
+            }
+        }
+        // Revoking personal access drops all derived capabilities and their
+        // conversation histories through the same removal path as a team.
+        if personal {
+            let mut locals: Vec<_> = self
+                .linked
+                .iter()
+                .filter(|(id, _)| crate::client::local_project(id))
+                .map(|(id, folder)| json!({"id":id, "kind":"local", "name":folder.info()["name"]}))
+                .collect();
+            locals.sort_by(|a, b| {
+                a["name"]
+                    .as_str()
+                    .cmp(&b["name"].as_str())
+                    .then(a["id"].as_str().cmp(&b["id"].as_str()))
+            });
+            spaces.extend(locals);
+        }
+        Ok(list)
+    }
+
+    fn link_project(&mut self, team: Option<&str>, folder: Folder, name: Option<&str>) -> Reply {
+        self.managed
+            .turns(team.unwrap_or("personal"), &Value::Null)?;
+        if team.is_some_and(|id| {
+            id == "personal" || crate::client::local_project(id) || self.linked.contains_key(id)
+        }) {
+            return Err("Select an unlinked team project.".into());
+        }
+        let path = name.map(|name| folder.root().join(name));
+        let root = path.as_deref().unwrap_or(folder.root());
+        for (id, other) in &self.linked {
+            if name.is_none()
+                && team.is_none()
+                && crate::client::local_project(id)
+                && other.root() == root
+            {
+                other.validate()?;
+                return Ok(json!(id));
+            }
+            if root.starts_with(other.root()) || other.root().starts_with(root) {
+                return Err("Choose a folder separate from your other projects.".into());
+            }
+        }
+        let folder = match name {
+            Some(name) => folder.create_project(name)?,
+            None => folder,
+        };
+        let id = team
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("local:{}", uuid::Uuid::new_v4().simple()));
+        self.linked.insert(id.clone(), folder);
+        Ok(json!(id))
     }
 
     fn removed(&mut self, window: &WebviewWindow, removed: Vec<String>) -> Result<(), String> {
@@ -180,6 +288,7 @@ impl Workspace {
             {
                 api.clear_policy();
                 self.turn = None;
+                self.undo = None;
             }
             notify(
                 window,
@@ -299,6 +408,11 @@ impl Workspace {
             self.undo = None;
             turns
         };
+        if self.folder.as_ref().map(Folder::root) != folder.as_ref().map(Folder::root) {
+            if let Some(api) = &mut self.client {
+                api.set_file_consent(FileConsent::default());
+            }
+        }
         self.folder = folder;
         Ok(
             json!({"turns":turns, "session":self.client.as_ref().map(|c| &c.view),
@@ -307,11 +421,13 @@ impl Workspace {
     }
 
     async fn disconnect(&mut self, window: &WebviewWindow, reason: &str) -> Reply {
+        let closed = crate::approvals::close(window);
         *self = Self::new(self.dir.clone());
         // Clear the view immediately, but always revoke opt-in even if the window closed.
         let reset = notify(window, json!({"signedOut":true,"reason":reason}));
         let dir = self.dir.clone();
         let cleanup = blocking(move || credentials::clear(&dir)).await;
+        closed?;
         reset?;
         if let Err(message) = cleanup {
             // The request that triggered revocation belongs to the previous session.
@@ -448,7 +564,59 @@ impl Workspace {
             }
             "connect" if self.client.is_none() => return self.connect(a, false).await,
             "disconnect" => return self.disconnect(window, "").await,
+            "openApprovals" => {
+                let id = if a.is_null() { None } else { Some(string(a)?) };
+                crate::approvals::open(window, &self.gateway()?.address, id).await?;
+                return Ok(Value::Null);
+            }
+            "scheduledTasks" => return self.gateway()?.schedule(string(a)?, b, c).await,
             "spaces" => return self.assignments(window).await,
+            "setFileApprovals" => {
+                let project = string(a)?;
+                if self.project_id() != Some(project) {
+                    return Err("Choose the current project.".into());
+                }
+                // Turning approvals off (including on a model switch) needs no network access.
+                if b.is_null() {
+                    let api = self.client.as_mut().ok_or("Not connected.")?;
+                    api.set_file_consent(FileConsent::default());
+                    return Ok(api.view["fileConsent"].clone());
+                }
+                let api = self.client.as_ref().ok_or("Not connected.")?;
+                if api.managed() && self.check_policy(window, project).await? {
+                    return Err("Access changed. Review your project settings again.".into());
+                }
+                self.local_folder()
+                    .ok_or("Open a folder first.")?
+                    .validate()?;
+                let api = self.client.as_ref().ok_or("Not connected.")?;
+                let model = api.chat_model(string(b)?, &Value::Null)?;
+                let consent = FileConsent {
+                    project: project.to_owned(),
+                    model: string(b)?.to_owned(),
+                    local_read: c["localRead"] == true,
+                    local_write: c["localWrite"] == true,
+                    shared_read: c["sharedRead"] == true,
+                    shared_create: c["sharedCreate"] == true,
+                };
+                if !model.tools
+                    || json!(model.source) != c["source"]
+                    || (!api.managed() && api.view["model"] != *b)
+                    || (consent.shared_read && api.file_space().is_none())
+                    || (consent.shared_create
+                        && api
+                            .file_space()
+                            .and_then(|id| self.managed.write_destination(id))
+                            .is_none())
+                {
+                    return Err(
+                        "Check your model and project access, then refresh and try again.".into(),
+                    );
+                }
+                let client = self.client.as_mut().ok_or("Not connected.")?;
+                client.set_file_consent(consent);
+                return Ok(client.view["fileConsent"].clone());
+            }
             "managedSessions" => {
                 self.active(string(a)?)?;
                 return self
@@ -459,26 +627,41 @@ impl Workspace {
                 let space = string(a)?;
                 // Never switch the policy if the requested conversation belongs elsewhere.
                 self.managed.turns(space, b)?;
+                if space != "personal" {
+                    self.linked
+                        .get(space)
+                        .ok_or("Choose a folder for this project first.")?
+                        .validate()?;
+                }
                 self.policy(window, space).await?;
+                self.undo = None;
                 return Ok(
                     json!({"turns":self.managed.turns(space, b)?, "session":self.active(space)?.view,
                         "localProject":self.linked.get(space).map(Folder::info)}),
                 );
             }
-            "linkFolder" | "unlinkFolder" => {
-                let space = string(a)?;
-                self.active(space)?;
-                if action == "unlinkFolder" {
-                    self.linked.remove(space);
-                    return Ok(Value::Null);
-                }
-                let Some(folder) = pick_project(b).await? else {
+            "linkFolder" => {
+                let team = if a.is_null() { None } else { Some(string(a)?) };
+                self.managed
+                    .turns(team.unwrap_or("personal"), &Value::Null)?;
+                let name = if b.is_null() { None } else { Some(string(b)?) };
+                let Some(folder) = pick_folder(window, name.is_some()).await? else {
                     return Ok(Value::Null);
                 };
-                self.check_policy(window, space).await?;
-                let info = folder.info();
-                self.linked.insert(space.to_owned(), folder);
-                return Ok(info);
+                // A picker can remain open through membership changes. Do not
+                // switch the active policy or grant access on cancellation.
+                self.assignments(window).await?;
+                return self.link_project(team, folder, name);
+            }
+            "unlinkFolder" => {
+                let space = string(a)?;
+                self.active(space)?;
+                if self.linked.remove(space).is_some() {
+                    self.undo = None;
+                    self.managed.remove(space);
+                    self.client.as_mut().ok_or("Not connected.")?.clear_policy();
+                }
+                return Ok(Value::Null);
             }
             "files" => return self.active(string(a)?)?.files(string(a)?, string(b)?).await,
             "refreshPolicy" => {
@@ -496,11 +679,10 @@ impl Workspace {
                     .next()
                     .unwrap_or_default()
                     .replace(['<', '>', ':', '"', '\\', '|', '?', '*'], "_");
-                let Some(file) = rfd::AsyncFileDialog::new()
-                    .set_title("Save a copy")
-                    .set_file_name(name)
-                    .save_file()
-                    .await
+                let Some(file) = choose_file(window, move |d| {
+                    d.set_title("Save a copy").set_file_name(name).save_file()
+                })
+                .await?
                 else {
                     return Ok(json!(false));
                 };
@@ -514,16 +696,17 @@ impl Workspace {
             _ => (),
         }
         if self.client.as_ref().is_some_and(Client::managed) {
-            // The editor can save local changes. Managed model calls have no
-            // write tools, Git access, export or access to the personal library.
-            if !matches!(action, "browse" | "readFile" | "findFiles" | "saveFile") {
+            // Managed projects have no Git, export or personal library access.
+            if action == "undoEdit" {
+                self.check_policy(window, string(&args[3])?).await?;
+            } else if !matches!(action, "browse" | "readFile" | "findFiles" | "saveFile") {
                 return Err("Personal history is unavailable in a managed workspace.".into());
             }
             self.active(string(&args[3])?)?;
         }
         match action {
             "pickFolder" => {
-                let Some(next) = pick_project(a).await? else {
+                let Some(next) = pick_project(window, a).await? else {
                     return Ok(Value::Null);
                 };
                 return Ok(json!(self.register(next)));
@@ -544,8 +727,17 @@ impl Workspace {
             "browse" | "readFile" | "findFiles" | "changes" | "saveFile" | "undoEdit" => {
                 let folder = self.local_folder().cloned().ok_or("Open a folder first.")?;
                 let action = action.to_owned();
-                let undo = self.undo.clone();
                 let restoring = action == "undoEdit";
+                let undo = self.undo.as_ref().filter(|_| restoring).cloned();
+                if restoring {
+                    let edit = undo.as_ref().ok_or("No edit to undo.")?;
+                    if edit["project"] != args[3]
+                        || self.project_id() != Some(string(&args[3])?)
+                        || edit["path"] != *a
+                    {
+                        return Err("This edit belongs to another project or file.".into());
+                    }
+                }
                 let result = blocking(move || {
                     let path = args[0].as_str().unwrap_or_default();
                     match action.as_str() {
@@ -614,11 +806,12 @@ impl Workspace {
             }
             "exportSession" => {
                 let data = lib.markdown(string(a)?)?;
-                let Some(file) = rfd::AsyncFileDialog::new()
-                    .set_title("Export a plain-text copy")
-                    .set_file_name("Conversation.md")
-                    .save_file()
-                    .await
+                let Some(file) = choose_file(window, |d| {
+                    d.set_title("Export a plain-text copy")
+                        .set_file_name("Conversation.md")
+                        .save_file()
+                })
+                .await?
                 else {
                     return Ok(json!(false));
                 };
@@ -692,6 +885,41 @@ mod tests {
         assert!(parent.create_project("Site notes").is_err());
         assert!(project.create_project("notes.txt").is_err());
         assert_eq!(read_file(&project, "notes.txt").unwrap(), saved);
+    }
+
+    #[test]
+    fn managed_projects_keep_folders_separate_and_depend_on_their_assignment() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = Workspace::new(dir.path().into());
+        let parent = Folder::open(dir.path()).unwrap();
+        let local = parent.create_project("Local").unwrap();
+        let team = parent.create_project("Team").unwrap();
+        let child = local.create_project("Child").unwrap();
+        let assignment = json!({"id":"team","kind":"flatcrate","name":"Shared","files":"write"});
+        let both = json!([{"id":"personal"}, assignment]);
+        ws.managed.assign(&both);
+        let id = ws.link_project(None, local.clone(), None).unwrap();
+        assert!(crate::client::local_project(id.as_str().unwrap()));
+        assert_eq!(ws.link_project(None, local.clone(), None).unwrap(), id);
+        for overlap in [local, parent, child] {
+            assert!(ws.link_project(Some("team"), overlap, None).is_err());
+        }
+        ws.link_project(Some("team"), team, None).unwrap();
+        let projects = ws.project_spaces(both).unwrap();
+        ws.managed.assign(&projects);
+        assert_eq!(projects[0]["name"], "Quick chat");
+        assert_eq!(projects[1]["linked"], true);
+        assert_eq!(projects[2], json!({"id":id,"kind":"local","name":"Local"}));
+        assert_eq!(ws.managed.write_destination("team"), Some("Shared"));
+        assert_eq!(ws.managed.write_destination(id.as_str().unwrap()), None);
+        let remaining = ws.project_spaces(json!([assignment])).unwrap();
+        let removed = ws.managed.assign(&remaining);
+        assert!(removed.iter().any(|item| item == &id));
+        assert!(ws
+            .managed
+            .turns(id.as_str().unwrap(), &Value::Null)
+            .is_err());
+        assert!(ws.managed.turns("team", &Value::Null).is_ok());
     }
 
     #[test]

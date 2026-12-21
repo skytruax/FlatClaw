@@ -1,12 +1,13 @@
 import { createEditor } from './editor.js';
-import { Folder } from 'lucide';
-import { el, icon, node, answer, question, connectionInfo, showSession, showReasoning, spaceIcon } from './view.js';
+import { Folder, MessageSquare, ShieldCheck } from 'lucide';
+import { el, icon, node, answer, question, connectionInfo, showSession, showReasoning, spaceIcon, isTeam, commitKey, typeahead } from './view.js';
 import { modelPicker } from './models.js';
+import { schedulePanel } from './schedule.js';
 
 const stages = ['Backlog', 'Active', 'Done'];
 const clock = value => new Date(value).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
-export function workbench({ call, ask, notice, attach, reset, connection, update, key, snapshot, restore, activateSpace, locked }) {
+export function workbench({ call, ask, notice, attach, reset, connection, update, key, snapshot, restore, activateSpace, locked, refreshSpaces, closeSpace, saveReply }) {
   const panel = el('panel');
   const body = el('panel-body');
   let state, project, recent, provider, ticket = 0, review;
@@ -17,19 +18,11 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
   let projects = [local], projectId = null, currentId = null, sequence = 0, navigating = false;
   let matches = [], unavailable = false;
   const savedId = id => id?.startsWith('draft:') ? null : id;
-  const wide = matchMedia('(min-width: 1200px)');
-  let sidebar = true;
-  function layout() {
-    const visible = sidebar && (!managed() || wide.matches || el('editor').hidden);
-    el('sidebar').hidden = !visible;
-    el('toggle').setAttribute('aria-expanded', String(visible));
-  }
-  wide.onchange = layout;
   const editor = createEditor({ host: el('editor'), call, ask, notice, attach,
     visibility(visible) {
       el('show-files').setAttribute('aria-expanded', String(visible));
       el('local-project').setAttribute('aria-expanded', String(visible));
-      layout();
+      el('toggle').setAttribute('aria-expanded', String(visible));
     },
     insert(text) {
       if (locked() || navigating || !project || (managed() && connection().space !== projectId)) return;
@@ -42,9 +35,7 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     },
   });
   function showSidebar(visible) {
-    sidebar = visible;
-    if (visible && managed() && !wide.matches && !el('editor').hidden) editor.hide();
-    else layout();
+    return visible && project ? editor.show() : editor.hide();
   }
   const safe = fn => async event => {
     try { await fn(event); }
@@ -60,6 +51,110 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     return control;
   };
   const bind = (id, action) => { el(id).onclick = safe(action); };
+  const lookupKey = 'flatcoworker:auto-lookups';
+  let automaticReads = false;
+  try {
+    const saved = localStorage.getItem(lookupKey);
+    automaticReads = saved === null || saved === 'true';
+  } catch { notice('Could not load your lookup preference. Lookups will ask first.'); }
+  const hasLookups = () => managed() && !!connection().space && connection().hasLookups === true;
+  function fileSettings() {
+    const current = connection();
+    const consent = current?.fileConsent;
+    return consent && consent.model === current.model && consent.project === projectId ? consent : null;
+  }
+  function renderApprovals() {
+    const current = connection();
+    const control = el('auto-approve');
+    control.hidden = (!project && !hasLookups()) || !current?.models.find(m => m.id === current.model)?.tools;
+    const settings = fileSettings();
+    const scopes = [hasLookups() && automaticReads && 'eligible lookups',
+      settings?.localRead && 'local reads', settings?.localWrite && (managed() ? 'local writes' : 'Agent writes'),
+      settings?.sharedRead && 'shared reads', settings?.sharedCreate && 'shared creation'].filter(Boolean);
+    control.textContent = `Auto-approve: ${scopes.join(', ') || 'Off'}`;
+  }
+  function setupProjects() {
+    document.documentElement.classList.add('project-layout');
+    const approvals = button('Auto-approve: Off', () => {
+      if (!connection() || (!project && !hasLookups()) || locked() || navigating) return;
+      const current = connection();
+      const model = current.models.find(m => m.id === current.model);
+      const active = projects.find(p => p.id === projectId);
+      if (!model?.tools || !active) return;
+      const settings = fileSettings();
+      display('Auto-approve', 'project-panel');
+      const option = (scope, checked, label) => {
+        const input = node('input');
+        input.id = `auto-${scope}`;
+        input.type = 'checkbox';
+        input.checked = !!checked;
+        const row = node('label', 'row read-choice');
+        row.append(input, node('span', '', label));
+        body.append(row);
+        return input;
+      };
+      const lookups = hasLookups() && option('lookups', automaticReads, 'Service lookups and built-in calculations');
+      if (lookups) body.append(node('p', 'hint', 'For all Gateway chats on this device. Only reviewed reads, such as Fireflies transcripts, and sandboxed calculations marked by your Gateway can run without asking. Results go to the model. External changes still require approval.'));
+      if (project) body.append(node('strong', '', `Files in ${active.name}`),
+        node('p', 'hint', `Allow ${model.name} via ${current.company} to do the following without asking in this project. Reads share file contents, including extracted PDF text, with the model.`));
+      const local = project && option('local', settings?.localRead, `List, search and read local files in ${project}`);
+      const write = project && option('local-write', settings?.localWrite, `Create and edit local text files in ${project}${current.direct ? ' (Agent mode only)' : ''}`);
+      const shared = project && managed() && isTeam(active) && option('shared', settings?.sharedRead, `List and read shared files in ${active.name}`);
+      const create = shared && active.files === 'write' && option('shared-create', settings?.sharedCreate, `Create new shared documents visible to everyone in ${active.name}`);
+      if (project) body.append(node('p', 'hint', 'Use only with trusted files. Local writes can replace existing text. File permissions reset when you change model, project or connection, or access changes.'));
+      const save = button('Apply', async () => {
+        if (connection() !== current || projectId !== active.id || model.id !== current.model || locked() || navigating) return;
+        save.disabled = true;
+        try {
+          const options = project && { localRead: local.checked, localWrite: write.checked, sharedRead: !!shared?.checked, sharedCreate: !!create?.checked };
+          // A device-only lookup change must not renew project grants or need a network round trip.
+          if (options && Object.entries(options).some(([key, enabled]) => enabled !== !!settings?.[key])) {
+            const next = await call('setFileApprovals', active.id, Object.values(options).some(Boolean) ? model.id : null,
+              { ...options, source: model.source });
+            if (connection() !== current || projectId !== active.id || current.model !== model.id) return;
+            current.fileConsent = next;
+          }
+          if (lookups && automaticReads !== lookups.checked) {
+            automaticReads = lookups.checked;
+            try { localStorage.setItem(lookupKey, String(automaticReads)); }
+            catch { notice('Could not save the lookup preference. This change applies until you quit.'); }
+          }
+          renderHome();
+          if (save.isConnected) panel.close();
+        } finally { save.disabled = false; }
+      }, 'primary');
+      const row = node('div', 'row');
+      row.append(button('Cancel', () => panel.close()), save);
+      body.append(row);
+    });
+    approvals.id = 'auto-approve';
+    approvals.setAttribute('aria-haspopup', 'dialog');
+    el('privacy').after(approvals);
+    el('sidebar').hidden = true;
+    el('toggle').setAttribute('aria-controls', 'editor');
+    el('toggle').setAttribute('aria-expanded', String(!el('editor').hidden));
+    el('projects-title').textContent = 'Local Projects';
+    const quick = button('', () => switchProject(managed() ? 'personal' : null), 'project-entry');
+    quick.id = 'quick-chat';
+    quick.append(icon(MessageSquare), 'Quick chat');
+    el('projects-heading').before(quick);
+    const heading = node('div', 'row rail-heading');
+    heading.id = 'team-heading';
+    const title = node('h2', '', 'Team Projects');
+    title.id = 'team-title';
+    heading.append(title, el('team-count'), el('refresh'));
+    const teams = node('div');
+    teams.id = 'team-projects';
+    teams.setAttribute('role', 'group');
+    teams.setAttribute('aria-labelledby', title.id);
+    el('projects').after(heading, teams);
+    el('rail').append(el('account'));
+    el('unlink-folder').title = 'Close project without deleting files';
+    el('unlink-folder').setAttribute('aria-label', 'Close project');
+    typeahead(el('projects'), '.project-entry');
+    typeahead(teams, '.project-entry');
+  }
+  setupProjects();
   function display(title, cls = '') {
     el('panel-title').textContent = title;
     panel.className = cls;
@@ -68,6 +163,12 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
   }
   panel.querySelector('button').onclick = () => panel.close();
   panel.onclose = () => { if (!panel.open) body.replaceChildren(); };
+  schedulePanel({ panel, body, button, call, ask, display, connection, locked: () => locked() || navigating });
+  const inbox = button('Approvals', () => call('openApprovals'));
+  inbox.id = 'approvals';
+  inbox.title = 'Sign in to review requests and recent decisions';
+  inbox.prepend(icon(ShieldCheck));
+  el('scheduled-tasks').before(inbox);
 
   function setMode(mode) {
     el('mode').value = mode;
@@ -77,9 +178,8 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
       ? 'Ask about saved files and PDFs in your local project. No attachment needed.'
       : 'Ask a question, attach files or open a local project to chat about its files.';
     el('privacy').textContent = !provider ? 'Files and drafts stay on this device until you connect and send.'
-      : mode === 'chat' && project ? `Chat goes to ${provider.company}. You approve each local file request.`
-      : mode === 'chat' ? `Chat and attachments go to ${provider.company}. No folder access.`
-      : mode === 'agent' ? 'Review each folder action before sharing or changing files.' : 'Read-only plan. Review each request before sharing project data.';
+      : project ? `${mode === 'agent' ? 'Agent can edit local files.' : 'Read only.'} Chat and file reads go to ${provider.company}.`
+      : `Chat and attachments go to ${provider.company}. No folder access.`;
   }
   el('mode').onchange = safe(async () => {
     if (managed()) return;
@@ -92,6 +192,7 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     provider = value;
     update(value);
     showSession(value);
+    renderApprovals();
   }
   function showManaged(value) {
     const model = value.models.find(m => m.id === value.model);
@@ -129,6 +230,8 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     editor.reset(name, managed() ? projectId : null);
     el('git').hidden = managed() || !git;
     el('undo-edit').hidden = true;
+    if (managed()) el('auto-approve').after(el('undo-edit'));
+    else el('git').before(el('undo-edit'));
     el('linked-folder').hidden = !managed() || !name;
     el('local-name').textContent = managed() && name ? name : '';
     el('local-project').title = managed() && name ? `Show or hide local files: ${name}` : '';
@@ -146,40 +249,40 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
   }
   const discardEdits = () => !editor.dirty() || ask('Discard unsaved edits?',
     'Unsaved edits to the open file will be lost. Your chat draft will stay with its session.', 'Discard edits');
-  const canPick = () => !managed() || (!!projectId && projectId === connection().space);
-  const pick = (name = null) => navigate(async () => {
+  const canPick = () => !managed() || projects.some(p => p.id === 'personal');
+  const pick = (name = null, team = null) => navigate(async () => {
     const target = projectId, account = connection()?.connection;
     const current = () => target === projectId && account === connection()?.connection;
-    if (!canPick() || !await discardEdits() || !current()) return false;
+    if (!(team ? managed() && projects.includes(team) : canPick()) || !await discardEdits() || !current()) return false;
     if (managed()) {
-      const info = await call('linkFolder', target, name);
-      if (!info || !current()) return false;
-      // A local folder changes neither the Gateway conversation nor its draft.
-      setProject(info.name);
-      renderHome();
-    } else {
-      const id = await call('pickFolder', name);
-      if (!id || !current()) return false;
-      const available = await call('projects');
-      if (!current()) return false;
-      projects = [local, ...available];
-      if (id !== projectId || unavailable) await activate(id, last.get(id) ?? null);
-      else renderProjects();
+      const id = await call('linkFolder', team?.id ?? null, name);
+      if (!id || account !== connection()?.connection) return false;
+      await refreshSpaces(id);
+      return projectId === id;
     }
+    const id = await call('pickFolder', name);
+    if (!id || !current()) return false;
+    const available = await call('projects');
+    if (!current()) return false;
+    projects = [local, ...available];
+    if (id !== projectId || unavailable) await activate(id, last.get(id) ?? null);
+    else renderProjects();
     await editor.show();
     return true;
   });
   el('editor').addEventListener('pickfolder', safe(() => pick()));
   bind('pick-folder', () => pick());
-  bind('new-project', () => {
-    if (!canPick() || locked() || navigating) return;
-    display('New local project', 'project-panel');
-    const label = node('label', '', 'Project name');
+  bind('new-project', () => createProject());
+  function createProject(team = null) {
+    if ((!team && !canPick()) || locked() || navigating) return;
+    display(team ? `New folder for ${team.name}` : 'New local project', 'project-panel');
+    const label = node('label', '', team ? 'Local folder name' : 'Project name');
     const input = node('input', 'field');
     label.htmlFor = input.id = 'project-name';
     input.maxLength = 255;
     input.autocomplete = 'off';
     input.spellcheck = false;
+    if (team) input.value = team.name;
     const error = node('p', 'error');
     error.id = 'project-error';
     error.setAttribute('role', 'alert');
@@ -192,28 +295,41 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
         return;
       }
       panel.close();
-      await pick(name);
+      await pick(name, team);
     }, 'primary');
     create.id = 'create-project';
     input.oninput = () => { error.textContent = ''; };
-    input.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) create.click(); };
+    input.onkeydown = event => { if (commitKey(event)) create.click(); };
     const row = node('div', 'row');
     row.append(button('Cancel', () => panel.close(), 'outlined'), create);
     body.append(node('p', 'hint', managed()
-      ? 'The new folder stays on this device. This workspace remembers it until you disconnect. Nothing is uploaded.'
+      ? 'Choose where to create your folder. Files stay on this computer. The project stays open until you disconnect.'
       : 'Choose where to create a new folder on this device.'), label, input, error, row);
-    input.focus();
-  });
+    input.select();
+  }
+  function join(team) {
+    if (locked() || navigating) return;
+    display(`Set up ${team.name}`, 'project-panel');
+    const choose = button('Choose folder', () => { panel.close(); return pick(null, team); }, 'primary');
+    choose.id = 'join-folder';
+    const create = button('New folder', () => createProject(team), 'outlined');
+    create.id = 'join-new';
+    const row = node('div', 'row');
+    row.append(button('Cancel', () => panel.close()), create, choose);
+    body.append(node('p', '', 'Choose a folder on this computer for your own files. You can also create a new one.'),
+      node('p', 'hint', `The shared folder "${team.name}" will appear alongside them. Your files stay local unless you upload them. This choice lasts until disconnect.`), row);
+    choose.focus();
+  }
   bind('unlink-folder', () => navigate(async () => {
     const target = projectId;
-    if (!managed() || !canPick() || !project || !await discardEdits() || target !== projectId) return;
+    if (!managed() || !project || !await ask('Close this project?',
+      'This clears its chats, drafts and unsaved edits. No files will be deleted. You can choose a folder again later.', 'Close project') || target !== projectId) return;
     await call('unlinkFolder', target);
-    if (target !== projectId || !managed()) return;
-    setProject(null);
-    renderHome();
+    closeSpace(target);
+    return refreshSpaces();
   }));
   const toggleEditor = async () => {
-    if (!canPick() || navigating || locked()) return;
+    if ((!project && !canPick()) || navigating || locked()) return;
     if (!el('editor').hidden) return editor.hide();
     if (!project) return pick();
     await editor.show();
@@ -228,37 +344,39 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     count.textContent = '';
     count.hidden = true;
     home.hidden = !managed();
+    renderApprovals();
     if (home.hidden) return;
-    const teams = projects.filter(item => item.kind === 'flatcrate');
+    const teams = projects.filter(isTeam);
     const active = projects.find(item => item.id === projectId);
+    for (const save of el('thread').querySelectorAll('.save-team')) save.hidden = active?.files !== 'write';
     if (teams.length) {
-      count.hidden = false;
       count.textContent = `${teams.length} ${teams.length === 1 ? 'team' : 'teams'}`;
     }
-    el('empty-help').textContent = !active ? 'Choose a project to start.'
-      : active.id === 'personal' ? 'You are in your personal workspace.'
-      : active.files === 'read' ? `You are working in ${active.name}. Shared files are read only.`
-      : `You are working in ${active.name}. Uploads here are shared with the team.`;
+    el('empty-help').textContent = !active ? 'Choose a team project to get started.'
+      : !project ? 'Chat here, open a local folder or choose a team project.'
+      : `You are working in ${active.name}.`;
     const tools = connection().models.find(model => model.id === connection().model)?.tools;
-    const scope = active?.id === 'personal' ? 'personal' : 'shared';
-    if (active) home.append(node('p', '', tools
-      ? `Ask about ${scope} files${project ? ' and your local project' : ''}, including PDFs. No attachment needed.`
-      : 'Choose a model marked Tools to ask about files and PDFs without attaching them.'));
-    const sharing = tools ? 'You approve each file request from the model.' : 'Attach a workspace file or quote text to share it with the model.';
-    el('privacy').textContent = !active ? 'Choose a workspace to chat.'
-      : `${project ? 'Saving locally does not upload files. ' : ''}${sharing}`;
+    if (project) home.append(node('p', '', tools
+      ? `Ask about your files${isTeam(active) ? ' or the shared team folder' : ''}, including PDFs. You can also ask for changes to local text files.`
+      : 'Choose a model marked Tools to ask about files, or quote text from the editor.'));
+    if (active?.files === 'write') home.append(node('p', 'hint',
+      'Use Save to team on a reply to create a new shared document. Existing files stay unchanged.'));
+    const sharing = !tools ? 'Attach a workspace file or quote text to share it with the model.'
+      : active?.files === 'write' ? 'New shared files are visible to the team.' : isTeam(active) ? 'Shared files are read only.' : '';
+    el('privacy').textContent = !active ? 'Choose a team project to chat.' : !project ? 'Quick chat has no project files.'
+      : `Saving locally does not upload files. ${sharing}`;
     if (teams.length && (!active || active.id === 'personal')) {
       const list = node('div', 'team-shortcuts');
       list.setAttribute('role', 'group');
-      list.setAttribute('aria-label', 'Assigned FlatCrates');
+      list.setAttribute('aria-label', 'Team Projects');
       for (const team of teams) {
         const item = button('', () => switchProject(team.id), 'outlined');
-        item.title = `Open FlatCrate: ${team.name}`;
+        item.title = `Open team project: ${team.name}`;
         item.value = team.id;
         item.append(spaceIcon(team), node('span', 'clip', team.name));
         list.append(item);
       }
-      home.append(node('strong', '', 'Open a team FlatCrate for shared files and tools'), list);
+      home.append(node('strong', '', 'Team Projects'), list);
     }
     if (active && (active.id !== 'personal' || !teams.length || connection().services.length)) {
       home.append(node('p', 'hint', connectionInfo(connection())));
@@ -268,14 +386,10 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
 
   function renderProjects() {
     renderHome();
-    const actions = el('project-actions');
-    const heading = el(managed() ? 'local-heading' : 'projects-heading');
-    if (actions.parentNode !== heading) heading.append(actions);
-    el('local-projects').hidden = !managed() || !projectId;
     const list = el('projects');
     const seen = new Map();
-    list.replaceChildren(...projects.map(space => {
-      const { name, id, kind } = space;
+    const entry = space => {
+      const { name, id } = space;
       const count = managed() ? 1 : (seen.get(name) || 0) + 1;
       seen.set(name, count);
       const label = count > 1 ? `${name} (${count})` : name;
@@ -284,18 +398,36 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
       item.title = label;
       item.setAttribute('aria-current', String(id === projectId));
       item.append(managed() ? spaceIcon(space) : icon(Folder), node('span', 'clip', label));
-      if (kind === 'flatcrate') item.append(node('small', 'crate-label', 'FlatCrate'));
+      if (managed() && isTeam(space) && !space.linked) item.append(node('small', 'join-label', 'Set up'));
       return item;
-    }));
-    if (!projects.length) list.append(node('p', 'hint', 'No assigned workspaces.'));
-    list.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' });
+    };
+    const quick = el('quick-chat');
+    quick.hidden = !canPick();
+    quick.setAttribute('aria-current', String(!quick.hidden && (!projectId || projectId === 'personal')));
+    el('linked-folder').append(el('unlink-folder'));
+    el('account').hidden = el('team-heading').hidden = el('team-projects').hidden = !managed();
+    el('projects-heading').hidden = list.hidden = !canPick();
+    el('toggle').hidden = el('attach').hidden = managed() && !project;
+    const locals = projects.filter(p => managed() ? p.kind === 'local' : !!p.id);
+    list.replaceChildren(...locals.map(entry));
+    if (!locals.length) list.append(node('p', 'hint', 'Create or open a folder.'));
+    const teams = managed() ? projects.filter(isTeam) : [];
+    el('team-projects').replaceChildren(...teams.map(entry));
+    if (!teams.length) el('team-projects').append(node('p', 'hint', 'No teams assigned.'));
+    const selected = el('rail').querySelector('.project-entry[aria-current=true]');
+    if (managed() && project && selected) {
+      const row = node('div', 'row active-project');
+      selected.replaceWith(row);
+      row.append(selected, el('unlink-folder'));
+    }
+    selected?.scrollIntoView({ block: 'nearest' });
   }
 
   function remember() {
     if (managed() && !projectId) return;
     const draft = snapshot();
     let id = currentId;
-    if (draft.text || draft.files.length) {
+    if (draft.text || draft.files.length || draft.queue.length) {
       id ??= `draft:${++sequence}`;
       drafts.set(id, { ...draft, projectId, mode: el('mode').value });
     } else {
@@ -319,8 +451,8 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     return control;
   }
   function draftItem(id, draft) {
-    const name = draft.text.trim().split('\n')[0].slice(0, 90) || draft.files[0]?.name || 'Untitled session';
-    return { id, projectId, name, draft: !!(draft.text || draft.files.length) };
+    const name = draft.text.trim().split('\n')[0].slice(0, 90) || draft.files[0]?.name || draft.queue[0]?.text.slice(0, 90) || 'Untitled session';
+    return { id, projectId, name, draft: !!(draft.text || draft.files.length || draft.queue.length) };
   }
   function renderSessions() {
     const list = el('history');
@@ -342,7 +474,7 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     for (const pinned of [true, false]) {
       const items = [...results.values()].filter(item => item.projectId === projectId && !!item.pinned === pinned);
       if (items.length && pinned) list.append(node('h3', '', 'Pinned'));
-      for (const item of items) list.append(sessionButton(item.id === currentId ? { ...item, draft: !!(active.text || active.files.length) } : item));
+      for (const item of items) list.append(sessionButton(item.id === currentId ? { ...item, draft: !!(active.text || active.files.length || active.queue.length) } : item));
     }
     if (!list.childElementCount) list.append(node('p', 'hint', 'No sessions match.'));
   }
@@ -350,7 +482,7 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     const row = el('history').querySelector('[aria-current=true]');
     if (!row || el('search-chat').value) return renderSessions();
     const draft = snapshot();
-    labelSession(row, recent ? { ...recent, draft: !!(draft.text || draft.files.length) } : draftItem(currentId, draft));
+    labelSession(row, recent ? { ...recent, draft: !!(draft.text || draft.files.length || draft.queue.length) } : draftItem(currentId, draft));
   };
   async function refresh() {
     const current = ++ticket;
@@ -377,20 +509,31 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     if (editor.dirty()) return notice('Save or discard your open edits before undoing the last agent change.');
     const file = el('undo-edit').title;
     if (!await ask('Undo last agent edit?', `Restore the version before this edit?\n\n${file}`, 'Restore file')) return;
-    await call('undoEdit');
+    await call('undoEdit', file, null, null, projectId);
     el('undo-edit').hidden = true;
     await editor.refresh();
     notice(`Restored ${file}.`);
   });
 
   function activity(step) {
-    const scope = managed() && !step.name.includes('workspace') ? 'local project / ' : '';
+    const scope = managed() && !step.service && !step.approvalId && !step.name.includes('workspace') ? 'local project / ' : '';
     const label = step.name.replaceAll('_', ' ');
-    const line = node('div', 'activity', `${step.outcome}: ${scope}${label} / ${step.target || 'root folder'}`);
-    if (provider && step.outcome === 'Completed' && ['read_file', 'create_file', 'edit_file'].includes(step.name)) {
-      line.append(button('View', () => editor.open(step.target)));
+    const line = node('div', 'activity', `${step.outcome}${step.automatic ? ' (auto-approved)' : ''}: ${scope}${label} / ${step.target || 'root folder'}`);
+    const running = step.outcome === 'Running';
+    line.classList.toggle('routine', !step.approvalId && (running || step.outcome === 'Completed'));
+    line.classList.toggle('running', running);
+    line.title = step.name;
+    if (managed() && step.approvalId) {
+      const review = button('Review request', () => call('openApprovals', step.approvalId), 'review-request');
+      review.title = `Open Approvals for ${step.approvalId}`;
+      line.append(review);
     }
-    el('thread').append(line);
+    if (!step.service && (provider || project) && step.outcome === 'Completed' && ['read_file', 'create_file', 'edit_file'].includes(step.name)) {
+      line.append(button('View', () => !locked() && editor.open(step.target)));
+    }
+    const active = el('thread').querySelector('.activity.running');
+    if (active) active.replaceWith(line);
+    else el('thread').append(line);
   }
 
   function decorate(actions, index, text, saved = false) {
@@ -414,8 +557,60 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
       await navigate(async () => activate(projectId, await call('sessionAction', state.current, 'fork', index)));
     }));
   }
+  function teamAction(actions, text) {
+    const team = projects.find(p => p.id === projectId);
+    if (team?.kind !== 'flatcrate') return;
+    const share = button('Save to team', () => {
+      if (locked() || navigating || !share.isConnected || team.id !== projectId || share.hidden) return;
+      display('Save to team', 'project-panel');
+      const input = node('input', 'field');
+      input.id = 'reply-name';
+      input.value = 'Draft.md';
+      input.setAttribute('aria-label', 'New shared file name');
+      const format = node('select', 'field');
+      format.id = 'reply-format';
+      format.setAttribute('aria-label', 'File format');
+      format.hidden = !connection().builtInTools?.includes('create_pdf');
+      format.add(new Option('Markdown (.md)', 'md'));
+      if (!format.hidden) format.add(new Option('PDF (.pdf)', 'pdf'));
+      format.onchange = () => {
+        input.value = `${input.value.trim().replace(/\.(md|pdf)$/i, '') || 'Draft'}.${format.value}`;
+        input.setCustomValidity('');
+      };
+      const save = button('Save to team', async () => {
+        const name = input.value.trim();
+        if (!/^[^./\\][^/\\]*\.(md|pdf)$/i.test(name) || !name.toLowerCase().endsWith(`.${format.value}`) || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(name)) {
+          input.setCustomValidity(`Choose a file name ending in .${format.value}, without folders.`);
+          return input.reportValidity();
+        }
+        save.disabled = true;
+        try {
+          await navigate(async () => {
+            await saveReply(team.id, name, text);
+            if (save.isConnected) panel.close();
+          });
+        } finally { save.disabled = false; }
+      }, 'primary');
+      input.oninput = () => {
+        input.setCustomValidity('');
+        if (!format.hidden && /\.(md|pdf)$/i.test(input.value)) format.value = input.value.split('.').at(-1).toLowerCase();
+      };
+      const row = node('div', 'row');
+      row.append(button('Cancel', () => panel.close()), save);
+      body.append(node('p', 'hint', `Everyone in ${team.name} can see this new file in the shared folder. Existing files won't be replaced.`),
+        format, input, node('pre', 'diff reply-content', text), row);
+      input.focus();
+      input.setSelectionRange(0, input.value.length - 3);
+    }, 'save-team');
+    share.hidden = team.files !== 'write';
+    actions.append(share);
+  }
   function switchProject(target) {
     if (target === projectId && !unavailable) return;
+    if (managed()) {
+      const next = projects.find(p => p.id === target);
+      if (isTeam(next) && !next.linked) return join(next);
+    }
     const id = last.has(target) ? last.get(target) : state?.items.find(item => item.projectId === target)?.id;
     return open(id ?? null, target);
   }
@@ -457,8 +652,9 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     restore(draft);
     active.turns.forEach((turn, index) => {
       question(turn.question, turn.files.map(path => ({ name: path.split('/').pop(), path })));
-      if (provider && !unavailable) for (const step of turn.activity) activity(step);
+      if (!unavailable) for (const step of turn.activity || []) activity(step);
       const actions = answer(turn.answer, `${clock(turn.time)} / ${turn.model}`);
+      if (managed()) teamAction(actions, turn.answer);
       if (provider && !unavailable) decorate(actions, index, turn.answer, turn.saved);
     });
     if (unavailable) notice('Project folder unavailable. Reopen the original folder to continue this session.');
@@ -563,6 +759,10 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
       } else {
         const choice = current.models.find(m => m.id === id);
         if (!choice || current.space !== projectId) return;
+        if (id !== current.model && current.fileConsent?.model) {
+          current.fileConsent = await call('setFileApprovals', projectId, null);
+          if (connection() !== current || current.space !== projectId) return;
+        }
         choices.set(projectId, choice);
         if (!current.model) notice(current.notice || '');
         current.model = id;
@@ -617,7 +817,11 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     const target = data.path || data.query || (data.scope ? 'root folder' : data.project);
     el('review-title').textContent = data.service ? `Send ${data.name} to ${data.service}?` : `${data.name.replaceAll('_', ' ')}: ${target}`;
     let details;
-    if (data.service) details = 'Review the exact request. Company approval may also be required.';
+    if (data.service) details = 'Allow once sends this request to the Gateway. If it needs human approval, review it separately in Approvals.';
+    else if (write && data.scope === 'workspace') {
+      el('review-title').textContent = `Save to team: ${target}`;
+      details = `Everyone in ${data.project} can see this new shared file. Existing files won't be replaced. This does not publish it publicly.`;
+    }
     else if (write) details = `This will write the proposed text in ${data.project}. Review it before allowing.`;
     else {
       const source = data.scope === 'workspace' ? `${data.project}: ${el('space-name').textContent}` : data.project;
@@ -642,14 +846,18 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     const search = node('input', 'field');
     search.setAttribute('aria-label', 'Find a command');
     search.placeholder = 'Find a command';
-    const commands = [['New session', 'new-session', 'N'], ['Attach files', 'attach']];
-    if (managed()) commands.push(['Toggle workspace files', 'toggle'], ['Refresh projects', 'refresh'], ['Connections', 'connections']);
+    const commands = [['New session', 'new-session', 'N']];
+    if (!managed() || project) commands.push(['Attach files', 'attach']);
+    if (managed() && project) commands.push(['Toggle workspace files', 'toggle']);
+    if (managed()) commands.push(['Refresh projects', 'refresh'], ['Connections', 'connections'],
+      ['Approvals', 'approvals'], ['Scheduled tasks', 'scheduled-tasks']);
+    if (!el('auto-approve').hidden) commands.push(['Auto-approve', 'auto-approve']);
     if (canPick()) {
       commands.push(['New local project', 'new-project']);
       commands.push(['Open a local project folder', 'pick-folder', 'O']);
-      if (!managed() || project) commands.push([el('editor').hidden ? 'Show local files' : 'Hide local files', managed() ? 'local-project' : 'show-files']);
-      if (managed() && project) commands.push(['Close local project', 'unlink-folder']);
+      if (!managed()) commands.push(['Toggle workspace files', 'show-files']);
     }
+    if (managed() && project) commands.push(['Close project', 'unlink-folder']);
     if (connection()) commands.push(['Choose model', 'choose-model', 'K'], ['Switch provider', 'switch']);
     if (provider) commands.push(['Session board', 'board'], ['Saved replies', 'saved'], ['Settings', 'options']);
     if (provider && recent) commands.push(['Rename, pin, export or delete session', 'session-menu']);
@@ -667,7 +875,7 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     };
     search.oninput = render;
     search.onkeydown = event => {
-      if (event.key === 'Enter' && !event.isComposing) results.querySelector('button')?.click();
+      if (commitKey(event)) results.querySelector('button')?.click();
       if (event.key === 'ArrowDown') results.querySelector('button')?.focus();
     };
     results.onkeydown = event => {
@@ -692,14 +900,18 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
   renderSessions();
   return {
     get stream() { return stream; },
+    get automaticReads() { return hasLookups() && automaticReads; },
     get dirty() { return editor.dirty(); },
     get hasDrafts() { return drafts.size > 0; },
     get sessionId() { return savedId(currentId); },
+    get projectId() { return project ? projectId : null; },
     get reasoningEffort() { return efforts.get(projectId)?.get(connection()?.model)?.level; },
     get navigating() { return navigating; },
     get unavailable() { return unavailable; },
     navigate,
     showSidebar,
+    showRoot: () => project && editor.showRoot(),
+    refreshEditor: () => editor.refresh(),
     applyPolicy,
     renderSessions,
     switchProject,
@@ -787,6 +999,7 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
         last.set(projectId, sessionId);
       }
       el('search-chat').value = '';
+      if (managed()) teamAction(actions, text);
       await refresh();
       if (provider && recent && Number.isInteger(index)) decorate(actions, index, text);
     },
@@ -797,10 +1010,7 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
       }
       if (data.review) request(data.review);
       if (data.reviewed && data.reviewed === review) clearReview();
-      if (data.step) {
-        activity(data.step);
-        if (['edit_file', 'create_file'].includes(data.step.name) && data.step.outcome === 'Completed') void editor.refresh();
-      }
+      if (data.step) activity(data.step);
     },
     newSession,
   };
