@@ -517,6 +517,23 @@ impl Folder {
         &self.root
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn execution_root(&self) -> Result<&File, String> {
+        self.validate()?;
+        let home = std::env::var_os("HOME").ok_or("Choose a project directory.")?;
+        if Path::new(&home).starts_with(&self.root)
+            || [
+                "/usr", "/etc", "/var", "/dev", "/proc", "/run", "/sys", "/opt",
+            ]
+            .iter()
+            .any(|dir| self.root.starts_with(dir))
+            || self.root.parent() == Some(Path::new("/"))
+        {
+            return Err("Choose a project directory, not your home or a system folder.".into());
+        }
+        Ok(&self.anchor)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         self.directory("")?;
         Ok(())

@@ -159,6 +159,21 @@ MCP over Streamable HTTP. Each device POST is stateless. `<service>` identifies 
   The Portal records the reviewer's decision. Before dispatching an approved action with the user's credentials,
   it rechecks the device key and current access. For a `flatcrate.action` the Gateway also checks the credential binding and current tool definition. A consumed approval cannot dispatch a second time. A pending response is not proof of execution. Permitted reads can run immediately.
 
+### Account activity in FlatCoworker
+
+`GET /approvals` uses the device key without a workspace header or query parameters. It lists the member's
+OpenClaw and managed Gateway requests using the same routing as Portal. `pending` and `resolved` each contain
+up to 50 newest entries: `source` (`agent` or `gateway`), `service`, `at` (Unix milliseconds), optional managed
+`reference` (`FC-` and 20 uppercase hexadecimal digits) and, for resolved entries, `decision`. `incomplete`
+indicates a partial scan and `truncated` indicates more entries in Portal. No request arguments, session keys,
+agent IDs or decision endpoint are available here. Only a human Portal session can decide an approval.
+
+`/scheduled-tasks` uses the same device identity and existing member scheduler, without a workspace header or
+owner override. Older Gateways can return 404 on either list; only then does the desktop open the corresponding
+Portal view instead. The private window reuses one human sign-in for this connection and checks the session
+against the Gateway account before showing a protected page. Without an account ID, use a separate browser.
+Never replay a mutation or send a device credential to a Portal page.
+
 ## 6. The relay in the panel
 
 The engine never gets the key. The panel runs a small HTTP relay on `127.0.0.1`, on a free port, and gives the
@@ -203,6 +218,8 @@ For a FlatCrate send `X-FlatClaw-Workspace: <id>` on session, model and MCP requ
 
 Each member has a separate grant for each service: Off (no grant), Read only (reviewed reads), or Read and write (subject to all other policies). Service access does not grant file uploads. Disabled services do not reappear in a personal session when the last FlatCrate removes them. `workspaceRevision` changes on group edits, including changes that leave the list of service IDs unchanged. Refresh the tool list before reuse.
 
+**Browse integrations** is a catalog, not an access list. Personal selections and administrator defaults apply to personal sessions. A team can separately allow member selections. These selections grant reviewed reads only, never writes or automatic approval. Clients use the validated `config.mcp` for the current workspace, not the union of the catalog and team grants.
+
 `toolRevision` is an optional opaque value for the active connection inventory. Invalidate discovery on changes to either revision, even if the relay URLs are identical. Rediscover tools before using a saved selection. No revision is an authorization grant. A revoked key, lost membership or changed identity must not cause an automatic retry in another workspace.
 
 When changing only the model, preserve the current account, workspace, project, conversation and unsent draft. Do not submit a turn on selection. On the next explicit send, enforce the current model list and reasoning policy. Service authorization is independent of model selection.
@@ -222,7 +239,7 @@ The Portal keeps browser chat in tab memory. Browser-local files remain in that 
 
 Browser chat and desktop clients that send `X-FlatClaw-Essentials: 1` on `/session` can discover the `essentials` service. Administrators can disable individual built-ins. `tools/list` is authoritative. No provider login, automatic upload or external action is involved.
 
-The session may also include `builtInTools` (enabled names) and `connectionAccess` (a map from active FlatCrate service ID to `read` or `write`). These fields are for display only. Count active external connections from validated `config.mcp` entries, excluding `essentials`. Never assume write access from a missing mode. A Gateway may mark reviewed read-only operations with `_meta["flatclaw/automatic"]: true`; never trust upstream hints alone or infer approval from tool names.
+The session may also include `builtInTools` (enabled names) and `connectionAccess` (a map from active personal or team service ID to `read` or `write`). These fields are for display only. Count active external connections from validated `config.mcp` entries, excluding `essentials`. Never assume write access from a missing mode. A Gateway may mark reviewed read-only operations with `_meta["flatclaw/automatic"]: true`; never trust upstream hints alone or infer approval from tool names.
 
 - `create_pdf` accepts `title` and `text`. The client handles the returned `application/pdf` MCP embedded resource privately and never passes its bytes to the model. This action does not upload the result. Desktop **Save to team** and authorized `create_workspace_file` requests for a new PDF are separate publishing operations. They require PDF access and shared creation permission, recheck the destination and grant after rendering, and use the create-only workspace upload in section 8.
 - `run_python` accepts `code` for isolated Python calculations. No host functions, files, network or installed software are provided.

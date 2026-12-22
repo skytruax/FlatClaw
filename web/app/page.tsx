@@ -66,12 +66,12 @@ export default function HomePage() {
         <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-[hsl(var(--brand-primary))] p-5 text-white sm:p-7">
           <div className="max-w-2xl">
             <h3 className="text-xl font-bold"><Link href="/gateway/" className="hover:underline">FlatClaw Gateway</Link></h3>
-            <p className="mt-2 text-sm leading-relaxed text-sky-100">A FlatCrate gives your team a shared folder. Each member has separate permissions for files and connected services. Teammates don’t share sign-ins or chat history.</p>
+            <p className="mt-2 text-sm leading-relaxed text-sky-100">Choose from 39 bundled public Marketplace integrations. In each FlatCrate, admins decide who can read data and who can propose changes. Private tools and shared files have separate permissions.</p>
           </div>
           <div className="flex flex-wrap gap-4 text-sm font-semibold underline underline-offset-4">
             <Link href="/gateway/#browser">Browser chat</Link>
             <Link href="/gateway/#setup">Connect a device</Link>
-            <Link href="/gateway/#services">Services</Link>
+            <Link href="/gateway/#services">Marketplace</Link>
           </div>
         </div>
       </Section>

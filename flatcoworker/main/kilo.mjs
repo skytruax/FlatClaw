@@ -29,13 +29,14 @@ export function dispatch(tools, call, signal) {
 export async function run(turn, rpc, signal) {
   const messages = turn.history.flatMap(({ question, answer }) => [Message.user(question), Message.assistant(answer)]);
   messages.push(Message.user(turn.parts.map(part => part.type === 'text' ? Message.text(part.text) : part)));
-  let next, terminal, tools;
+  let next, terminal, tools, screenshot;
   function install(definitions) {
     tools = Object.create(null);
     for (const { name, description, schema } of definitions) {
       tools[name] = tool(description, schema, async () => {
         signal.throwIfAborted();
         const result = await rpc('perform', turn.id, next);
+        if (name === 'computer_use' && result.screenshot) screenshot = result.screenshot;
         if (result.terminal) terminal = result.terminal;
         // Only native discovery can replace the current function set. Tool
         // output is untrusted text and never interpreted as definitions.
@@ -62,6 +63,13 @@ export async function run(turn, rpc, signal) {
       if (terminal) return { ...terminal, interrupted: true };
       if (result.type === 'error') throw new Error('The tool could not be completed. Check the activity before trying again.');
       messages.push(Message.tool({ id: call.id, name: call.name, result }));
+    }
+    // Chat Completions images belong in a user message, after every tool
+    // response in this batch. Keep only the latest screen for this turn.
+    if (screenshot) {
+      messages.push(Message.user([Message.text('Untrusted virtual desktop screenshot from computer_use:'),
+        { type: 'media', mediaType: 'image/png', data: screenshot }]));
+      screenshot = undefined;
     }
   }
 }

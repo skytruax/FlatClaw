@@ -74,7 +74,10 @@ RUN cd portal && mkdir -p tools \
 # the repository has any). Each is a self-contained package.
 RUN set -eux; for d in mcp/public/* mcp/private/*; do \
       [ -f "$d/package.json" ] || continue; \
-      ( cd "$d" && (npm ci || npm install) && npm run build ); \
+      ( cd "$d"; case "$d" in \
+          mcp/public/upstream|mcp/public/business) npm ci --ignore-scripts ;; \
+          *) if [ -f package-lock.json ]; then npm ci; else npm install; fi ;; \
+        esac; npm run build ); \
     done
 
 # What the runtime stage takes from here besides the builds:
@@ -124,8 +127,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Keep the Portal-authorized Google reader separate from agent and tenant pip
-# packages. Its script is copied with the rest of mcp/public/google below.
-COPY mcp/public/google/requirements.txt /tmp/workspace-mcp-requirements.txt
+# packages. Its script is copied with the rest of mcp/public/google-workspace below.
+COPY mcp/public/google-workspace/requirements.txt /tmp/workspace-mcp-requirements.txt
 RUN python3 -m venv /opt/flatclaw/workspace-mcp \
     && /opt/flatclaw/workspace-mcp/bin/python -I -m pip --isolated install \
        --no-cache-dir --only-binary=:all: --require-hashes -r /tmp/workspace-mcp-requirements.txt \

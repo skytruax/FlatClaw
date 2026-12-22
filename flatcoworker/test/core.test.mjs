@@ -78,6 +78,22 @@ test('unknown tools and canceled requests never execute', async () => {
   assert.deepEqual(events, ['complete']);
 });
 
+test('computer use returns the private screen after all tool replies', async () => {
+  const tools = [{ ...turn.tools[0], name: 'computer_use' }];
+  let step = 0;
+  const answer = await run({ ...turn, tools }, async (action, id, request) => {
+    if (action === 'perform') return { output: 'virtual display', screenshot: 'iVBORw0KGgo=' };
+    if (step++ === 0) return { message: { tool_calls: [{ id: 'screen', function: {name: 'computer_use', arguments: '{}'} }] } };
+    const [result, image] = request.messages.slice(-2);
+    assert.equal(result.role, 'tool');
+    assert.equal(result.content, 'virtual display');
+    assert.equal(image.role, 'user');
+    assert.equal(image.content[1].image_url.url, 'data:image/png;base64,iVBORw0KGgo=');
+    return { text: 'Viewed' };
+  }, new AbortController().signal);
+  assert.equal(answer.text, 'Viewed');
+});
+
 test('only native selection can replace tools, never a prior page or tool output', async () => {
   const page = [{ ...turn.tools[0], name: 'selected' }];
   const invoked = [];

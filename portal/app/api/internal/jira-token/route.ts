@@ -1,25 +1,14 @@
 import { NextResponse } from "next/server";
+import "@/lib/openclaw/services/jira.plugin";
+import { isServiceEnabled } from "@/lib/openclaw/managed-mcp";
 import { resolveCapabilityToken } from "@/lib/oauth/capability-tokens";
-import { readJiraCredential } from "@/lib/credentials/jira";
+import { jiraBinding, readJiraCredential } from "@/lib/credentials/jira";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-/**
- * Capability-token-gated bridge that returns a user's Atlassian Jira
- * credentials (email + workspace URL + API token) for use by the per-user
- * Jira MCP wrapper.
- *
- * Strict guards:
- *   - Source must be loopback (127.0.0.1 / ::1)
- *   - Authorization: Bearer <capability_token>
- *   - The token resolves to (userId, scope=jira.token) in
- *     agent_capabilities and is not revoked
- *   - The user must have Jira creds in the vault
- *
- * Atlassian API tokens are long-lived (no refresh), so this endpoint is
- * dumb: decrypt + return. The MCP caches the response on a short TTL.
- */
+// One capability-scoped snapshot per tool call. No refresh token, client
+// secret, or provider diagnostics may cross the loopback boundary.
 export async function GET(req: Request) {
   const xff = req.headers.get("x-forwarded-for");
   const remote =
@@ -35,25 +24,30 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "loopback only" }, { status: 403 });
 
   const auth = req.headers.get("authorization") ?? "";
-  const m = /^Bearer\s+(\S+)/i.exec(auth);
+  const m = /^Bearer (\S+)$/i.exec(auth);
   if (!m) return NextResponse.json({ error: "missing bearer" }, { status: 401 });
   const token = m[1];
 
   const cap = await resolveCapabilityToken(token);
-  if (!cap || cap.scope !== "jira.token")
+  if (!cap || cap.scope !== "jira.token" || !await isServiceEnabled("jira"))
     return NextResponse.json({ error: "invalid capability" }, { status: 401 });
 
-  const creds = await readJiraCredential(cap.userId);
-  if (!creds)
-    return NextResponse.json(
-      { ok: false, error: "no jira credentials configured for user" },
-      { status: 404 },
-    );
-
-  return NextResponse.json({
-    ok: true,
-    email: creds.email,
-    workspace_url: creds.workspaceUrl,
-    api_token: creds.apiToken,
-  });
+  const headers = { "Cache-Control": "private, no-store" };
+  try {
+    const creds = await readJiraCredential(cap.userId);
+    if (!creds) return NextResponse.json({ ok: false, error: "No Atlassian account" }, { status: 404, headers });
+    // The OAuth round trip can outlive the user's grant or crate assignment.
+    const live = await resolveCapabilityToken(token);
+    if (live?.userId !== cap.userId || live.scope !== cap.scope || !await isServiceEnabled("jira") ||
+        creds.binding !== jiraBinding(cap.userId)) {
+      return NextResponse.json({ error: "Invalid capability" }, { status: 401, headers });
+    }
+    return NextResponse.json({
+      ok: true, auth: creds.auth, binding: creds.binding, workspace_url: creds.workspaceUrl,
+      ...(creds.auth === "oauth" ? { cloud_id: creds.cloudId, access_token: creds.accessToken }
+        : { email: creds.email, api_token: creds.apiToken }),
+    }, { headers });
+  } catch {
+    return NextResponse.json({ ok: false, error: "Unable to authorize Atlassian" }, { status: 502, headers });
+  }
 }

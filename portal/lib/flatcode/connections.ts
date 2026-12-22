@@ -11,6 +11,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { db, schema } from "@/lib/db/client";
 import { readOauthAppStatus } from "@/lib/credentials/oauth-app";
+import { readServiceCredential } from "@/lib/credentials/service-vault";
 import { getValidServiceAccessToken } from "@/lib/credentials/oauth-token-bridge";
 import { hosted } from "@/lib/openclaw/services/hosted-tools";
 import { SECRET_LIKE_ENV } from "@/lib/gateways/env";
@@ -30,7 +31,9 @@ import {
   type ManagedMcpService, type ManagedMcpEntry,
 } from "@/lib/openclaw/managed-mcp";
 import { accessFor, gatewayOwner, refused, scopedUser, type GatewayUser } from "./access";
-import { groupedServices, serviceModeFor } from "./crates";
+import { cratesFor, groupedServices, serviceModeFor } from "./crates";
+import { personalServices } from "./addon-access";
+import { savePdfDraft } from "./workspaces";
 import { queueApproval } from "./approvals";
 import { readJson } from "./completion";
 import { ConnectionBusy, disconnect, withConnection } from "./connections-client";
@@ -52,8 +55,12 @@ export async function serviceChoices(userId: string, includeSetup = false, crate
   const setup: ServiceSetup[] = [];
   const hidden = includeSetup ? await getHiddenServices() : null;
   const grouped = groupedServices();
+  // The legacy admin Gateway picker must not persist a self-service choice
+  // back into the old unrestricted personal access list.
+  const assigned = crateId ? new Set(cratesFor(userId).find(c => c.id === crateId)?.services.map(s => s.id)) :
+    includeSetup ? new Set<string>() : personalServices(userId);
   for (const svc of listManagedMcpServices()) {
-    if (crateId ? !serviceModeFor(userId, crateId, svc.service) : svc.crateOnly || grouped.has(svc.service)) continue;
+    if (!assigned.has(svc.service) && (crateId || svc.crateOnly || grouped.has(svc.service))) continue;
     const option = { id: svc.service, name: svc.label };
     try {
       const enabled = await isServiceEnabled(svc.service);
@@ -98,7 +105,7 @@ function matches(pattern: string, id: string): boolean {
   return offset <= id.length - parts.at(-1)!.length;
 }
 
-// Exact handlers in mcp/public/{google,jira}/src/tools, not name patterns or
+// Exact handlers in mcp/public/{google-workspace,atlassian}/src/tools, not name patterns or
 // MCP hints. Free/busy, JQL search and count are POST queries. Gmail returns
 // attachment bytes inline; Drive and Jira downloads can write host files.
 const reads = new Map([
@@ -121,10 +128,21 @@ function directTool(svc: ManagedMcpService, name: string) {
   return /^[a-zA-Z0-9_.-]{1,128}$/.test(name) && !/_(call|describe|help)$/i.test(name) && !svc.flatcodeDeniedTools?.includes(name);
 }
 
+function crateWrite(svc: ManagedMcpService, name: string) {
+  if (svc.bundle) return svc.bundle.writes?.includes(name) === true;
+  return svc.crateOnly && svc.toolGroups?.some(g => g.id === "write" && g.tools.includes(name));
+}
+
 export function cratePermits(svc: ManagedMcpService, mode: "read" | "write", tool: string) {
   if (mode !== "read" && mode !== "write") return false;
-  const group = svc.toolGroups?.find(g => g.tools.includes(tool));
+  const [group, duplicate] = svc.toolGroups?.filter(g => g.tools.includes(tool)) ?? [];
   if (!group || !directTool(svc, tool)) return false;
+  if (svc.bundle) {
+    // A mislabeled group must never turn a pinned write into a direct call.
+    if (!svc.crateOnly || svc.bundle.id !== svc.service || duplicate) return false;
+    const read = svc.bundle.tools.includes(tool), write = crateWrite(svc, tool);
+    if (read === write || group.id !== (write ? "write" : "read")) return false;
+  }
   if (svc.crateOnly) return group.id === "read" || (mode === "write" && group.id === "write");
   return mode === "write" || reads.get(svc.service)?.has(tool) === true;
 }
@@ -138,19 +156,24 @@ export function automaticLookup(svc: ManagedMcpService, name: string) {
 }
 
 async function resolveConnection(userId: string, agentId: string, svc: ManagedMcpService, crateId?: string | null) {
-  const mode = crateId ? serviceModeFor(userId, crateId, svc.service) : null;
-  if (crateId ? !mode : svc.crateOnly || groupedServices().has(svc.service)) return null;
+  const workspace = crateId ?? "personal";
+  const mode = serviceModeFor(userId, workspace, svc.service);
+  if (!mode && (crateId || svc.crateOnly || groupedServices().has(svc.service))) return null;
   // A config read or multi-page discovery can straddle a policy change. Do
   // not mix tools from two different grants in one response or pooled client.
   async function active() {
     if (!await isServiceEnabled(svc.service)) return false;
-    return crateId ? serviceModeFor(userId, crateId, svc.service) === mode : !groupedServices().has(svc.service);
+    if (svc.bundle && !svc.bundle.accountless) {
+      const current = await svc.readStatus(userId, crateId ?? undefined);
+      if (!current.connected || current.updatedAt !== status?.updatedAt) return false;
+    }
+    return serviceModeFor(userId, workspace, svc.service) === mode && (!!mode || !groupedServices().has(svc.service));
   }
   let status = await credential(svc, userId, crateId);
   if (!status) return null;
   const remote = hosted(svc.service);
   let browserEntry: ManagedMcpEntry | null = null;
-  if (svc.crateOnly && crateId && status.meta?.auth === "oauth") {
+  if (svc.crateOnly && mode && status.meta?.auth === "oauth") {
     const grant = await getValidServiceAccessToken(userId, svc.service);
     status = await credential(svc, userId, crateId);
     if (!status || status.meta?.auth !== "oauth" || status.identity !== grant.identity) return null;
@@ -189,6 +212,23 @@ async function resolveConnection(userId: string, agentId: string, svc: ManagedMc
       (!p.allow.length || p.allow.some(match) || p.alsoAllow.some(match)));
   }
 
+  if (svc.bundle) {
+    const path = process.env[svc.bundle.entryEnv];
+    if (!path || !mode || !svc.crateOnly || svc.bundle.id !== svc.service || (svc.bundle.private && !crateId)) return null;
+    const env: Record<string, string> = {
+      FLATCLAW_ADDON: svc.service,
+      FLATCLAW_ADDON_MODE: svc.bundle.writes?.length && crateId && mode === "write" ? "write" : "read",
+    };
+    if (svc.bundle.private && svc.bundle.pdfTool && process.env.FLATCLAW_DRAFT_PYTHON) {
+      env.FLATCLAW_DRAFT_PYTHON = process.env.FLATCLAW_DRAFT_PYTHON;
+    }
+    if (!svc.bundle.accountless) {
+      const credential = await readServiceCredential(userId, svc.service);
+      if (!credential?.secret) return null;
+      env.ADDON_TOKEN = credential.secret;
+    }
+    browserEntry = { command: "node", args: [path], env };
+  }
   if (!await active()) return null;
   const entry = svc.crateOnly ? browserEntry : await managedMcpEntry(svc, userId, agentId, async (user, scope) => {
     const caps = schema.agentCapabilities;
@@ -196,13 +236,13 @@ async function resolveConnection(userId: string, agentId: string, svc: ManagedMc
       eq(caps.userId, user), eq(caps.scope, scope), isNull(caps.revokedAt),
     )).get();
     if (!row?.token) throw new Error("No active capability");
-    if (crateId) {
-      if (scope !== `${svc.service}.token` || serviceModeFor(user, crateId, svc.service) !== mode) throw new Error("FlatCrate access changed");
-      return ensureCapabilityToken(user, `flatcrate:${crateId}:${scope}`);
+    if (mode) {
+      if (scope !== `${svc.service}.token` || serviceModeFor(user, workspace, svc.service) !== mode) throw new Error("Workspace access changed");
+      return ensureCapabilityToken(user, `flatcrate:${workspace}:${scope}`);
     }
     return row.token;
   });
-  if (crateId && entry && "env" in entry && reads.has(svc.service)) {
+  if (mode && entry && "env" in entry && reads.has(svc.service)) {
     // Catalog mode hides the individual handlers behind *_call. Expose raw
     // handlers to this bridge only, retaining the toolset and approval gates.
     const key = `${svc.service.toUpperCase()}_MCP_MODE`;
@@ -246,7 +286,7 @@ export async function dispatchCrateApproval(row: { userId: string; keyId: string
   service: string; tool: string; expiresAt: Date }, request: unknown) {
   const { userId, keyId, agentId, crateId, service, tool } = row;
   const svc = getManagedMcpService(service);
-  if (!crateId || !svc?.crateOnly || !svc.toolGroups?.some(g => g.id === "write" && g.tools.includes(tool))) return false;
+  if (!crateId || !svc?.crateOnly || !crateWrite(svc, tool)) return false;
   const owner = gatewayOwner(keyId);
   const scoped = owner && scopedUser(owner, crateId);
   if (!scoped || scoped.userId !== userId || scoped.agentId !== agentId) return false;
@@ -259,7 +299,7 @@ export async function dispatchCrateApproval(row: { userId: string; keyId: string
     if (!item) return false;
     const latest = await resolveConnection(userId, agentId, svc, crateId);
     if (!latest?.allowed(tool) || !isDeepStrictEqual(connection.target, latest.target) || !await latest.active()) return false;
-    return executeCrateWrite(userId, crateId, service, item, request, latest.binding, client, latest.target.updatedAt, () => {
+    return executeCrateWrite(userId, crateId, service, item, request, latest.binding, client, () => {
       const current = gatewayOwner(keyId);
       return !!current && row.expiresAt.getTime() > Date.now() && isDeepStrictEqual(scopedUser(current, crateId), scoped);
     });
@@ -349,9 +389,9 @@ export async function handleMcp(req: Request, user: GatewayUser, service: string
       return refused(409, "access_changed", "This connection changed. Refresh your workspace.");
     }
     let failure: Response | undefined;
-    const run = async <T>(fn: (client: Client) => Promise<T>) => {
+    const run = async <T>(fn: (client: Client) => Promise<T>, discovery?: AbortSignal) => {
       try {
-        return await withConnection(connection.target, fn);
+        return await withConnection(connection.target, fn, discovery);
       } catch (error) {
         // The SDK otherwise embeds exception messages in JSON-RPC errors.
         if (error instanceof ConnectionBusy) {
@@ -363,7 +403,7 @@ export async function handleMcp(req: Request, user: GatewayUser, service: string
     };
     server.setRequestHandler(ListToolsRequestSchema, () => run(async (client) => ({
       tools: await inventory(client, connection, svc, req.signal),
-    })));
+    }), req.signal));
     server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
       const blocked = () => textResult("Your administrator has not allowed this tool.", true);
       const args = params.arguments ?? {};
@@ -379,15 +419,31 @@ export async function handleMcp(req: Request, user: GatewayUser, service: string
         const owner = gatewayOwner(user.keyId);
         const current = owner && scopedUser(owner, user.crateId);
         if (!current || !isDeepStrictEqual(current, user)) return blocked();
-        if (svc.crateOnly && svc.toolGroups?.some(g => g.id === "write" && g.tools.includes(params.name))) {
+        if (crateWrite(svc, params.name)) {
           if (!current.crateId || latest.target.mode !== "write") return blocked();
           const { proposeCrateWrite } = await import("@/lib/openclaw/services/crate-actions");
-          latest.guard(args);
-          const proposal = proposeCrateWrite(service, tool, args, latest.binding);
+          let proposal;
+          try {
+            latest.guard(args);
+            proposal = proposeCrateWrite(service, tool, args, latest.binding);
+          } catch (error) {
+            if (!svc.bundle) throw error;
+            return textResult("Cannot submit this action for review. Check the tool arguments.", true);
+          }
           return textResult(await queueApproval(current, service, params.name, proposal));
         }
         const result = await client.request({ method: "tools/call", params: { name: params.name, arguments: args } },
           CallToolResultSchema, { signal: req.signal });
+        if (svc.bundle && (!await connection.active() || req.signal.aborted)) return blocked();
+        if (svc.bundle?.private && svc.bundle.pdfTool === params.name) {
+          if (!user.crateId || result.isError) return textResult("Could not generate the PDF. Check the recipient and use plain text.", true);
+          const file = await savePdfDraft(user, result.structuredContent?.pdfBase64, () => {
+            const live = gatewayOwner(user.keyId);
+            const enabled = db.select().from(schema.serviceSettings).where(eq(schema.serviceSettings.service, service)).get()?.enabled;
+            return (enabled && !req.signal.aborted && live && scopedUser(live, user.crateId)) || refused(403, "access_changed", "Refresh this workspace.");
+          });
+          return textResult(`Draft saved in My files. [Download ${file}](${publicOrigin(req)}/api/portal/workspace/download?path=${file}). Nothing was sent.`);
+        }
         connection.guard(result);
         const envelope = pending(result);
         if (envelope && (svc.crateOnly || connection.target.mode === "read")) return blocked();

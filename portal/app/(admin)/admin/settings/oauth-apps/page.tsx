@@ -17,8 +17,7 @@ export default async function OauthAppsPage() {
   const request = new Request("http://portal.invalid", { headers: await headers() });
   const [enabled, hidden] = await Promise.all([isServiceEnabled("google"), isServiceHidden("google")]);
 
-  const registered = listManagedMcpServices();
-  const services = registered.flatMap((svc) => {
+  const services = listManagedMcpServices().flatMap((svc) => {
     const oauth = browserAuth(svc);
     return oauth ? [{ svc, oauth }] : [];
   });
@@ -42,15 +41,14 @@ export default async function OauthAppsPage() {
       <PageHeader
         eyebrow="Admin"
         title="OAuth applications"
-        description="Register each callback with the provider, then save the app here. Members sign in with their own accounts. Slack, Fireflies and Figma also accept personal credentials. The Atlassian connector requires a personal API token."
+        description="Register each callback with the provider, then save the app here. An app enables browser sign-in. Members still need access to the integration and must authorize their own accounts."
       />
       <div className="mx-auto max-w-4xl space-y-4 wrap-anywhere p-4 sm:p-6">
 
       {tiles.length === 0 ? (
         <div className="fc-card p-4 text-sm text-[hsl(var(--fc-fg-muted))]">
-          No OAuth-based services registered yet. Form-auth services (cPanel,
-          CalDav) don&apos;t need tenant-level OAuth app configuration — their
-          credentials are entered per user.
+          No OAuth-based services are registered. Services that use only personal
+          credentials do not need an OAuth app here.
         </div>
       ) : (
         tiles.map((t) => (
@@ -99,17 +97,21 @@ export default async function OauthAppsPage() {
                     <p>If Google reports <code>redirect_uri_mismatch</code>, check the client type, URL and trailing slash. External apps in Testing may need sign-in again after seven days.</p>
                   </div>
                 )}
+                {t.service === "jira" && <p className="mt-2 text-xs leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
+                  In the <ProviderLink to="atlassianApps">Atlassian developer console</ProviderLink>, configure an OAuth 2.0 (3LO) app for Jira and Confluence Cloud.
+                  Add the callback below, select the listed scopes, and enable sharing for your members. Use resource-level consent and select one site containing both products.
+                </p>}
                 {t.service === "slack" && <p className="mt-2 text-xs leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
                   In <ProviderLink to="slackApps">Slack apps</ProviderLink>, use an internal or Marketplace app enabled for MCP and PKCE.
                   Under <strong>OAuth &amp; Permissions → Redirect URLs</strong>, add the exact URI below and save. Add the listed scopes as user scopes, not bot scopes.
                 </p>}
                 {t.service === "figma" && <p className="mt-2 text-xs leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
                   Open the REST OAuth app in <ProviderLink to="figmaApps">Figma My Apps</ProviderLink>. Under <strong>OAuth credentials → Add a redirect URL</strong>,
-                  save the exact URI below. Select the listed OAuth scopes. Variables require Enterprise.{registered.some(s => s.service === "figma_canvas") && " Pair Canvas separately in FlatCrates."}
+                  save the exact URI below. Select the listed OAuth scopes. Variables require Enterprise.
                 </p>}
                 {t.service === "fireflies" && <p className="mt-2 text-xs leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
                   See <ProviderLink to="firefliesMcp">Fireflies MCP setup</ProviderLink>. Ask your integration administrator to register the exact URI below and the listed scopes for a client that supports <code>client_secret_post</code>.
-                  Portal needs the registered client ID and secret. It cannot register the app automatically. Use API keys in Personal connections instead.
+                  Use the client ID and secret returned by Fireflies. Track the secret expiration and rotate it before expiry. An existing personal API key remains usable until the member replaces it.
                 </p>}
                 <details className="text-xs mt-2 text-[hsl(var(--fc-fg-muted))]">
                   <summary className="cursor-pointer hover:text-[hsl(var(--fc-fg-secondary))]">

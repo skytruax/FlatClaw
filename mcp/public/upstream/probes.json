@@ -1,0 +1,26 @@
+{
+  "notion": {
+    "url": "https://api.notion.com/v1/users/me",
+    "headers": { "Authorization": "Bearer {token}", "Notion-Version": "2025-09-03" }
+  },
+  "todoist": {
+    "url": "https://api.todoist.com/api/v1/user",
+    "headers": { "Authorization": "Bearer {token}" }
+  },
+  "gitlab": {
+    "url": "https://gitlab.com/api/v4/user",
+    "headers": { "PRIVATE-TOKEN": "{token}" }
+  },
+  "supabase": {
+    "url": "https://api.supabase.com/v1/organizations",
+    "headers": { "Authorization": "Bearer {token}" }
+  },
+  "tavily": {
+    "url": "https://api.tavily.com/usage",
+    "headers": { "Authorization": "Bearer {token}" }
+  },
+  "perplexity": {
+    "url": "https://api.perplexity.ai/v1/models",
+    "headers": { "Authorization": "Bearer {token}" }
+  }
+}

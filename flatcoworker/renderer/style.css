@@ -239,6 +239,11 @@ dialog::backdrop { background: #10213c3b; }
 .connection-list { display: grid; gap: 8px; margin-bottom: 16px; }
 .connection-list strong { color: var(--blue); font-weight: 600; }
 .connection-list > strong:not(:first-child) { margin-top: 6px; }
+.connection-team { flex-wrap: wrap; gap: 6px; }
+.connection-team b { flex: 1 1 110px; min-width: 0; }
+.connection-team button { font-size: 13px; padding: 6px 9px; }
+.team-services { display: grid; gap: 6px; }
+.team-services:empty { display: none; }
 .connected-service { gap: 10px; border: 1px solid var(--line); background: var(--panel); border-radius: 10px; padding: 10px 12px; }
 .connected-service .column { flex: 1; min-width: 0; }
 .connected-service strong { color: inherit; }

@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/lib/db/client";
-import { jiraOrigin, readJiraCredential } from "@/lib/credentials/jira";
+import { jiraBinding, readJiraCredential } from "@/lib/credentials/jira";
 import { isServiceEnabled } from "../../managed-mcp";
 import { providerJson } from "../provider-api";
 
@@ -163,35 +163,47 @@ async function plan(tool: string, args: unknown, readPage: (id: string) => Promi
   }
 }
 
-const envelope = z.strictObject({ workspace: short, tool: short, args: z.record(z.string(), z.unknown()) });
-// The old default queue held only attachment deletes. Accept just that exact
-// representation, including equality to the rebuilt canonical destination.
-const legacy = z.strictObject({ tool: z.literal("delete_attachment"), method: z.literal("DELETE"),
-  url: short, args: z.strictObject({ attachment_id: id }) });
+// Older proposals (including URL-based attachment deletes) cannot prove
+// which account composed them. Require a fresh proposal after upgrading.
+const envelope = z.strictObject({ workspace: short, binding: z.string().regex(/^[a-f0-9]{64}$/),
+  tool: short, args: z.record(z.string(), z.unknown()) });
 
 export async function executeJiraApproval(input: {
   kind: string; composedRequest: unknown; requestedByAgentId?: string; targetUserId?: string; approverUserId?: string;
 }): Promise<{ summary: string }> {
   if (!input.requestedByAgentId || !input.approverUserId || !input.composedRequest ||
       Buffer.byteLength(JSON.stringify(input.composedRequest)) > 512 * 1024) invalid();
-  const req = z.union([envelope, legacy]).parse(input.composedRequest);
+  const req = envelope.parse(input.composedRequest);
   if (req.tool !== input.kind) invalid();
-  const user = db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.agentId, input.requestedByAgentId)).get();
-  if (!user || user.id !== (input.targetUserId ?? input.approverUserId) || !await isServiceEnabled("jira")) invalid();
-  const creds = await readJiraCredential(user.id);
-  if (!creds) invalid();
-  const workspace = jiraOrigin(creds.workspaceUrl);
-  if ("workspace" in req && req.workspace !== workspace) invalid();
-  const basic = Buffer.from(`${creds.email}:${creds.apiToken}`).toString("base64");
-  const headers = { Authorization: `Basic ${basic}`, Accept: "application/json" };
-  const { method, path, json } = await plan(req.tool, req.args, pageId => providerJson(
-    new URL(`${wiki}/pages/${pageId}?body-format=storage`, workspace), { headers }, creds.apiToken));
-  const url = new URL(path, workspace);
-  if (url.origin !== workspace || ("url" in req && req.url !== url.href)) invalid();
+  const { requestedByAgentId, approverUserId } = input;
+  const owner = () => db.select({ id: schema.users.id }).from(schema.users)
+    .where(eq(schema.users.agentId, requestedByAgentId)).get()?.id;
+  if (owner() !== approverUserId || (input.targetUserId !== undefined && input.targetUserId !== approverUserId) ||
+      !await isServiceEnabled("jira")) invalid();
+  const creds = await readJiraCredential(approverUserId, req.binding);
+  if (!creds || req.workspace !== creds.workspaceUrl) invalid();
+  const authorization = creds.auth === "oauth" ? `Bearer ${creds.accessToken}`
+    : `Basic ${Buffer.from(`${creds.email}:${creds.apiToken}`).toString("base64")}`;
+  const headers = { Authorization: authorization, Accept: "application/json" };
+  const endpoint = (path: string) => {
+    if (!/^\/(?:rest\/(?:api\/3|servicedeskapi)|wiki\/(?:api\/v2|rest\/api))\//.test(path)) invalid();
+    const product = path.startsWith("/wiki/") ? "confluence" : "jira";
+    const base = creds.auth === "oauth" ? `https://api.atlassian.com/ex/${product}/${creds.cloudId}` : creds.workspaceUrl;
+    return new URL(base + path);
+  };
+  // Refresh and the section re-read can straddle a disconnect or switch.
+  const active = async () => await isServiceEnabled("jira") && owner() === approverUserId && jiraBinding(approverUserId) === req.binding;
+  const { method, path, json } = await plan(req.tool, req.args, async pageId => {
+    if (!await active()) invalid();
+    return providerJson(endpoint(`${wiki}/pages/${pageId}?body-format=storage`), { headers },
+      creds.auth === "oauth" ? creds.accessToken : creds.apiToken).catch(invalid);
+  });
+  if (!await active()) invalid();
+  const url = endpoint(path);
   const response = await fetch(url.href, {
     method, redirect: "error", credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(15_000),
     headers: { ...headers, ...(json !== undefined && { "Content-Type": "application/json" }) }, body: JSON.stringify(json),
   });
   if (!response.ok) throw new Error(`Atlassian refused approved action (${response.status})`);
-  return { summary: `${req.tool}: ${method} ${url.pathname} (${response.status})` };
+  return { summary: `${req.tool}: ${method} ${path.split("?")[0]} (${response.status})` };
 }

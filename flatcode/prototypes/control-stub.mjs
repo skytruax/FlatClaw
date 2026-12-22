@@ -154,6 +154,13 @@ http.createServer(async (rq, rs) => {
       if (path === "/session" || path === "/openai/models") return json(rs, 503, { error: { type: "policy", code: "inference_unavailable", message: "Check your OpenClaw agent with your administrator." } });
       if (path === "/openai/chat/completions") return json(rs, 502, { error: { type: "policy", code: "upstream_error", message: "Your OpenClaw model is unavailable." } });
     }
+    if (path === "/approvals" || path === "/scheduled-tasks") {
+      if (rq.method !== "GET") return rs.writeHead(405).end();
+      if (rq.headers["x-flatclaw-workspace"] != null || rq.url.includes("?")) return rs.writeHead(400).end();
+      if (state.agentAvailable === false) return json(rs, 403, { error: { code: "no_agent" } });
+      if (path === "/scheduled-tasks") return json(rs, 200, { tasks: [] });
+      return json(rs, 200, { pending: [], resolved: [], incomplete: false, truncated: false });
+    }
     if (path === "/session") {
       const body = session(workspace, rq.headers["x-flatclaw-essentials"] === "1"), etag = `"${createHash("sha256").update(JSON.stringify(body)).digest("hex").slice(0, 16)}"`;
       return rq.headers["if-none-match"] === etag ? rs.writeHead(304, { etag }).end() : json(rs, 200, body, { etag });

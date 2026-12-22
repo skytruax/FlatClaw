@@ -6,10 +6,10 @@ const milestones = [
     version: `${SITE_VERSION} · ${SITE_RELEASE_DATE}`,
     status: "Current",
     points: [
-      `FlatCoworker ${nativeDesktop.version} is a source-only preview for Windows x64 and ARM64, Apple silicon and Intel Macs, and Linux x64. Queue follow-ups, review local edits and save new team documents with write access.`,
-      "Gateway members can chat in the Portal without a device key. Browser-local files stay separate from server workspaces. Each FlatCrate sets file and service permissions per member.",
-      "Browser chat and FlatCoworker can create PDFs, run isolated calculations and manage scheduled tasks. Eligible lookups can run automatically. Changes to the six managed services still need Portal approval.",
-      `FlatCode ${extension.version} for VS Code previews optional follow-ups for unfinished to-dos on Linux x64. Download the VSIX for your system and compare its SHA-256 checksum before installation.`,
+      "The public Marketplace bundles 39 integrations: 8 pinned upstream kits, 26 fixed read adapters and 5 managed connectors. The kits alone cover 400 tools: 212 reads and 188 actions that require Portal review.",
+      "Admins set read and write access per member in each FlatCrate. Private tools sit outside the public catalog. Members can add public integrations for read-only use where allowed.",
+      `FlatCoworker ${nativeDesktop.version} remains a source-only preview for Windows x64 and ARM64, Apple silicon and Intel Macs, and Linux x64. You can also use Gateway in the browser without a download.`,
+      `This is a FlatClaw source release. FlatCode for VS Code keeps the existing VSIX packages, including ${extension.version} for Linux x64.`,
     ],
   },
   {

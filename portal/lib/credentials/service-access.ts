@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { auth } from "@/lib/auth/config";
 import { db, schema } from "@/lib/db/client";
 import { cratesFor } from "@/lib/flatcode/crates";
+import { personalServices } from "@/lib/flatcode/addon-access";
 import { json } from "@/lib/flatcode/admin";
 import { publicOrigin } from "@/lib/http/public-origin";
 import { isServiceEnabled, isServiceHidden, type ManagedMcpService } from "@/lib/openclaw/managed-mcp";
@@ -11,7 +12,7 @@ export function memberService(svc: ManagedMcpService) {
 }
 
 export function assignedServices(userId: string) {
-  return new Set(cratesFor(userId).flatMap((crate) => crate.services.map((item) => item.id)));
+  return new Set([...personalServices(userId), ...cratesFor(userId).flatMap((crate) => crate.services.map((item) => item.id))]);
 }
 
 // The member query flag can only narrow access. A missing flag never turns
@@ -41,6 +42,7 @@ export function liveServiceActor(req: Request, userId: string, member: boolean, 
 }
 
 export async function canConnect(actor: { actorId: string; isAdmin: boolean }, userId: string, svc: ManagedMcpService) {
+  if (svc.bundle?.accountless) return false;
   if (!memberService(svc)) return actor.isAdmin;
   if (userId !== actor.actorId) return false;
   if (actor.isAdmin && !svc.crateOnly) return true;

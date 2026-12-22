@@ -3,6 +3,7 @@ import { and, eq, isNull, notLike } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/lib/db/client";
 import { cratesFor, groupedServices } from "./crates";
+import { personalServices } from "./addon-access";
 import { reasoningRules } from "./reasoning";
 
 const { flatcodeAccess, flatcodeKeys, users } = schema;
@@ -121,7 +122,8 @@ export function deviceUser(keyId: string): GatewayUser | null {
 export function scopedUser(user: GatewayUser, id?: string | null): GatewayUser | null {
   if (!id || id === "personal") {
     const grouped = groupedServices();
-    return { ...user, access: { ...user.access, services: user.access.services.filter(s => !grouped.has(s)) } };
+    const legacy = user.access.services.filter(s => !grouped.has(s));
+    return { ...user, access: { ...user.access, services: [...new Set([...legacy, ...personalServices(user.userId)])] } };
   }
   const group = cratesFor(user.userId).find(c => c.id === id);
   if (!group) return null;

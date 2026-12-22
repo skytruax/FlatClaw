@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { consentRevision } from "./oauth-browser";
 import { db, schema } from "@/lib/db/client";
 import { and, eq } from "drizzle-orm";
 import { encrypt, decrypt } from "@/lib/crypto/aes-gcm";
@@ -53,6 +54,7 @@ export async function setServiceOauthToken(
   payload: OauthTokenPayload,
   refreshing?: { id: string; updatedAt: Date },
   replaceForm = false,
+  expectedConsent?: string,
 ): Promise<void> {
   const accessSealed = encrypt(payload.accessToken, aadAccess(userId, service));
   const refreshSealed = payload.refreshToken
@@ -90,6 +92,9 @@ export async function setServiceOauthToken(
   };
 
   db.transaction(tx => {
+    if (expectedConsent !== undefined && consentRevision(userId, service) !== expectedConsent) {
+      throw new Error("Connection changed during consent");
+    }
     const { serviceOauthTokens: oauth, serviceCredentials: form } = schema;
     if (previous) {
       // A new browser grant must never inherit a different account's refresh token.
@@ -105,6 +110,7 @@ export async function setServiceOauthToken(
       tx.insert(oauth).values({ id: randomUUID(), userId, service, ...record, createdAt: now }).run();
     }
     if (replaceForm) tx.delete(form).where(and(eq(form.userId, userId), eq(form.service, service))).run();
+    if (replaceForm && service === "jira") tx.delete(schema.jiraCredentials).where(eq(schema.jiraCredentials.userId, userId)).run();
   });
 }
 

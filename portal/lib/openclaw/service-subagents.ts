@@ -1,8 +1,7 @@
 /**
  * Per-service subagent identities (Phase D — scaffold, not yet activated).
  *
- * Goal: rather than the user's primary agent carrying ~250 tool schemas
- * (cpanel 170 + caldav 40 + google 58 + jira 31), the primary agent gets a
+ * Goal: rather than carrying every service's tool schemas, the primary agent gets a
  * tiny "router" toolset — bundled fs/exec + `sessions_spawn` — and dispatches
  * service-specific work to a focused subagent that holds only that service's
  * MCP. The subagent runs in its own session, returns a result, and the
@@ -14,9 +13,7 @@
  *   - agents[].subagents.allowAgents — which agent IDs can be spawned
  *   - agents[].tools.allow / .deny    — what each agent can call
  *
- * The naming convention used here is `<userId>:<service>` so RBAC stays
- * symmetric with our existing per-user MCP server names. E.g. Skyler's
- * cpanel subagent is `skyler-flatclaw-org:cpanel`.
+ * Subagent IDs use `<safeAgentId>-<service>`, e.g. `member-google`.
  *
  * STATUS: scaffold only. Not invoked anywhere by default. Activated by the
  * `FLATCLAW_SERVICE_SUBAGENTS` env var on the portal side, which gates the
@@ -27,7 +24,7 @@ import { agentEntries, ensureAgentEntry, type ConfigBlob } from "./agent-roster"
 import { denyPatternForServer, managedServerName } from "./agent-tool-policy";
 
 /** Services we will eventually route through dedicated subagents. */
-export const SUBAGENT_SERVICES = ["cpanel", "caldav", "google", "jira"] as const;
+export const SUBAGENT_SERVICES = ["google", "jira"] as const;
 export type SubagentService = (typeof SUBAGENT_SERVICES)[number];
 
 export interface ServiceSubagentConfig {
@@ -35,7 +32,7 @@ export interface ServiceSubagentConfig {
   parentAgentId: string;
   /** safeAgentId form used in MCP server names (e.g. skyler-flatclaw-org). */
   safeAgentId: string;
-  /** Identity name to render in SOUL.md / IDENTITY.md (e.g. "Skyler · cPanel runner"). */
+  /** Identity name to render in SOUL.md / IDENTITY.md. */
   identityName: string;
 }
 
@@ -55,7 +52,7 @@ export function mcpServerNameFor(safeAgentId: string, service: SubagentService):
  *
  * Primary agent gets `subagents.allowAgents` listing every per-service
  * subagent ID it's allowed to spawn, plus a `tools.deny` that hides every
- * service MCP behind the subagent. A direct call to `cpanel-skyler__*`
+ * service MCP behind the subagent. A direct call to `google-member__*`
  * from the primary now fails at the policy pipeline; the only path is
  * through `sessions_spawn`.
  *

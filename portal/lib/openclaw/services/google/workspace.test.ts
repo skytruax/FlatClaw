@@ -109,7 +109,7 @@ globalThis.fetch = async (url, init) => {
   }}]});
   return Response.json({});
 };
-await import(${JSON.stringify(pathToFileURL(resolve("../mcp/public/google/build/index.js")).href)});`;
+await import(${JSON.stringify(pathToFileURL(resolve("../mcp/public/google-workspace/build/index.js")).href)});`;
 
 test("managed Google catalog, per-call approvals and safe replay", async t => {
   process.env.PORTAL_DB_PATH = ":memory:";

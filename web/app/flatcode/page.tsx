@@ -14,7 +14,7 @@ import {
 import { AppHero, AppScreenshot, ProductArt } from "@/components/AppPreview";
 import { Section } from "@/components/Section";
 import { VsixDownloads } from "@/components/VsixDownloads";
-import { GITHUB_URL } from "@/lib/site";
+import { GITHUB_URL, SITE_VERSION } from "@/lib/site";
 import { extension as flatcode, fileSize, pycharm } from "@/lib/downloads";
 
 const SOURCE = `${GITHUB_URL}/tree/${flatcode.release}/flatcode`;
@@ -135,7 +135,7 @@ export default function FlatCodePage() {
           <a href="#indexing" className="inline-flex items-center rounded-md ring-1 ring-white/30 px-4 sm:px-5 py-2.5 font-medium hover:bg-white/10 transition">Local search</a>
           <a href="#pycharm" className="inline-flex items-center py-2.5 hover:underline">PyCharm preview</a>
           <a href={SOURCE} target="_blank" rel="noreferrer" className="inline-flex items-center sm:px-3 py-2.5 hover:underline">
-            View the source
+            View VSIX source
           </a>
         </div>
       </AppHero>
@@ -154,7 +154,7 @@ export default function FlatCodePage() {
         <VsixDownloads />
         <p className="mt-6 text-sm leading-relaxed text-[hsl(var(--fc-fg-secondary))] max-w-3xl">
           <a className="text-[hsl(var(--brand-accent-deep))] underline" href={flatcode.notes} target="_blank" rel="noreferrer">
-            Release notes for {flatcode.release} on GitHub
+            VSIX release notes for {flatcode.release} on GitHub
           </a>
         </p>
 
@@ -232,8 +232,8 @@ export default function FlatCodePage() {
               },
               {
                 Icon: Plug,
-                title: "Authorize services once",
-                body: "Manage connections opens the Portal. Google Workspace is off by default and needs a web OAuth client for your tenant. Connect your own account after setup. Writes to the six managed services need Portal approval, separate from local prompts.",
+                title: "Connect Marketplace services",
+                body: "Manage connections opens the Portal. Choose a workspace and follow the setup instructions for your service. Only an admin can grant write access to a team member. A local prompt does not approve a Marketplace action in the Portal.",
               },
             ].map(({ Icon, title, body }) => (
               <div key={title} className="flex gap-3">
@@ -248,12 +248,12 @@ export default function FlatCodePage() {
           <ProductArt screen="gateway" />
         </div>
         <p className="mt-8 text-sm leading-relaxed text-white/80">
-          <Link href="/gateway/#services" className="text-sky-200 underline underline-offset-4">See the services and limits</Link> or read the{" "}
-          <a className="text-white underline underline-offset-4" href={`${docs}/ARCHITECTURE.md`} target="_blank" rel="noreferrer">
+          <Link href="/gateway/#services" className="text-sky-200 underline underline-offset-4">See Marketplace setup and approvals</Link> or read the FlatClaw {SITE_VERSION}{" "}
+          <a className="text-white underline underline-offset-4" href={`${GITHUB_URL}/blob/${SITE_VERSION}/flatcode/ARCHITECTURE.md`} target="_blank" rel="noreferrer">
             architecture
           </a>{" "}
           and the{" "}
-          <a className="text-white underline underline-offset-4" href={`${docs}/CONTRACT.md`} target="_blank" rel="noreferrer">
+          <a className="text-white underline underline-offset-4" href={`${GITHUB_URL}/blob/${SITE_VERSION}/flatcode/CONTRACT.md`} target="_blank" rel="noreferrer">
             API contract
           </a>.
         </p>

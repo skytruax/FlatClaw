@@ -32,8 +32,8 @@ const features = [
   },
   {
     Icon: Boxes,
-    title: "Connected services",
-    body: "Connect your own accounts for Google Workspace, Atlassian Cloud, Slack, Fireflies and Figma in the Portal. Canvas requires a paired plugin. Each service needs a member grant. Managed writes require Portal approval.",
+    title: "Public Marketplace",
+    body: "Look up a Jira issue or check a GitLab pipeline with your own account. Adding an integration yourself gives read-only access. To post a comment, you need an admin’s write grant for that team and a separate Portal approval.",
   },
   {
     Icon: ShieldCheck,

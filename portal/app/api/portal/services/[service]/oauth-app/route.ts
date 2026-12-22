@@ -18,12 +18,12 @@ export const runtime = "nodejs";
 
 // Grants belong to a client ID, not just the service. Don't strand users or
 // let the token bridge reuse an old access token under a different client.
-function googleGrantsExist() {
+function grantsExist(service: string) {
   const tokens = schema.serviceOauthTokens;
-  return !!db.select({ id: tokens.id }).from(tokens).where(eq(tokens.service, "google")).get();
+  return !!db.select({ id: tokens.id }).from(tokens).where(eq(tokens.service, service)).get();
 }
 
-const disconnectFirst = "Disconnect existing Google Workspace accounts before changing or clearing the client ID. You can rotate the secret for the same client.";
+const disconnectFirst = "Disconnect existing accounts for this service before changing or clearing the client ID. You can rotate the secret for the same client.";
 
 export async function GET(
   req: Request,
@@ -77,7 +77,7 @@ export async function PATCH(
   if (saved.clientId !== clientId && !clientSecretRaw) {
     return json({ error: "Enter the matching client secret when setting or changing the client ID." }, 400);
   }
-  if (service === "google" && saved.clientId !== clientId && googleGrantsExist()) {
+  if (saved.clientId !== clientId && grantsExist(service)) {
     return json({ error: disconnectFirst }, 409);
   }
   let clientSecret = clientSecretRaw;
@@ -110,7 +110,7 @@ export async function DELETE(
   if (actor instanceof Response) return actor;
   const { service } = await params;
   if (!browserAuth(getManagedMcpService(service))) return json({ error: "Unknown OAuth service." }, 404);
-  if (service === "google" && googleGrantsExist()) return json({ error: disconnectFirst }, 409);
+  if (grantsExist(service)) return json({ error: disconnectFirst }, 409);
   await deleteOauthApp(service);
   await db.insert(schema.auditLog).values({
     id: randomUUID(),

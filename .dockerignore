@@ -6,12 +6,15 @@
 *
 !portal
 !mcp
+mcp/private/retired
 !infra
 
 # The Dockerfile installs dependencies and builds from source, so nothing
 # built or installed on the host goes in.
 **/node_modules
 **/.next
+portal/lib/openclaw/services/_generated-addons.json
+portal/lib/openclaw/services/_generated-plugins.ts
 **/build
 **/dist
 **/out

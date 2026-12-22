@@ -11,8 +11,6 @@ import { groupedServices, serviceModeFor } from "@/lib/flatcode/crates";
  */
 export type CapabilityScope =
   | "google.token"
-  | "cpanel.token"
-  | "caldav.token"
   | "jira.token"
   | `${string}.token`;
 
@@ -111,7 +109,7 @@ export async function resolveCapabilityToken(
   const b = Buffer.from(token, "utf8");
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
   const { userId, scope } = rows[0];
-  const scoped = /^flatcrate:(crate-[a-f0-9]{32}):([a-z][\w-]{0,79})\.token$/.exec(scope);
+  const scoped = /^flatcrate:(personal|crate-[a-f0-9]{32}):([a-z][\w-]{0,79})\.token$/.exec(scope);
   if (scoped) {
     const [, id, service] = scoped;
     if (!serviceModeFor(userId, id, service)) return null;

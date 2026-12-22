@@ -75,6 +75,25 @@ const globalPool = globalThis as typeof globalThis & { [poolKey]?: Map<string, S
 const pool = globalPool[poolKey] ??= new Map<string, Slot>();
 const MAX_CLIENTS = 32;
 const IDLE_MS = 10 * 60_000;
+const discoveryQueue = new Set<() => void>();
+
+// A cold client may list the entire catalog concurrently. Wait for an idle
+// slot only during discovery, never queue (or replay) a tool invocation.
+function waitForSlot(signal: AbortSignal, remaining: number) {
+  if (remaining <= 0 || signal.aborted || discoveryQueue.size >= MAX_CLIENTS) throw new ConnectionBusy();
+  return new Promise<void>((resolve, reject) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", cancel);
+      discoveryQueue.delete(finish);
+      resolve();
+    };
+    const cancel = () => { reject(new ConnectionBusy()); finish(); };
+    const timer = setTimeout(cancel, remaining);
+    signal.addEventListener("abort", cancel, { once: true });
+    discoveryQueue.add(finish);
+  });
+}
 
 export class ConnectionBusy extends Error {}
 
@@ -91,9 +110,17 @@ export async function withConnection<T>(
     crateId?: string | null; mode: "read" | "write" | null; updatedAt?: number | null;
   },
   run: (client: Client) => Promise<T>,
+  discovery?: AbortSignal,
 ): Promise<T> {
   const key = JSON.stringify([target.userId, target.service]);
   const revision = createHash("sha256").update(JSON.stringify(target)).digest("hex");
+  if (discovery) {
+    const deadline = Date.now() + 5000;
+    while (!pool.has(key) && pool.size >= MAX_CLIENTS && !Array.from(pool.values()).some(s => s.idle)) {
+      await waitForSlot(discovery, deadline - Date.now());
+    }
+    discovery.throwIfAborted();
+  }
   let previous = pool.get(key);
   if (previous && !previous.idle) throw new ConnectionBusy();
   if (previous && previous.revision !== revision) {
@@ -101,9 +128,11 @@ export async function withConnection<T>(
     previous = undefined;
   }
   if (!previous && pool.size >= MAX_CLIENTS) {
-    const idle = Array.from(pool.values()).find((s) => s.idle);
+    const idle = Array.from(pool.entries()).find(([, slot]) => slot.idle);
     if (!idle) throw new ConnectionBusy();
-    void idle.client.close();
+    pool.delete(idle[0]);
+    clearTimeout(idle[1].idle);
+    void idle[1].client.close();
   }
   const slot: Slot = previous ?? { client: new Client({ name: "flatclaw", version: "1" }), revision };
   const { client } = slot;
@@ -114,7 +143,10 @@ export async function withConnection<T>(
       pool.set(key, slot);
       client.onclose = () => {
         clearTimeout(slot.idle);
-        if (pool.get(key) === slot) pool.delete(key);
+        if (pool.get(key) === slot) {
+          pool.delete(key);
+          discoveryQueue.values().next().value?.();
+        }
       };
       // SSE startup and the initialized notification are outside the SDK's
       // request timeout. Bound the whole handshake, including those steps.
@@ -123,9 +155,9 @@ export async function withConnection<T>(
         let transport: Transport;
         if (target.entry) transport = transportFor(target.entry, target.account);
         else {
-          if (!target.crateId) throw new Error("FlatCrate required");
+          if (!target.crateId && target.mode !== "read") throw new Error("Workspace selection required");
           const { crateTransport } = await import("@/lib/openclaw/services/crate-adapters");
-          transport = await crateTransport(target.userId, target.service, target.crateId, target.updatedAt);
+          transport = await crateTransport(target.userId, target.service, target.crateId ?? "personal");
         }
         await Promise.race([
           client.connect(transport),
@@ -142,5 +174,6 @@ export async function withConnection<T>(
     throw error;
   } finally {
     if (pool.get(key) === slot) slot.idle = setTimeout(() => void client.close(), IDLE_MS).unref();
+    discoveryQueue.values().next().value?.();
   }
 }

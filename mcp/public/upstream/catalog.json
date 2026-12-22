@@ -1,0 +1,172 @@
+[
+  {
+    "id": "notion",
+    "name": "Notion",
+    "category": "Knowledge",
+    "description": "Search and read shared pages, databases, templates, comments and users. Propose page, block, comment and data source changes.",
+    "help": "Create an internal integration and share the target pages with it. Start with Read content. Add user, comment, insert or update capabilities only for operations you need.",
+    "url": "https://www.notion.so/my-integrations",
+    "tools": [
+      "API-post-search", "API-retrieve-a-page", "API-retrieve-page-markdown", "API-get-block-children", "API-retrieve-a-block",
+      "API-retrieve-a-database", "API-retrieve-a-data-source", "API-query-data-source", "API-get-user", "API-get-users", "API-get-self",
+      "API-retrieve-a-page-property", "API-retrieve-a-comment", "API-list-data-source-templates"
+    ],
+    "writes": [
+      "API-patch-block-children", "API-update-a-block", "API-delete-a-block", "API-patch-page", "API-post-page",
+      "API-create-a-comment", "API-update-a-data-source", "API-create-a-data-source", "API-move-page", "API-update-page-markdown"
+    ],
+    "secretEnv": "NOTION_TOKEN",
+    "entry": "node_modules/@notionhq/notion-mcp-server/bin/cli.mjs",
+    "source": "https://github.com/makenotion/notion-mcp-server"
+  },
+  {
+    "id": "todoist",
+    "name": "Todoist",
+    "category": "Productivity",
+    "description": "Search projects and tasks, review activity and productivity, and manage assignments, schedules, filters, reminders and templates.",
+    "help": "In Todoist, open Settings > Integrations > Developer and copy your personal API token. The token can grant broader permissions than these reads.",
+    "url": "https://app.todoist.com/app/settings/integrations/developer",
+    "tools": [
+      "find-projects", "find-sections", "find-labels", "find-tasks", "find-tasks-by-date", "find-completed-tasks", "find-comments",
+      "find-folders", "find-reminders", "view-attachment", "find-filters", "find-activity", "get-productivity-stats", "get-project-health",
+      "get-project-activity-stats", "get-workspace-insights", "get-overview", "fetch-object", "user-info", "get-user-status",
+      "find-project-collaborators", "find-templates", "list-workspaces", "search", "fetch"
+    ],
+    "writes": [
+      "add-tasks", "complete-tasks", "uncomplete-tasks", "update-tasks", "reschedule-tasks", "add-projects", "update-projects",
+      "project-management", "project-move", "add-folders", "update-folders", "add-sections", "update-sections", "add-comments",
+      "update-comments", "add-reminders", "update-reminders", "add-labels", "update-labels", "add-filters", "update-filters",
+      "analyze-project-health", "delete-object", "reorder-objects", "set-user-status", "manage-assignments", "export-project",
+      "import-into-project", "add-template", "update-template"
+    ],
+    "secretEnv": "TODOIST_API_KEY",
+    "entry": "node_modules/@todoist/mcp/dist/main.js",
+    "source": "https://github.com/todoist/todoist-mcp"
+  },
+  {
+    "id": "gitlab",
+    "name": "GitLab",
+    "category": "Development",
+    "description": "Work with GitLab.com repositories, merge requests, issues, CI pipelines, releases, groups, milestones and wikis.",
+    "help": "Use an expiring token restricted to the intended projects. Start with read_api and read_repository as needed. Only grant API write scope for approved team changes. Repository changes may trigger pipelines.",
+    "url": "https://docs.gitlab.com/user/profile/personal_access_tokens/",
+    "tools": [
+      "list_projects", "get_project", "list_issues", "get_issue", "list_issue_discussions", "list_merge_requests", "get_merge_request", "get_merge_request_notes", "list_commits",
+      "get_merge_request_approval_state", "get_merge_request_conflicts", "list_merge_request_pipelines", "search_repositories", "get_file_contents",
+      "get_branch", "list_branches", "list_protected_branches", "get_protected_branch", "get_merge_request_diffs", "list_merge_request_changed_files",
+      "list_merge_request_diffs", "get_merge_request_file_diff", "list_merge_request_versions", "get_merge_request_version", "get_branch_diffs",
+      "mr_discussions", "get_merge_request_discussion", "get_merge_request_note", "get_draft_note", "list_draft_notes", "list_merge_request_emoji_reactions",
+      "list_merge_request_note_emoji_reactions", "list_issue_emoji_reactions", "list_issue_note_emoji_reactions", "my_issues", "list_todos",
+      "list_issue_links", "list_issue_label_events", "list_issue_state_events", "get_issue_link", "list_namespaces", "get_namespace", "verify_namespace",
+      "list_project_members", "list_group_members", "list_labels", "get_label", "list_group_projects", "list_wiki_pages", "get_wiki_page",
+      "list_group_wiki_pages", "get_group_wiki_page", "get_repository_tree", "list_pipelines", "get_pipeline", "get_pipeline_test_report",
+      "get_pipeline_test_report_summary", "list_deployments", "get_deployment", "list_deployment_merge_requests", "list_environments", "get_environment",
+      "list_pipeline_jobs", "list_pipeline_trigger_jobs", "get_pipeline_job", "get_pipeline_job_output", "validate_ci_lint", "validate_project_ci_lint",
+      "list_ci_catalog_resources", "get_ci_catalog_resource", "list_pipeline_schedules", "list_pipeline_schedule_pipelines", "wait_for_pipeline", "wait_for_job",
+      "list_job_artifacts", "get_job_artifact_file", "list_group_merge_requests", "list_milestones", "get_milestone", "get_milestone_issue",
+      "get_milestone_merge_requests", "get_milestone_burndown_events", "list_group_milestones", "get_group_milestone", "get_group_milestone_issue",
+      "get_group_milestone_merge_requests", "get_group_milestone_burndown_events", "get_users", "get_user", "whoami", "get_commit", "get_commit_diff",
+      "get_file_blame", "list_commit_statuses", "list_group_iterations", "get_group_iteration", "list_project_iterations", "list_group_iteration_cadences",
+      "health_check", "list_events", "get_project_events", "list_releases", "get_release", "list_tags", "get_tag", "get_tag_signature", "list_protected_tags",
+      "get_protected_tag", "list_snippets", "get_snippet", "get_work_item", "list_work_items", "list_work_item_statuses", "list_custom_field_definitions",
+      "list_work_item_notes", "list_work_item_emoji_reactions", "list_work_item_note_emoji_reactions", "get_timeline_events", "search_code", "search_project_code",
+      "search_group_code", "get_dependency_proxy_settings", "list_dependency_proxy_blobs", "list_project_vulnerabilities", "get_vulnerability",
+      "orbit_get_schema", "orbit_get_status", "orbit_list_tools", "list_project_runners", "get_runner", "help"
+    ],
+    "writes": [
+      "merge_merge_request", "approve_merge_request", "unapprove_merge_request", "delete_merge_request_block", "create_or_update_file", "update_file_patch",
+      "create_repository", "create_group", "push_files", "create_issue", "create_merge_request", "fork_repository", "create_branch", "delete_branch",
+      "protect_branch", "update_protected_branch", "unprotect_branch", "update_default_branch", "update_merge_request", "create_note", "create_merge_request_thread",
+      "resolve_merge_request_thread", "delete_merge_request_discussion_note", "update_merge_request_discussion_note", "create_merge_request_discussion_note",
+      "create_merge_request_note", "delete_merge_request_note", "update_merge_request_note", "create_draft_note", "update_draft_note", "delete_draft_note",
+      "publish_draft_note", "bulk_publish_draft_notes", "create_merge_request_emoji_reaction", "delete_merge_request_emoji_reaction",
+      "create_merge_request_note_emoji_reaction", "delete_merge_request_note_emoji_reaction", "update_issue_note", "create_issue_note", "create_issue_emoji_reaction",
+      "delete_issue_emoji_reaction", "create_issue_note_emoji_reaction", "delete_issue_note_emoji_reaction", "update_issue", "update_issue_description_patch",
+      "reorder_issue", "delete_issue", "mark_todo_done", "mark_all_todos_done", "create_issue_link", "delete_issue_link", "update_project", "create_label",
+      "update_label", "delete_label", "create_wiki_page", "update_wiki_page", "delete_wiki_page", "create_group_wiki_page", "update_group_wiki_page",
+      "delete_group_wiki_page", "delete_pipeline", "update_pipeline_metadata", "create_deployment", "update_deployment", "delete_deployment", "approve_deployment",
+      "update_environment", "delete_environment", "stop_environment", "stop_stale_environments", "delete_review_app_environments", "update_pipeline_trigger",
+      "delete_pipeline_trigger", "create_pipeline", "retry_pipeline", "cancel_pipeline", "create_pipeline_schedule", "update_pipeline_schedule",
+      "delete_pipeline_schedule", "play_pipeline_schedule", "take_ownership_pipeline_schedule", "delete_pipeline_schedule_variable", "play_pipeline_job",
+      "play_pipeline_jobs", "retry_pipeline_job", "cancel_pipeline_job", "erase_pipeline_job", "create_milestone", "edit_milestone", "delete_milestone",
+      "promote_milestone", "create_group_milestone", "edit_group_milestone", "delete_group_milestone", "create_commit_status", "update_group_iteration",
+      "create_group_iteration", "delete_group_iteration", "update_group_iteration_cadence", "create_group_iteration_cadence", "delete_group_iteration_cadence",
+      "create_release", "update_release", "delete_release", "create_release_evidence", "create_tag", "delete_tag", "protect_tag", "unprotect_tag", "create_snippet",
+      "update_snippet", "delete_snippet", "create_work_item", "update_work_item", "convert_work_item_type", "move_work_item", "create_work_item_note",
+      "create_work_item_emoji_reaction", "delete_work_item_emoji_reaction", "create_work_item_note_emoji_reaction", "delete_work_item_note_emoji_reaction",
+      "create_timeline_event", "delete_webhook", "delete_project_variable", "delete_group_variable", "update_dependency_proxy_settings", "purge_dependency_proxy_cache",
+      "dismiss_vulnerability", "confirm_vulnerability", "rebase_merge_request", "set_time_estimate", "add_spent_time"
+    ],
+    "secretEnv": "GITLAB_PERSONAL_ACCESS_TOKEN",
+    "entry": "node_modules/@zereight/mcp-gitlab/build/index.js",
+    "source": "https://github.com/zereight/gitlab-mcp"
+  },
+  {
+    "id": "supabase",
+    "name": "Supabase",
+    "category": "Development",
+    "description": "Inspect projects, schemas, advisors, logs, functions, branches and storage. Propose database, function and project changes.",
+    "help": "Generate a personal access token under Account > Access Tokens. Use a restricted test organization, not production data or a database password. Review SQL and costs before approval.",
+    "url": "https://supabase.com/dashboard/account/tokens",
+    "tools": [
+      "list_organizations", "get_organization", "list_projects", "get_project", "get_cost", "list_tables", "list_extensions",
+      "list_migrations", "query_logs", "get_issues", "get_advisors", "get_project_url", "get_publishable_keys", "generate_typescript_types",
+      "list_edge_functions", "get_edge_function", "list_branches", "list_storage_buckets", "get_storage_config", "list_notebooks", "get_notebook"
+    ],
+    "writes": [
+      "create_project", "pause_project", "restore_project", "apply_migration", "execute_sql", "deploy_edge_function", "create_branch",
+      "delete_branch", "merge_branch", "reset_branch", "rebase_branch", "update_storage_config", "create_notebook", "run_notebook", "delete_notebook"
+    ],
+    "secretEnv": "SUPABASE_ACCESS_TOKEN",
+    "entry": "node_modules/@supabase/mcp-server-supabase/dist/cli.js",
+    "source": "https://github.com/supabase/mcp"
+  },
+  {
+    "id": "context7",
+    "name": "Context7",
+    "category": "Development",
+    "description": "Resolve public library names and look up relevant documentation and code examples.",
+    "help": "No account or API key is needed for public documentation. Anonymous rate limits apply. Do not include private code or secrets in queries.",
+    "url": "https://context7.com/docs",
+    "tools": ["resolve-library-id", "query-docs"],
+    "secretEnv": "",
+    "entry": "node_modules/@upstash/context7-mcp/dist/index.js",
+    "source": "https://github.com/upstash/context7"
+  },
+  {
+    "id": "brave_search",
+    "name": "Brave Search",
+    "category": "Search",
+    "description": "Search the web, places, news, images and videos. Retrieve context, summaries and answers. Requests can incur charges.",
+    "help": "In the Brave Search API dashboard, create a key with coverage for the desired Search or Answers tools. Set a spending limit.",
+    "url": "https://api-dashboard.search.brave.com/app/keys",
+    "tools": ["brave_web_search", "brave_news_search", "brave_image_search", "brave_video_search", "brave_local_search", "brave_summarizer", "brave_llm_context", "brave_place_search", "brave_answers"],
+    "secretEnv": "BRAVE_API_KEY",
+    "entry": "node_modules/@brave/brave-search-mcp-server/dist/index.js",
+    "source": "https://github.com/brave/brave-search-mcp-server"
+  },
+  {
+    "id": "tavily",
+    "name": "Tavily",
+    "category": "Search",
+    "description": "Search, extract, map and crawl public sites or run research through Tavily. These requests use API credits.",
+    "help": "Sign in to the Tavily dashboard and create a key in API Keys. Set a usage limit for the key.",
+    "url": "https://app.tavily.com/home",
+    "tools": ["tavily_search", "tavily_extract", "tavily_map", "tavily_crawl", "tavily_research"],
+    "secretEnv": "TAVILY_API_KEY",
+    "entry": "node_modules/tavily-mcp/build/index.js",
+    "source": "https://github.com/tavily-ai/tavily-mcp"
+  },
+  {
+    "id": "perplexity",
+    "name": "Perplexity",
+    "category": "Search",
+    "description": "Search the web, read pages, ask questions, reason and run research. Requests can incur API charges.",
+    "help": "Create a key in the Perplexity API console with access to the features you need. A chat subscription does not replace API access. Set a spending limit.",
+    "url": "https://console.perplexity.ai/",
+    "tools": ["perplexity_search", "perplexity_context", "perplexity_ask", "perplexity_reason", "perplexity_research"],
+    "secretEnv": "PERPLEXITY_API_KEY",
+    "entry": "node_modules/@perplexity-ai/mcp-server/dist/index.js",
+    "source": "https://github.com/perplexityai/modelcontextprotocol"
+  }
+]

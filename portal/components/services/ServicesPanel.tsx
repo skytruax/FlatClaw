@@ -51,6 +51,7 @@ interface ServiceDescriptor {
   label: string;
   emoji: string | null;
   description: string;
+  setupUrl?: string;
   auth: ServiceAuth;
   status: ServiceStatus;
   administratorManaged: boolean;
@@ -68,8 +69,9 @@ function personalCredential(service: string) {
     case "jira": return {
       field: "apiToken", name: "API token", label: "Atlassian API token (without scopes)",
       link: <ProviderLink to="atlassianTokens">Manage Atlassian API tokens</ProviderLink>,
-      summary: "Use your Jira Cloud site, account email and an unscoped API token. This connector does not support browser sign-in.",
-      help: "Choose Create API token, not Create API token with scopes. Tokens that require a cloud ID are not supported.",
+      summary: "Use browser sign-in and select one Atlassian Cloud site for Jira and Confluence. For an existing token, enter the site and matching account email.",
+      help: "The legacy form accepts an unscoped API token only. Prefer browser sign-in for new connections.",
+      setup: "/admin/settings/oauth-apps#oauth-jira",
     };
     case "fireflies": return {
       field: "apiKey", name: "API key", label: "Fireflies API key",
@@ -117,6 +119,7 @@ async function loadServices(endpoint: string, signal?: AbortSignal): Promise<Ser
 
 export default function ServicesPanel({ userId, memberTeams }: { userId: string; memberTeams?: Record<string, string[]> }) {
   const member = memberTeams !== undefined;
+  const selections = memberTeams ? JSON.stringify(memberTeams) : "";
   const query = useSearchParams();
   const endpoint = `/api/portal/users/${encodeURIComponent(userId)}/services${member ? "?member=1" : ""}`;
   const [data, setData] = useState<ServiceList | null>(null);
@@ -139,7 +142,7 @@ export default function ServicesPanel({ userId, memberTeams }: { userId: string;
       request.abort();
       window.removeEventListener("focus", refresh);
     };
-  }, [endpoint, member]);
+  }, [endpoint, member, selections]);
 
   if (data && "error" in data) {
     return (
@@ -175,9 +178,12 @@ export default function ServicesPanel({ userId, memberTeams }: { userId: string;
       {!services.length && !memberTeams?.google && <p className="text-xs text-[hsl(var(--fc-fg-muted))]">
         {member ? "Your administrator manages these connections. No sign-in is available here." : "No services are available here."}
       </p>}
-      {member && !!services.length && <p className="text-xs font-semibold text-[hsl(var(--fc-fg-secondary))]" role="status">
-        {services.filter(s => s.status.connected && s.tenantEnabled && !s.status.meta?.reconnectRequired).length} of {services.length} services connected
-      </p>}
+      {member && !!services.length && <div className="space-y-1 text-xs text-[hsl(var(--fc-fg-secondary))]">
+        <p className="font-semibold" role="status">
+          {services.filter(s => s.status.connected && s.tenantEnabled && !s.status.meta?.reconnectRequired).length} of {services.length} services connected
+        </p>
+        <p>Open the listed workspace and refresh Connections. Keep your existing device key. Disconnecting an account affects every workspace.</p>
+      </div>}
       {services.map((s) => (
         <ServiceCard
           key={`${endpoint}:${s.service}`}
@@ -216,10 +222,10 @@ function ServiceCard({
   const connected = descriptor.status.connected;
   const unavailable = !descriptor.tenantEnabled && (!isAdmin || descriptor.crateOnly);
   const google = descriptor.service === "google";
-  const restriction = descriptor.ownerOnly ? "Account owner connects"
-    : descriptor.requiresAssignment ? "Requires an assigned FlatCrate"
-    : descriptor.administratorManaged && !isAdmin ? "Managed by your administrator"
-    : descriptor.service === "figma_canvas" ? "Pair in FlatCrates" : null;
+  const noAccount = descriptor.status.meta?.auth === "none";
+  const restriction = noAccount ? "No sign-in required" : descriptor.ownerOnly ? "Account owner connects"
+    : descriptor.requiresAssignment ? "Add in FlatCrates first"
+    : descriptor.administratorManaged && !isAdmin ? "Managed by your administrator" : null;
   const canEdit = !unavailable && !restriction;
   const credential = descriptor.auth.kind === "form" ? personalCredential(descriptor.service) : undefined;
   const setup = google ? "/admin/settings/oauth-apps#oauth-google" : credential?.setup;
@@ -327,7 +333,7 @@ function ServiceCard({
     descriptor.status.connected && !descriptor.tenantEnabled;
 
   return (
-    <div className="fc-card min-w-0 scroll-mt-4 wrap-anywhere p-4" id={`connection-${descriptor.service}`}>
+    <div className="fc-card min-w-0 scroll-mt-24 wrap-anywhere p-4" id={`connection-${descriptor.service}`}>
       <div className="flex flex-wrap items-start gap-3">
         <div className="w-8 h-8 rounded-full bg-[hsl(var(--fc-bg-tertiary))] flex items-center justify-center text-base shrink-0">
           {descriptor.emoji ?? "🔌"}
@@ -338,12 +344,14 @@ function ServiceCard({
             {!isAdmin && !descriptor.tenantEnabled && <span className="text-xs">Off for this Portal</span>}
           </div>
           {teams && <p className="mt-1 text-xs text-[hsl(var(--fc-fg-secondary))] wrap-anywhere">{teams.join(", ")}</p>}
-          {teams ? <details className="mt-1.5 text-xs text-[hsl(var(--fc-fg-secondary))]">
+          {teams && !noAccount ? <details className="mt-1.5 text-xs text-[hsl(var(--fc-fg-secondary))]">
             <summary className="cursor-pointer">What this connection can do</summary>
             <p className="mt-1 leading-relaxed">{descriptor.description}</p>
           </details> : <p className="text-xs text-[hsl(var(--fc-fg-muted))] mt-0.5">{descriptor.description}</p>}
-          {browser && (google || isAdmin || !browser.appConfigured) && <div className="mt-2 space-y-1 text-xs leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
-            {!browser.appConfigured && <p>Browser sign-in is not configured.{!isAdmin && " Ask your administrator to set it up."}</p>}
+          {browser && (google || isAdmin || (!browser.appConfigured && (!connected || usingBrowser))) && <div className="mt-2 space-y-1 text-xs leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
+            {!browser.appConfigured && <p>Browser sign-in is not configured.{!isAdmin && (canEdit && credential
+              ? ` You can use your ${descriptor.label} ${credential.name} instead.`
+              : " Ask your administrator to set it up.")}</p>}
             {isAdmin && setup && <Link className="underline" href={setup}>{browser.providerLabel} OAuth setup and callback</Link>}
             {google && !descriptor.tenantEnabled && <p>{isAdmin ? "The tenant switch is off. Members cannot sign in."
               : "Ask your administrator to turn on Enabled for Google Workspace in Settings. Visibility and team permissions are separate."}</p>}
@@ -365,7 +373,8 @@ function ServiceCard({
                 ●
               </span>{" "}
               <span className="font-medium">
-                {usingBrowser ? "Authorization saved" : browser ? "Personal credential saved" : "Credentials saved"}
+                {noAccount ? descriptor.tenantEnabled ? "Ready" : "Disabled" : usingBrowser ? "Authorization saved" : credential ? `${credential.label} saved` :
+                  descriptor.status.meta?.verified === false ? "Key saved, not verified. Check with your first request." : "Credentials saved"}
               </span>
               {descriptor.status.identity && (
                 <span className="text-[hsl(var(--fc-fg-muted))]">
@@ -429,7 +438,7 @@ function ServiceCard({
                     : "fc-btn fc-btn-sm fc-btn-primary disabled:opacity-70"}
                 >
                   {showForm ? "Cancel"
-                    : credential ? `${connected && !usingBrowser ? "Replace" : "Use"} ${credential.name}`
+                    : credential ? `${connected && !usingBrowser ? "Manage" : "Use"} ${credential.name}`
                     : browser ? connected && !usingBrowser ? "Replace personal credential" : "Use personal credential"
                     : !connected ? "Connect"
                     : descriptor.auth.fields.some((f) => f.type === "secret") ? "Rotate" : "Edit"}
@@ -450,12 +459,13 @@ function ServiceCard({
         </div>
       </div>
 
-      {canEdit && credential && <p className="mt-2 text-xs leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
+      {canEdit && credential && (!connected || showForm || descriptor.service === "fireflies" && !usingBrowser) && <p className="mt-2 text-xs leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
         {credential.summary} {credential.link}
       </p>}
+      {canEdit && descriptor.setupUrl && (!connected || showForm) && <a className="mt-2 inline-block text-xs underline" target="_blank" rel="noreferrer" href={descriptor.setupUrl}>Set up access at {descriptor.label}</a>}
       {opError && <div role="alert" className="rounded bg-red-50 text-red-700 text-xs px-3 py-2">{opError}</div>}
-      {connected && descriptor.auth.kind === "form" && browser && canEdit && (
-        <p className="text-xs text-[hsl(var(--fc-fg-secondary))] mt-2">A successful connection replaces the current one{teams ? " for all your teams" : ""}.</p>
+      {connected && descriptor.auth.kind === "form" && browser && canEdit && (showForm || browser.appConfigured) && (
+        <p className="text-xs text-[hsl(var(--fc-fg-secondary))] mt-2">Changing this connection is optional. A new connection replaces the current one{teams ? " for all your teams" : ""}.</p>
       )}
       {showForm && canEdit && descriptor.auth.kind === "form" && (
         <form

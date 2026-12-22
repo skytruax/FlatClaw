@@ -27,7 +27,8 @@ Build from the repository root. Keep tenant credentials out of the build context
   }
   ```
 
-- **Google reader.** The [Dockerfile](Dockerfile) also installs `workspace-mcp==2.10.2` and its dependencies in `/opt/flatclaw/workspace-mcp`, separate from system and tenant Python packages. It requires binary wheels and verifies the hashes in [requirements.txt](../../mcp/public/google/requirements.txt), then runs `pip check`. Keep the lock file and [worker](../../mcp/public/google/workspace.py) in the build context. The worker checks the upstream version at runtime.
+- **Google reader.** The [Dockerfile](Dockerfile) also installs `workspace-mcp==2.10.2` and its dependencies in `/opt/flatclaw/workspace-mcp`, separate from system and tenant Python packages. It requires binary wheels and verifies the hashes in [requirements.txt](../../mcp/public/google-workspace/requirements.txt), then runs `pip check`. Keep the lock file and [worker](../../mcp/public/google-workspace/workspace.py) in the build context. The worker checks the upstream version at runtime.
+- **Bundled integrations.** Review the [upgrade checklist](../../mcp/public/README.md#upgrade) before changing images. The Portal and servers use one build-time inventory. Do not mount third-party server directories over the packaged entrypoints.
 - **Service plugins.** The Portal's build picks up every `portal/lib/openclaw/services/*.plugin.ts`.
 - **Extras.** A repository that needs more in its image adds any of these under `infra/tenant/image/`: `apt.txt` (Debian packages, one per line), `pip.txt` (pip requirements) and `setup.sh` (run once as root at build time).
 
@@ -35,7 +36,7 @@ The build works with plain `docker build` and with kaniko. It installs OpenClaw 
 
 ## Run
 
-Mount a persistent volume at `/data`. Route trusted HTTPS ingress to Portal port 3000. Keep OpenClaw RPC and the internal credential bridge private. Run one Portal instance. Before upgrading to **v0.4.13**, [back up the volume and review migration 0014](../../portal/README.md#upgrade-and-migration). It preserves prior file upload and service grants. Include `flatcode-workspaces/crates/` under the Portal data directory in backups, not just SQLite. Review enabled built-in tools and existing device access to scheduled tasks before restoring service.
+Mount a persistent volume at `/data`. Route trusted HTTPS ingress to Portal port 3000. Keep OpenClaw RPC and the internal credential bridge private. Run one Portal instance. Before upgrading to **v0.4.14**, [back up the volume and review migration 0015](../../portal/README.md#upgrade-and-migration). Include `flatcode-workspaces/crates/` under the Portal data directory in backups, not just SQLite. Review expanded service reads, enabled built-in tools and existing device access to scheduled tasks before restoring service.
 
 | Variable | Needed | What it does |
 |---|---|---|
@@ -48,8 +49,8 @@ Mount a persistent volume at `/data`. Route trusted HTTPS ingress to Portal port
 | `OPENCLAW_GATEWAY_TOKEN` | no | The gateway's token. Generated on first boot when unset. |
 | `PORTAL_SEED_USERS` | no | A JSON list of `{email, password, name?, role?}` to create and provision at boot. |
 | `PORTAL_PUBLIC_URL` | for Google outside loopback | The exact public HTTPS origin without a path. Register the generated [Google web callback](../../portal/README.md#google-workspace). |
-| `FLATCLAW_GOOGLE_MCP_ENTRY` | image default | Node entry point `/app/mcp/public/google/build/index.js`. This is still the MCP server, not the Python worker. |
-| `FLATCLAW_GOOGLE_WORKSPACE_PYTHON` | image default | [Google package default](../../mcp/public/google/package.json): `/opt/flatclaw/workspace-mcp/bin/python`. Override only with a trusted absolute path to a matching environment. |
+| `FLATCLAW_GOOGLE_MCP_ENTRY` | image default | Node entry point `/app/mcp/public/google-workspace/build/index.js`. This is still the MCP server, not the Python worker. |
+| `FLATCLAW_GOOGLE_WORKSPACE_PYTHON` | image default | [Google package default](../../mcp/public/google-workspace/package.json): `/opt/flatclaw/workspace-mcp/bin/python`. Override only with a trusted absolute path to a matching environment. |
 | `FLATCLAW_GATEWAY_MODE` | no | Default: one shared gateway. For `per-user`, [migrate existing state](../../portal/README.md#upgrade-and-migration) and verify distinct Unix accounts. |
 | `FLATCLAW_TOOL_SEARCH` | no | `0` offers MCP tools to the model by name. Default: OpenClaw's Tool Search. |
 | `FLATCLAW_SUBAGENT_TOOLS` | no | `0` takes the sub-agent tools away from every agent. |

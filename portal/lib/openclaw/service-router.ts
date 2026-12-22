@@ -64,59 +64,6 @@ const SERVICE_KEYWORDS: Record<SubagentService, string[]> = {
     "phone number",
     "address book",
   ],
-  caldav: [
-    "caldav",
-    "carddav",
-    "imap",
-    "smtp",
-    "mailbox",
-    "icalendar",
-    "ics",
-    "vcard",
-    "itip",
-    "icloud calendar",
-    "fastmail",
-    "self-hosted email",
-  ],
-  cpanel: [
-    "cpanel",
-    "whm",
-    "uapi",
-    "dns record",
-    "a record",
-    "cname",
-    "mx record",
-    "txt record",
-    "subdomain",
-    "domain",
-    "ssl",
-    "letsencrypt",
-    "let's encrypt",
-    "certificate",
-    "mysql",
-    "phpmyadmin",
-    "postgres",
-    "ftp",
-    "filezilla",
-    "public_html",
-    "wp-content",
-    "wordpress",
-    "php.ini",
-    "htaccess",
-    ".htaccess",
-    "modsecurity",
-    "cron job",
-    "cronjob",
-    "cron tab",
-    "cpanel api",
-    "hosting",
-    "webmail account",
-    "email account",
-    "create email",
-    "forwarder",
-    "autoresponder",
-    "spam filter",
-  ],
   jira: [
     "jira",
     "atlassian",
@@ -166,7 +113,7 @@ export function predictServices(
         // multi-word: substring
         if (lower.includes(term)) matches.push(term);
       } else {
-        // single word: boundary match (avoid "domain" matching "domainant")
+        // single word: boundary match (avoid "row" matching "browse")
         const re = new RegExp(`\\b${escapeRegex(term)}\\b`, "i");
         if (re.test(lower)) matches.push(term);
       }

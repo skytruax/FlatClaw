@@ -229,6 +229,7 @@ const listening = listen('coworker:change', ({payload: data}) => {
     summary.append(node('summary', '', 'Reasoning summary'), node('p', '', data.summary));
     streaming.before(summary);
   }
+  if (sending && data.step?.outcome === 'Running' && ['bash', 'computer_use'].includes(data.step.name)) localWrite = true;
   if (sending && data.step?.outcome === 'Completed') {
     if (data.step.name === 'create_workspace_file') sharedWrite = data.step.target;
     if (['create_file', 'edit_file'].includes(data.step.name)) localWrite = true;
@@ -380,13 +381,18 @@ el('account').onclick = async () => {
   }
 };
 el('connections').onclick = async () => {
-  if (!session || session.direct || sending || desk.navigating) return;
+  if (!session || session.direct || sending || uploading || desk.navigating) return;
   // Only use the origin validated by the native Gateway client. Keep Portal in
   // the user's browser; the desktop never opens a provider login or passes a key.
   const setup = new URL('/me/flatcrates#connections', session.address).href;
+  const teams = spaces.filter(item => item.kind === 'flatcrate' && item.id !== space?.id);
+  let target;
   const closed = ask(space ? `Connections for ${space.name}` : 'Company connections',
-    `If a service is missing or needs authorization, connect it in Portal, then refresh here.\n${setup}`);
-  el('details').prepend(connectionDetails(session));
+    `In Portal, use Browse integrations to add read-only services to your personal workspace or a team that allows it. If a service needs authorization, connect your account there and refresh here. Keep your current device key.\n${setup}`);
+  el('details').prepend(connectionDetails(session, teams, team => call('teamConnections', team.id), team => {
+    target = team;
+    popup.close('project');
+  }));
   const reload = node('button', 'outlined', 'Refresh');
   reload.onclick = () => popup.close('refresh');
   const copy = node('button', 'primary', 'Copy setup link');
@@ -404,7 +410,10 @@ el('connections').onclick = async () => {
   reload.remove();
   copy.remove();
   if (!popup.open) el('details').replaceChildren();
-  if (popup.returnValue === 'refresh') {
+  if (popup.returnValue === 'project' && spaces.includes(target)) {
+    try { await desk.switchProject(target.id); }
+    catch (error) { notice(error.message); }
+  } else if (popup.returnValue === 'refresh') {
     const current = generation;
     await refresh();
     if (current === generation && !popup.open) el('connections').click();

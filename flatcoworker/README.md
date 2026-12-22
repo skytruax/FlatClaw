@@ -4,14 +4,23 @@ FlatCoworker is a native desktop workspace for [FlatClaw Gateway](../flatcode/CO
 
 ## FlatClaw Gateway
 
-1. Sign in to your organization's Portal in a browser. Open **FlatCrates** (`/me/flatcrates`). Under **Personal connections**, authorize the services you need. A connection can serve multiple teams, each with different permissions. No local connector configuration is needed.
+1. Sign in to your organization's Portal in a browser. Open **FlatCrates** (`/me/flatcrates`). **Browse integrations** lets you add read-only services to your personal workspace or a team that allows it. Administrators can also set personal defaults for everyone. Under **Your connections**, authorize the services you need. One account can serve several workspaces. Adding a service does not grant team access, writes or automatic approval.
 2. Under **Device keys**, select **New key**, name this installation and choose **Create key**. Keep the dialog open. The full key is shown only once. Use a separate key for each installation, not each team.
 3. In FlatCoworker, select **FlatClaw Gateway**. Enter the Portal origin (for example, `https://flatclaw.example`) in **Gateway address**, without a page or API path. Paste the entire key into **Device token**, not a Portal password or provider key. Select **Connect to Gateway**.
-4. Start in **Quick chat** if available, or choose a FlatCrate under **Team Projects**. No team opens automatically. **Connections** shows the services available in the current project and the access level when reported. Built-in tools are listed separately. Use **Connections and account setup** to copy the Portal link. Refresh after authorizing a service. If access is still missing, ask your administrator to check [Gateway assignments](../portal/README.md#flatclaw-gateway).
+4. Start in **Quick chat** if available, or choose a FlatCrate under **Team Projects**. No team opens automatically. The **Connections** badge counts external services in the current project only. In Quick chat, open **Connections** and select **Show services** beside a team to check its connections without opening a folder. Select **Set up** or **Open** to use them in that team. Access levels appear when reported. Built-in tools are listed separately. After connecting a service in Portal, refresh the team project. You do not need another device key. If access is still missing, ask your administrator to check [Gateway assignments](../portal/README.md#flatclaw-gateway).
 
 **Uploading, attaching and reading are separate.** Uploading puts a file in the selected server workspace. Team members can see team uploads, including files added before they joined. Your administrator sets shared file access and each service grant separately for each member. Read-only members can download files but cannot upload. Revoking access cannot recall downloads or completed actions.
 
-## Approvals
+## Approvals and scheduled tasks
+
+Connect to **FlatClaw Gateway**, then use the buttons above **Sessions** or open **Commands** (`Ctrl+P`, `Cmd+P` on macOS). These are account controls, not tools for the model. They use your existing device key and assigned agent, regardless of which project or model you select.
+
+- **Approvals** shows pending requests and recent decisions from the agent and Gateway. Select **Review in Portal** or **Review request** to inspect the full action and approve or deny it. Refresh the list after deciding. The device key cannot decide an approval.
+- **Scheduled tasks** lets you create, edit, pause, resume, run and delete jobs, and inspect run history and available transcripts. A queued run is not a completed run. Jobs run on your agent with FlatCoworker closed. They cannot use computer-local or browser-local files, desktop command permissions or local auto-approvals.
+
+If an older Gateway lacks either list, FlatCoworker opens that view in the private Portal window instead. Sign in there once with the same account for human review and any older Portal views. Closing that window keeps the sign-in until it expires, you disconnect or you quit. Use **Commands > End Portal sign-in** to clear it without disconnecting the device or losing chat drafts. If FlatCoworker cannot verify the account, use the Portal in your browser (`/me/approvals` or `/me/scheduled`).
+
+### Chat permissions
 
 Choose a model marked **Tools**. Open **Auto-approve** below the message box or through Commands (`Ctrl+P`, `Cmd+P` on macOS). Select **Apply** to save changes.
 
@@ -29,17 +38,30 @@ Example: *Compare the team estimate with the notes in my local project.* Each so
 
 On a compatible Gateway, ask for a private PDF, review the request and choose a new file in the native save dialog. Canceling does not create a file. To publish a reply instead, use **Save to team** and choose Markdown or PDF where enabled. PDF creation supports simple formatting and Western European text, up to 64,000 UTF-8 bytes, 40 pages and 1 MiB. It does not require Poppler.
 
+## Linux project tools
+
+Open a trusted folder under **Local Projects**, save any editor changes, choose a **Tools** model and select **Auto-approve > Enable project tools > Apply**. Direct providers also require **Agent** mode. This is separate from file permissions. Quick chat, team folders, scheduled tasks and remote connectors never receive these capabilities. Managed projects require the recognized Gateway Bash policy; missing or different policies disable the feature.
+
+Example: *Run the project's tests, fix the failing calculation, run the tests again and check the diff.*
+
+- **Bash** runs installed CLI tools in `/project` or a relative subdirectory. Each call has a fresh environment, no network, no host desktop and a two-minute maximum. A command can read, overwrite or delete **any file in that project**, including hidden files, even without file auto-approval. Use a working copy without secrets. Changes persist, but **Undo edit** cannot restore them. Stopping a command does not roll back partial changes.
+- **Permissions**: exact `git status` and `git diff` run with a read-only project mount. `sudo` is denied. Other commands ask. Choose **Allow once**, **Decline** or, for eligible commands, **Allow exact command for project**. Matching includes arguments, timeout and working directory, not script contents. Even a remembered test can run changed code. Reapplying permissions or changing project, connection, access or model clears remembered commands. Grants are not saved across restarts.
+- **Chrome** checks a relative project page offline with a read-only folder, or visits a public HTTPS origin with no project mount. Each request starts a disposable headless profile. Up to 12 CSS-selector clicks, text entries and waits can run in one request. Chrome runs inside the outer bubblewrap sandbox with nested user namespaces and Chromium's own sandbox disabled. It never uses your signed-in profile.
+- **Web search** sends the approved query to DuckDuckGo and returns up to ten results. Review the query and online browser actions before sending: a model can include private text in them even when the browser cannot access local files. Public sites may block automated requests.
+- **Computer use** launches a GUI command on a fresh offline 1024 x 768 virtual display. The model can request clicks, text, key chords and waits in one batch. Window information and, for vision models, a screenshot go back to the model. It cannot operate your real desktop. Browser, search and virtual display requests always ask.
+
+Use a recent Linux system with user namespaces, `close_range`, bubblewrap with descriptor mounts, Bash and Python 3 in `/usr/bin`. Install the relevant command-line tools system-wide. Chrome needs `/opt/google/chrome/chrome`; GUI automation needs Xvfb, libX11 and libXtst. The app does not fall back to an unrestricted host shell. Projects with nested mounts, hard-linked regular files, special files or unreadable directories can be refused. These tools are not available on Windows or macOS yet.
+
 ## Chat controls
 
 - **Queue** up to ten follow-ups per chat while a reply is running. Edit, remove, pause or resume them in the composer. **Stop**, interruptions and pending approvals pause the queue. Queued messages and drafts are in memory only.
 - **Chat display** has separate switches for tool calls and provider-supplied reasoning summaries. Both start off. Approval prompts and errors remain visible. Click a web link in a reply to open it in the default browser without leaving the chat.
 - **Built-in tools** can count text, summarize numbers, run short sandboxed Python calculations or generate PDFs. These require a compatible Gateway but no separate service login. Python has no access to local files, networks or a persistent interpreter. Administrators can toggle individual tools under **Settings > Built-in tools**.
-- **Scheduled tasks** run on your assigned agent even after you close FlatCoworker. Review run history there. A queued run is not a completed run. Jobs cannot read files that exist only on this computer.
 
 ## Direct or offline
 
 - **Use another provider**: choose Synthetic or OpenAI and enter that provider's API key. Check the chat model ID under **Advanced settings**. For an OpenAI-compatible endpoint, enter the API base including its version (for example, `https://provider.example/v1`), not `/chat/completions`, the exact model ID and a key if required. HTTP is allowed only on loopback. Select **Start chatting**. Messages, attachments and approved tool results go directly to the provider, outside Gateway policy and budgets.
-- **Work offline**: create or open a local project folder to edit text files and review changes against Git HEAD. Save edits before leaving the project. Sending a message requires a connection. With a compatible direct provider and an open folder, **Chat** and **Plan** can request read-only listing, text search and file reads. **Agent** can also propose text file creation or edits. Review each request by default. There is no shell or terminal.
+- **Work offline**: create or open a local project folder to edit text files and review changes against Git HEAD. Save edits before leaving the project. Sending a message requires a connection. With a compatible direct provider and an open folder, **Chat** and **Plan** can request read-only listing, text search and file reads. **Agent** can also propose text file creation or edits and use [Linux project tools](#linux-project-tools) when enabled. There is no interactive terminal.
 
 ## Models and privacy
 
@@ -73,6 +95,8 @@ xvfb-run -a -s '-screen 0 1440x960x24' npm run test:desktop  # all six suites
 npm run test:project       # project tests only
 npm run test:screenshots   # synthetic WebP images in out/screenshots/ for local review
 ```
+
+On Linux, run `python3 -I -B -m unittest discover -s test -p '*_test.py'` for offline helper checks. After building the UI, run `cargo test --locked --manifest-path src-tauri/Cargo.toml live_project_sandbox -- --ignored` on a host with the sandbox dependencies, Node, Git and `xmessage` to test the actual native launcher. This fixture needs user namespaces and is excluded from the standard container suite.
 
 The private preview workflow also runs a native approval smoke test on macOS and Windows. It builds a disposable copy with a unique application ID and a loopback Gateway. The test checks automatic transcript lookup, opt-out, review of a mislabeled write and isolation of the Portal sign-in. The test script is not part of the installer.
 

@@ -101,7 +101,10 @@ export function showReasoning(policy, effort, change) {
 
 const services = new Map([
   ['google', 'Google Workspace'], ['jira', 'Jira and Confluence'], ['slack', 'Slack'],
-  ['figma', 'Figma'], ['figma_canvas', 'Figma Canvas'], ['fireflies', 'Fireflies'],
+  ['figma', 'Figma'], ['fireflies', 'Fireflies'],
+  ['gitlab', 'GitLab'], ['github', 'GitHub'], ['microsoft365', 'Microsoft 365'],
+  ['clickup', 'ClickUp'], ['monday', 'monday.com'], ['hubspot', 'HubSpot'],
+  ['circleci', 'CircleCI'], ['digitalocean', 'DigitalOcean'], ['pagerduty', 'PagerDuty'],
 ]);
 
 const builtIns = new Map([
@@ -109,37 +112,39 @@ const builtIns = new Map([
   ['count_text', 'Text counts'], ['summarize_numbers', 'Number summaries'],
 ]);
 
-function connections(session) {
-  if (!session.space) return [];
-  return session.services.filter(id => id !== 'essentials').map(id => ({
+function connections({ services: ids, connectionAccess }) {
+  return ids.filter(id => id !== 'essentials').map(id => ({
     name: services.get(id) || id.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
-    mode: session.connectionAccess?.[id],
+    mode: connectionAccess?.[id],
   }));
 }
 
-export function connectionInfo(session) {
+export function connectionInfo(session, hasTeams = false) {
   if (!session.space) return 'Choose a project to see its connections.';
   const names = connections(session).map(s => s.name);
-  if (!names.length) return 'No service connections. Check your accounts in Portal or ask your administrator about access.';
+  if (!names.length && hasTeams) return 'Team services are separate. Open a team project to use them.';
+  if (!names.length) return 'No service connections in this project. Check your accounts in Portal or ask your administrator about access.';
   const enabled = session.models.find(model => model.id === session.model)?.tools;
   const review = 'External changes require approval.';
-  return `Connections: ${names.join(', ')}. ${enabled ? review : 'Choose a model marked Tools to use them.'}`;
+  const summary = names.length > 6 ? `${names.length} active connections` : `Connections: ${names.join(', ')}`;
+  return `${summary}. ${enabled ? review : 'Choose a model marked Tools to use them.'}`;
 }
 
-export function connectionDetails(session) {
+function serviceRow({ name, mode }) {
+  const row = node('div', 'row connected-service');
+  const info = node('div', 'column');
+  info.append(node('strong', '', name));
+  if (mode) info.append(node('small', '', mode === 'write' ? 'Read & write' : 'Read only'));
+  row.append(icon(Plug), info, node('span', 'connection-status', 'Connected'));
+  return row;
+}
+
+export function connectionDetails(session, teams, preview, open) {
   const list = node('section', 'connection-list');
-  const active = connections(session);
+  const active = session.space ? connections(session) : [];
   if (active.length) {
-    list.append(node('strong', '', `Active connections (${active.length})`));
-    for (const { name, mode } of active) {
-      const row = node('div', 'row connected-service');
-      const info = node('div', 'column');
-      info.append(node('strong', '', name));
-      if (mode) info.append(node('small', '', mode === 'write' ? 'Read & write' : 'Read only'));
-      row.append(icon(Plug), info, node('span', 'connection-status', 'Connected'));
-      list.append(row);
-    }
-  } else list.append(node('p', '', connectionInfo(session)));
+    list.append(node('strong', '', `Active connections (${active.length})`), ...active.map(serviceRow));
+  } else list.append(node('p', '', connectionInfo(session, teams.length && !session.space?.startsWith('crate-'))));
   if (session.space && session.services.includes('essentials')) {
     const names = session.builtInTools?.map(id => builtIns.get(id)).filter(Boolean);
     list.append(node('strong', '', 'Built-in tools'), node('p', '', names?.join(', ') || 'Available through the Gateway'));
@@ -148,6 +153,34 @@ export function connectionDetails(session) {
     const tools = session.models.find(m => m.id === session.model)?.tools;
     list.append(node('p', 'hint', tools ? 'External changes require approval.' : 'Choose a model marked Tools to use these connections.'));
   }
+  if (teams.length) list.append(node('strong', '', 'Team Projects'),
+    node('p', 'hint', 'Check connections without opening a folder or switching chats.'));
+  for (const team of teams) {
+    const row = node('div', 'row connection-team');
+    const check = node('button', 'outlined', 'Show services');
+    const select = node('button', 'outlined', team.linked ? 'Open' : 'Set up');
+    const result = node('div', 'team-services');
+    result.setAttribute('role', 'status');
+    check.setAttribute('aria-label', `Show services for ${team.name}`);
+    select.setAttribute('aria-label', `${select.textContent} ${team.name}`);
+    check.onclick = async () => {
+      check.disabled = true;
+      result.textContent = 'Checking connections...';
+      try {
+        const entries = connections(await preview(team));
+        result.replaceChildren(...entries.map(serviceRow));
+        if (!entries.length) result.textContent = 'No active connections for this team. Check Portal for setup.';
+      } catch (error) {
+        result.textContent = error.message;
+      } finally {
+        check.textContent = 'Check again';
+        check.disabled = false;
+      }
+    };
+    select.onclick = () => open(team);
+    row.append(node('b', '', team.name), check, select);
+    list.append(row, result);
+  }
   return list;
 }
 
@@ -155,10 +188,11 @@ export function showSession(session, effort, change) {
   el('user').textContent = session.user;
   el('company').textContent = session.company;
   el('avatar').textContent = session.user.split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase();
-  const names = connections(session).map(s => s.name);
+  const names = session.space ? connections(session).map(s => s.name) : [];
   el('count').textContent = names.length;
-  el('connections').title = names.length ? `Connections: ${names.join(', ')}` : 'Company connections';
-  el('connections').setAttribute('aria-label', `Connections (${names.length})${names.length ? ': ' + names.join(', ') : ''}`);
+  el('count').hidden = !names.length;
+  el('connections').title = names.length ? `Current project connections (${names.length}): ${names.join(', ')}` : 'View project connections';
+  el('connections').setAttribute('aria-label', el('connections').title);
   const active = session.models.find(model => model.id === session.model);
   el('model-title').textContent = active?.name || 'Choose model';
   showReasoning(!session.direct && active?.reasoning, effort, change);

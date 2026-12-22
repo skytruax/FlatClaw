@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth/config";
 import "@/lib/openclaw/services";
-import { approvalViewer, listApprovals } from "@/lib/openclaw/approvals";
-import { listManagedApprovals } from "@/lib/flatcode/approvals";
+import { approvalViewer } from "@/lib/openclaw/approvals";
+import { approvalInbox } from "@/lib/flatcode/approvals";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -19,14 +19,11 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "user has no agent" }, { status: 400 });
 
   try {
-    const agent = await listApprovals(viewer.agentId);
-    const managed = viewer.id === session.user.id ? listManagedApprovals(session.user.id) : null;
+    const inbox = await approvalInbox(viewer.agentId, viewer.id === session.user.id ? session.user.id : undefined);
     return NextResponse.json({
       agentId: viewer.agentId,
       targetUserId: viewer.id,
-      pending: agent.pending.concat(managed?.pending ?? []).sort((a, b) => b.composedAt - a.composedAt),
-      resolved: agent.resolved.concat(managed?.resolved ?? []).sort((a, b) => b.decidedAt - a.decidedAt),
-      incomplete: agent.incomplete || !!managed?.incomplete,
+      ...inbox,
     }, { headers: { "Cache-Control": "private, no-store" } });
   } catch {
     return NextResponse.json(

@@ -1,7 +1,7 @@
 // Prototype of the connections route (ARCHITECTURE.md section 8): one of FlatClaw's MCP servers, which speak over standard input and output, offered to FlatCode
 // over HTTP. With a check of the key, a list of denied tools, and approvals that are held back instead of sent.
 //
-//   SERVER=../../mcp/public/google ENTRY=build/index.js DENY=drive_upload,drive_download KEY=... node mcp-bridge.mjs [port]
+//   SERVER=../../mcp/public/google-workspace ENTRY=build/index.js DENY=drive_upload,drive_download KEY=... node mcp-bridge.mjs [port]
 //
 // Not production code: one user, approvals only in memory, no end of idle processes. A tool that needs the person's
 // sign-in asks the Portal for it, so calls work only with a Portal at PORTAL_BASE_URL and a valid CAPABILITY_TOKEN.

@@ -147,7 +147,7 @@ async function download(dir: FileHandle, uid: number, name: string, head: boolea
 
 type Recheck = () => GatewayUser | Response;
 
-async function upload(req: Request, user: GatewayUser, id: string, parts: string[], recheck: Recheck) {
+async function upload(req: Request, user: GatewayUser, id: string, parts: string[], recheck: Recheck, privateDraft = false) {
   const length = req.headers.get("content-length");
   if (length !== null && !/^\d+$/.test(length)) return refused(400, "invalid_length", "Check the file size and try again.");
   if (Number(length) > MAX_UPLOAD) return tooLarge();
@@ -177,7 +177,10 @@ async function upload(req: Request, user: GatewayUser, id: string, parts: string
     }
     const current = recheck();
     if (current instanceof Response) return current;
-    if (current.userId !== user.userId || current.agentId !== user.agentId || !canAccess(current, id, true)) {
+    const writable = (live: GatewayUser) => privateDraft
+      ? id === "personal" && live.crateId === user.crateId && !!live.agentId && live.access.enabled
+      : canAccess(live, id, true);
+    if (current.userId !== user.userId || current.agentId !== user.agentId || !writable(current)) {
       return denied();
     }
     const { dir, owner } = await directory(root, parts, true);
@@ -185,7 +188,7 @@ async function upload(req: Request, user: GatewayUser, id: string, parts: string
       if (owner) await file.chown(owner.uid, owner.gid);
       const latest = recheck();
       if (latest instanceof Response) return latest;
-      if (!isDeepStrictEqual(latest, user) || !canAccess(latest, id, true)) return denied();
+      if (!isDeepStrictEqual(latest, user) || !writable(latest)) return denied();
       // link, unlike rename, cannot replace an existing entry, even when two
       // members drop the same name at once.
       await link(temp, join(fdPath(dir), name));
@@ -196,6 +199,20 @@ async function upload(req: Request, user: GatewayUser, id: string, parts: string
     await Promise.all([file.close(), unlink(temp)]);
   }
   return Response.json({ file: { name, path, directory: false, size } }, { status: 201, headers: noStore });
+}
+
+// Trusted private renderers may create a new personal draft, not list, read
+// or overwrite any personal files from a team workspace. No caller paths.
+export async function savePdfDraft(user: GatewayUser, encoded: unknown, recheck: Recheck) {
+  if (!user.crateId || !user.agentId || typeof encoded !== "string" || encoded.length > 699052) throw new Error("Invalid PDF draft");
+  const pdf = Buffer.from(encoded, "base64");
+  if (pdf.length > 512 * 1024 || pdf.toString("base64") !== encoded || pdf.subarray(0, 5).toString() !== "%PDF-" ||
+      !pdf.subarray(-16).toString().trimEnd().endsWith("%%EOF")) throw new Error("Invalid PDF data");
+  const name = `FlatClaw-Brief-${randomUUID()}.pdf`;
+  const req = new Request("https://workspace.invalid/", { method: "POST", body: new Uint8Array(pdf) });
+  const response = await upload(req, user, "personal", [name], recheck, true);
+  if (response.status !== 201) throw new Error("Could not save draft");
+  return name;
 }
 
 export async function workspaceResponse(req: Request, id?: string): Promise<Response> {

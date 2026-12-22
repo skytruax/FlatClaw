@@ -1,6 +1,7 @@
 // One-shot: recompute managed deny lists + strip the stale mcp__-prefixed
 // patterns left over from before we corrected the tool-name format.
-import { recomputeAgentToolPolicies } from "../lib/openclaw/cpanel-mcp";
+import "../lib/openclaw/services";
+import { recomputeAgentToolPolicies } from "../lib/openclaw/managed-mcp";
 import { agentEntries } from "../lib/openclaw/agent-roster";
 import { readGatewayConfig, writeGatewayConfig } from "../lib/openclaw/gateway-config";
 

@@ -9,7 +9,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$HERE/../.." && pwd)"; SHOTS=
 [ $# -ge 1 ] || { sed -n 2,4p "$0"; exit 2; }
 [[ "${SCENARIO:-connect}" =~ ^[a-z]+$ ]] || exit 2
 mkdir -p "$SHOTS" && echo "nameserver 127.0.0.1" > "$SHOTS/resolv.conf"
-if [ "${OFFLINE:-}" = 1 ]; then
+if [ "${OFFLINE:-}" = 1 ] || [ "${SCENARIO:-}" = marketplace ]; then
   [ "${NET:-none}" = none ] && [ -z "${UPSTREAM:-}${UPSTREAM_KEY:-}" ] || { echo "Offline panel tests require an isolated network and scripted model." >&2; exit 2; }
   docker image inspect flatcode-panel-test >/dev/null
   export npm_config_offline=true
@@ -17,6 +17,10 @@ else
   docker build -q -t flatcode-panel-test "$HERE" >/dev/null
 fi
 mounts=(); inside=(); for p in "$@"; do mounts+=(-v "$(realpath "$p")":"/packages/$(basename "$p")":ro); inside+=("/packages/$(basename "$p")"); done
+if [ "${SCENARIO:-}" = marketplace ]; then
+  mounts+=(--mount "type=bind,src=$ROOT/../mcp/public/business/catalog.mjs,dst=/mcp/public/business/catalog.mjs,readonly"
+           --mount "type=bind,src=$ROOT/../mcp/public/upstream/catalog.json,dst=/mcp/public/upstream/catalog.json,readonly" -e SCENARIO=marketplace)
+fi
 if [ "${SCENARIO:-}" = indexing ]; then
   # Preload the same native dependency the engine normally fetches at first use. The editor stays offline.
   db="@lancedb/lancedb/dist/index.js"

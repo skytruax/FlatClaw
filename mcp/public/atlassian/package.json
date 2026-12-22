@@ -1,0 +1,31 @@
+{
+  "name": "jira-mcp-server",
+  "version": "0.1.0",
+  "description": "FlatClaw per-user Atlassian Cloud MCP for Jira and Confluence, with human-approved writes.",
+  "flatclaw": {
+    "entryEnv": "FLATCLAW_JIRA_MCP_ENTRY"
+  },
+  "main": "build/index.js",
+  "type": "module",
+  "bin": {
+    "jira-mcp-server": "./build/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "start": "node build/index.js",
+    "dev": "tsc --watch"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "diff": "9.0.0",
+    "htmlparser2": "10.1.0",
+    "marked": "18.4.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^25.6.0",
+    "typescript": "^6.0.3"
+  }
+}

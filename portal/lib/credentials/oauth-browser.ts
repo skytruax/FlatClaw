@@ -45,13 +45,17 @@ export async function browserAppStatus(req: Request, service: string) {
 
 // A browser round trip must not resurrect a disconnect, replace a newer
 // grant or cross an OAuth client rotation. Only the MAC goes in the cookie.
-export function googleConsentRevision(userId: string) {
-  const { serviceOauthApps: apps, serviceOauthTokens: tokens } = schema;
+export function consentRevision(userId: string, service: string) {
+  const { serviceOauthApps: apps, serviceOauthTokens: tokens, serviceCredentials: forms, jiraCredentials: jira } = schema;
   const app = db.select({ client: apps.clientId, uri: apps.redirectUri, revision: apps.clientSecretIv })
-    .from(apps).where(eq(apps.service, "google")).get();
+    .from(apps).where(eq(apps.service, service)).get();
   const grant = db.select({ id: tokens.id, revision: tokens.updatedAt }).from(tokens)
-    .where(and(eq(tokens.service, "google"), eq(tokens.userId, userId))).get();
-  return JSON.stringify([app, grant]);
+    .where(and(eq(tokens.service, service), eq(tokens.userId, userId))).get();
+  const form = service === "jira"
+    ? db.select({ id: jira.id, revision: jira.iv }).from(jira).where(eq(jira.userId, userId)).get()
+    : db.select({ id: forms.id, revision: forms.updatedAt }).from(forms)
+      .where(and(eq(forms.userId, userId), eq(forms.service, service))).get();
+  return JSON.stringify([app, grant, form]);
 }
 
 // Bind the signed, expiring state to the browser that initiated consent.
@@ -67,9 +71,9 @@ export function browserBinding(state: string, member: boolean, verifier?: string
 
 // The verifier stays in the short-lived, callback-only HttpOnly cookie.
 // Only its S256 challenge goes to the provider in the authorization URL.
-export function startPkce(url: URL) {
+export function startPkce(url: URL | null) {
   const verifier = randomBytes(32).toString("base64url");
-  url.searchParams.set("code_challenge_method", "S256");
-  url.searchParams.set("code_challenge", createHash("sha256").update(verifier).digest("base64url"));
+  url?.searchParams.set("code_challenge_method", "S256");
+  url?.searchParams.set("code_challenge", createHash("sha256").update(verifier).digest("base64url"));
   return verifier;
 }

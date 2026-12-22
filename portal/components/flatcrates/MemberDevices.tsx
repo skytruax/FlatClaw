@@ -37,7 +37,7 @@ export function MemberKeyList({ initial }: { initial: Devices }) {
       {model && <>
         <p className="text-sm font-medium" role="status">{!active.length ? "Create a key for your first app."
           : active.some(k => k.lastUsedAt) ? "Your device has connected to the Gateway."
-          : "Key issued. Enter it in your app to finish connecting."}</p>
+          : "Key issued. Enter it once in your app. If already connected, reload this page to update the status."}</p>
         <details className="rounded-md bg-[hsl(var(--fc-bg-soft))] p-3 text-sm">
           <summary className="cursor-pointer font-semibold wrap-anywhere">Starting model: {model} · {initial.models.length} available</summary>
           <ul className="mt-3 max-h-56 space-y-2 overflow-y-auto">

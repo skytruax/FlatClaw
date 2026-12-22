@@ -47,7 +47,7 @@ export function SiteFooter() {
             <FooterLink href="/flatcoworker">FlatCoworker desktop</FooterLink>
             <FooterLink href="/gateway">FlatClaw Gateway</FooterLink>
             <FooterLink href="/gateway/#setup">Connect a device</FooterLink>
-            <FooterLink href="/gateway/#services">Connected services</FooterLink>
+            <FooterLink href="/gateway/#services">Public Marketplace</FooterLink>
             <FooterLink href="/#architecture">Architecture</FooterLink>
             <FooterLink href="/#privacy">Data locality</FooterLink>
             <FooterLink href="/tokenomics">Tokenomics</FooterLink>

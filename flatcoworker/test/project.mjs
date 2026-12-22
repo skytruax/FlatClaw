@@ -36,6 +36,7 @@ test('Linux: independent local projects and a read-only shared folder beside edi
   const root = join(parent, 'Local');
   await mkdir(root);
   const gateway = await start(t), id = `crate-${'c'.repeat(32)}`;
+  gateway.session.config.permission = {bash: {'*':'ask', 'git status':'allow', 'git diff':'allow', 'sudo *':'deny'}};
   gateway.session.workspaceId = 'personal';
   gateway.session.user.id = '1'.repeat(64);
   gateway.session.config.mcp = {};
@@ -145,6 +146,22 @@ test('Linux: independent local projects and a read-only shared folder beside edi
     await waitFor(() => js($ => $('#stop').hidden && !!$('.ed-list [data-path="local.ts"]')));
   assert.equal(await readFile(join(root, 'Private', 'local.ts'), 'utf8'), 'export const x = 1;');
   assert.match(await content('#thread'), /auto-approved.*create file/);
+  assert.ok(!gateway.completions.at(-1).tools.some(t => t.function.name === 'bash'));
+  await click('#auto-approve');
+  if (await js($ => !!$('#auto-execution'))) {
+    await click('#auto-execution');
+    await click('#panel-body .primary');
+    await waitFor(() => js($ => !$('#panel').open));
+    gateway.complete = () => toolCall('bash', {command:'npm test'}, 'managed-command');
+    await fill('#prompt', 'Check the project');
+    await click('#send');
+    await waitFor(() => js($ => $('#review').open));
+    assert.match(await content('#review-title'), /bash.*Private/);
+    assert.ok(await js($ => !$('#remember-command').hidden));
+    await click('#decline');
+    await waitFor(() => js($ => $('#stop').hidden));
+    assert.match(await content('#thread'), /Project action declined/);
+  } else await click('#panel [title="Close panel"]');
   await fill('#prompt', 'Private follow-up');
   await click('#new-project');
   await create('Other');
@@ -189,7 +206,7 @@ test('Linux: shared creation, scoped read consent and revocation during review',
   assert.match(await content('#file-access'), /Read & write/);
   assert.match(await content('#auto-approve'), /Off/);
   await click('#auto-approve');
-  assert.ok(await js($ => !$('#auto-shared').checked && !$('#auto-local').checked && !$('#auto-local-write').checked && !$('#auto-shared-create').checked));
+  assert.ok(await js($ => !$('#auto-execution') && !$('#auto-shared').checked && !$('#auto-local').checked && !$('#auto-local-write').checked && !$('#auto-shared-create').checked));
   await click('#auto-shared');
   await click('#panel-body .primary');
   await waitFor(() => js($ => !$('#panel').open && /shared reads/.test($('#auto-approve').textContent)));
@@ -561,6 +578,7 @@ test('folder picker, offline save, read-only Git review, approved edit, undo and
   assert.deepEqual(await snapshot(root), beforeReview);
 
   const requests = [];
+  let action;
   const server = createServer(async (req, res) => {
     const body = await json(req);
     requests.push(body);
@@ -568,7 +586,7 @@ test('folder picker, offline save, read-only Git review, approved edit, undo and
     const fn = count === 0 ? 'read_file' : 'edit_file';
     const args = {path: 'Notes.md'};
     if (count) args.text = 'Agent revision';
-    const message = !body.tools.some(t => t.function.name === 'edit_file') ? {role:'assistant', content:'Read only.'}
+    const message = action ? toolCall(...action) : !body.tools.some(t => t.function.name === 'edit_file') ? {role:'assistant', content:'Read only.'}
       : count < 2 ? toolCall(fn, args, `step${count}`) : {role:'assistant', content:'Saved the revision.'};
     res.writeHead(200, {'content-type':'application/json'}).end(JSON.stringify({choices:[{message}]}));
   });
@@ -639,9 +657,30 @@ test('folder picker, offline save, read-only Git review, approved edit, undo and
   }
   assert.equal(await readFile(path, 'utf8'), 'Agent revision');
   assert.match(await content('#thread'), /auto-approved.*edit file/);
+  assert.ok(!requests.at(-1).tools.some(t => t.function.name === 'bash'));
+  await click('#auto-approve');
+  if (await js($ => !!$('#auto-execution'))) {
+    await click('#auto-execution');
+    await click('#panel-body .primary');
+    await waitFor(() => js($ => !$('#panel').open));
+    assert.match(await content('#auto-approve'), /Project tools on/);
+    for (const [name,args,remember] of [['bash',{command:'node test.js',workdir:'src'},true],['web_search',{query:'public docs'},false]]) {
+      action = [name,args,`review-${name}`];
+      await fill('#prompt', `Review ${name}`);
+      await click('#send');
+      await waitFor(() => js($ => $('#review').open));
+      assert.ok(requests.at(-1).tools.some(t => t.function.name === name));
+      assert.equal(await js($ => !$('#remember-command').hidden), remember);
+      assert.deepEqual(JSON.parse(await content('#preview pre')), args);
+      await click('#decline');
+      await waitFor(() => js($ => $('#stop').hidden));
+      assert.match(await content('#thread'), /Project action declined/);
+    }
+  } else await click('#panel [title="Close panel"]');
   await click('#choose-model');
   await fill('#panel-body input', 'another');
   await click('#panel-body .primary');
   await waitFor(() => js($ => $('#model-title').textContent === 'another'));
   assert.match(await content('#auto-approve'), /Off/);
+  assert.doesNotMatch(await content('#auto-approve'), /Project tools on/);
 });

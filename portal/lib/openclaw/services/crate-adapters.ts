@@ -6,7 +6,6 @@ import { z } from "zod";
 import { readServiceCredential } from "@/lib/credentials/service-vault";
 import { readServiceOauthStatus } from "@/lib/credentials/oauth";
 import { getValidServiceAccessToken } from "@/lib/credentials/oauth-token-bridge";
-import { canvasCall, canvasStatus, canvasTools } from "./figma-canvas";
 import { figmaTools } from "./figma-tools";
 import { cratesFor, serviceModeFor } from "@/lib/flatcode/crates";
 import { isServiceEnabled } from "../managed-mcp";
@@ -110,7 +109,8 @@ function isReadService(service: string): service is ReadService {
 
 // Credential setup is per person. Only setup may use any assigned crate.
 export async function requireReadAssignment(userId: string, service: ReadService) {
-  if (!await isServiceEnabled(service) || !cratesFor(userId).some((c) => c.services.some((s) => s.id === service))) {
+  if (!await isServiceEnabled(service) || (!serviceModeFor(userId, "personal", service) &&
+      !cratesFor(userId).some((c) => c.services.some((s) => s.id === service)))) {
     throw new Error("Service not assigned");
   }
 }
@@ -127,18 +127,14 @@ export async function figmaCredential(userId: string) {
 
 // Writes are advertised for authorized clients, but never run on this transport.
 // Only the Portal's durable approval claim can dispatch them.
-export async function crateTransport(userId: string, service: string, crateId: string, updatedAt?: number | null): Promise<Transport> {
-  if (service !== "figma_canvas" && !isReadService(service)) throw new Error("Unsupported service");
+export async function crateTransport(userId: string, service: string, crateId: string): Promise<Transport> {
+  if (!isReadService(service)) throw new Error("Unsupported service");
   const assigned = async () => {
     if (!await isServiceEnabled(service)) return null;
-    if (service === "figma_canvas") {
-      const session = canvasStatus(userId, crateId);
-      if (!session.connected || session.updatedAt !== updatedAt) return null;
-    }
     return serviceModeFor(userId, crateId, service);
   };
-  const legacy = service === "figma_canvas" ? [] : crateTools[service];
-  const operations = service === "figma_canvas" ? canvasTools : service === "figma" ? figmaTools : [];
+  const legacy = crateTools[service];
+  const operations = service === "figma" ? figmaTools : [];
   const server = new Server({ name: service, version: "1" }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     const mode = await assigned();
@@ -154,22 +150,17 @@ export async function crateTransport(userId: string, service: string, crateId: s
       if (!await assigned()) throw new Error("Unavailable");
       const args = params.arguments ?? {};
       let result: unknown;
-      if (service === "figma_canvas") {
-        if (!updatedAt || !canvasTools.some(t => !t.write && t.tool.name === params.name)) throw new Error("Read required");
-        result = await canvasCall(userId, crateId, params.name, args, updatedAt);
+      const adapter = legacy.find(t => t.tool.name === params.name);
+      const rest = service === "figma" && figmaTools.find(t => !t.write && t.tool.name === params.name);
+      if (rest) {
+        const { token, oauth } = await figmaCredential(userId);
+        if (!await assigned()) throw new Error("Disconnected");
+        result = await rest.call(token, args, oauth);
       } else {
-        const adapter = legacy.find(t => t.tool.name === params.name);
-        const rest = service === "figma" && figmaTools.find(t => !t.write && t.tool.name === params.name);
-        if (rest) {
-          const { token, oauth } = await figmaCredential(userId);
-          if (!await assigned()) throw new Error("Disconnected");
-          result = await rest.call(token, args, oauth);
-        } else {
-          if (!adapter) throw new Error("Unknown tool");
-          const credential = await readServiceCredential(userId, service);
-          if (!credential?.secret || !await assigned()) throw new Error("Disconnected");
-          result = await adapter.call(credential.secret, args);
-        }
+        if (!adapter) throw new Error("Unknown tool");
+        const credential = await readServiceCredential(userId, service);
+        if (!credential?.secret || !await assigned()) throw new Error("Disconnected");
+        result = await adapter.call(credential.secret, args);
       }
       if (!await assigned()) throw new Error("Disconnected");
       return { content: [{ type: "text", text: JSON.stringify(result) }] };

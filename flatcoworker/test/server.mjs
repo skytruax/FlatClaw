@@ -31,6 +31,7 @@ export async function start(t) {
   };
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, state.address);
+    if (state.memberPage && !url.pathname.startsWith('/api/flatcode/v1/')) return state.memberPage(req, res, url);
     if (state.review && url.pathname === '/login') {
       state.review.push({ path: req.url, method: req.method, hasAuth: !!req.headers.authorization,
         hasDevice: !!req.headers['x-flatcode-device'], hasScope: !!req.headers['x-flatclaw-workspace'] });
@@ -48,6 +49,10 @@ export async function start(t) {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = Buffer.concat(chunks).toString();
+    if (route === '/approvals') {
+      if (state.inbox) return state.inbox({method:req.method, scope, query:url.search, body}, respond);
+      return respond({pending:[],resolved:[],incomplete:false,truncated:false});
+    }
     if (state.schedule && route.startsWith('/scheduled-tasks')) {
       return state.schedule({ method: req.method, route, body, scope, query: url.search, type: req.headers['content-type'] }, respond);
     }

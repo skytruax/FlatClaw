@@ -14,7 +14,7 @@ describe("gateway child environment", () => {
     VENDOR_REFRESH_TOKEN: "t",
     VENDOR_CLIENT_SECRET: "t",
     OPEN_AI_API_KEY: "t",
-    FLATCLAW_JIRA_MCP_ENTRY: "/app/mcp/public/jira/build/index.js",
+    FLATCLAW_JIRA_MCP_ENTRY: "/app/mcp/public/atlassian/build/index.js",
     FLATCLAW_SOME_MCP_DB: "/data/some-mcp/data.sqlite",
     PROD_INFERENCE_URL: "http://inference:8000/v1",
     OPENCLAW_STATE_DIR: "/data/.openclaw",

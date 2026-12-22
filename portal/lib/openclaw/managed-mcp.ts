@@ -41,6 +41,8 @@ import {
 import { gatewayMode, workspacePathFor } from "@/lib/gateways/paths";
 import { adoptIntoWorkspace } from "@/lib/gateways/ownership";
 import { gatewayClientFor, listGatewayHandles } from "@/lib/gateways/registry";
+import type { BundledServer } from "./services/addon-inventory";
+import type { ConfigBlob } from "./agent-roster";
 
 /**
  * A named set of MCP tools a service exposes. Used purely as a tool inventory:
@@ -197,8 +199,9 @@ export interface ManagedMcpService {
   };
   /** When set, use this user's vault token instead of a tenant-wide bearer. */
   remoteToken?: (userId: string) => Promise<string>;
-  /** In-process connector, never registered as an unscoped OpenClaw server. */
+  /** Scoped connector, never registered as an unscoped OpenClaw server. */
   crateOnly?: boolean;
+  bundle?: BundledServer;
   /** Prefer browser consent when provisioned; existing personal tokens still work. */
   browserAuth?: Extract<ManagedMcpAuth, { kind: "oauth" }>;
   /** Raw tool and argument names that must not be reachable from a laptop. */
@@ -796,6 +799,35 @@ export async function syncAllManagedMcpsForUser(
     console.error(`[managed-mcp] seedRoleToolAccessForUser(${userId}) failed:`, err);
   }
   return out;
+}
+
+// Match only packaged paths and known managed prefixes. Keep explicit
+// disables, existing capability tokens and unrelated custom servers intact.
+export function upgradeBundledEntries(blob: ConfigBlob) {
+  const servers = blob.mcp?.servers;
+  if (!servers) return false;
+  let changed = false;
+  for (const [name, entry] of Object.entries(servers)) {
+    if (entry.command !== "node" || entry.args?.length !== 1) continue;
+    const old = /^\/app\/mcp\/public\/(google|jira|caldav|cpanel|figma-canvas)\/build\/index\.js$/.exec(entry.args[0])?.[1];
+    if (!old || ![old, old.replaceAll("-", "_")].some(prefix => name === prefix || name.startsWith(`${prefix}-`))) continue;
+    if (old === "google" || old === "jira") {
+      const path = process.env[`FLATCLAW_${old.toUpperCase()}_MCP_ENTRY`];
+      if (!path || path === entry.args[0]) continue;
+      entry.args = [path];
+    } else delete servers[name];
+    changed = true;
+  }
+  return changed;
+}
+
+export async function repairBundledEntries() {
+  for (const { client } of await listGatewayHandles()) {
+    const snapshot = await readGatewayConfig(client);
+    if (!upgradeBundledEntries(snapshot.blob)) continue;
+    applyManagedToolPolicies(snapshot.blob);
+    await writeGatewayConfig(snapshot, client);
+  }
 }
 
 /**

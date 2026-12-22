@@ -1,9 +1,16 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{
     webview::NewWindowResponse, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
 };
 
 const REVIEW: &str = "approval-review";
-const FAILED: &str = "Could not open Approvals. Use the Approvals page in your Portal.";
+const FAILED: &str = "Could not open the private account window. Use your Portal instead.";
+
+pub enum Page<'a> {
+    Review(Option<&'a str>),
+    Tasks,
+}
 
 pub fn valid(id: &str) -> bool {
     id.strip_prefix("FC-").is_some_and(|hex| {
@@ -14,14 +21,23 @@ pub fn valid(id: &str) -> bool {
     })
 }
 
+fn same_origin(origin: &Url, url: &Url) -> bool {
+    origin.origin() == url.origin() && url.username().is_empty() && url.password().is_none()
+}
+
 fn allowed(origin: &Url, url: &Url) -> bool {
-    origin.origin() == url.origin()
-        && url.username().is_empty()
-        && url.password().is_none()
-        && matches!(
-            url.path(),
-            "/login" | "/api/auth/signin" | "/api/auth/error" | "/desktop/approvals"
-        )
+    if url.as_str() == "about:blank" {
+        return true;
+    }
+    same_origin(origin, url)
+        && match url.path() {
+            "/login" | "/api/auth/signin" | "/api/auth/error" => true,
+            "/desktop/approvals" => url
+                .query()
+                .is_none_or(|q| q.strip_prefix("request=").is_some_and(valid)),
+            "/me/approvals" | "/me/scheduled" => url.query().is_none(),
+            _ => false,
+        }
 }
 
 pub fn close(main: &WebviewWindow) -> Result<(), String> {
@@ -86,12 +102,25 @@ async fn private_profile(review: &WebviewWindow) -> Result<(), String> {
 // device bearer, login cookies or request contents across the webview boundary.
 pub async fn open(
     main: &WebviewWindow,
-    address: &str,
-    request: Option<&str>,
+    client: &crate::client::Client,
+    page: Page<'_>,
 ) -> Result<(), String> {
-    let origin = Url::parse(address).map_err(|_| FAILED)?;
-    let mut url = origin.join("/login?approvals=1").map_err(|_| FAILED)?;
-    if let Some(id) = request {
+    let origin = Url::parse(&client.address).map_err(|_| FAILED)?;
+    let account = client.portal_account().ok_or(
+        "This Gateway cannot verify your Portal account. Open the Portal in your browser instead.",
+    )?;
+    let target = match page {
+        Page::Review(_) => "/login?approvals=1",
+        Page::Tasks => "/me/scheduled",
+    };
+    let title = if matches!(page, Page::Tasks) {
+        "Scheduled tasks"
+    } else {
+        "Approvals"
+    };
+    let title = format!("{title} | {}", origin.origin().ascii_serialization());
+    let mut url = origin.join(target).map_err(|_| FAILED)?;
+    if let Page::Review(Some(id)) = page {
         if !valid(id) {
             return Err("Invalid approval reference.".into());
         }
@@ -100,25 +129,75 @@ pub async fn open(
     let review = if let Some(review) = main.get_webview_window(REVIEW) {
         review
     } else {
+        // A fresh private profile per connection. Older Portal versions send
+        // successful logins to the home page instead of accepting a return URL.
+        let tasks = AtomicBool::new(matches!(page, Page::Tasks));
+        let app = main.app_handle().clone();
         let blank = Url::parse("about:blank").map_err(|_| FAILED)?;
-        let builder =
-            WebviewWindowBuilder::new(main.app_handle(), REVIEW, WebviewUrl::External(blank))
-                .title(format!(
-                    "Approvals | {}",
-                    origin.origin().ascii_serialization()
-                ))
-                .inner_size(890., 740.)
-                .min_inner_size(380., 440.)
-                .visible(false)
-                .incognito(true)
-                .general_autofill_enabled(false)
-                .disable_drag_drop_handler()
-                .on_navigation(move |url| allowed(&origin, url))
-                .on_new_window(|_, _| NewWindowResponse::Deny)
-                .on_download(|_, _| false);
+        let guard = include_str!("portal-session.js").replace("__ACCOUNT__", account);
+        let builder = WebviewWindowBuilder::new(
+            main.app_handle(),
+            REVIEW,
+            WebviewUrl::External(blank.clone()),
+        )
+        .title(&title)
+        .initialization_script(guard)
+        .inner_size(890., 740.)
+        .min_inner_size(380., 440.)
+        .visible(false)
+        .incognito(true)
+        .general_autofill_enabled(false)
+        .disable_drag_drop_handler()
+        .on_navigation(move |url| {
+            if allowed(&origin, url) {
+                match url.path() {
+                    "/me/scheduled" => tasks.store(true, Ordering::Relaxed),
+                    "/login" if url.query_pairs().any(|(k, v)| k == "approvals" && v == "1") => {
+                        tasks.store(false, Ordering::Relaxed)
+                    }
+                    "/me/approvals" | "/desktop/approvals" => tasks.store(false, Ordering::Relaxed),
+                    _ => (),
+                }
+                return true;
+            }
+            // Never let the embedded sign-in land on a dashboard or admin page.
+            if same_origin(&origin, url)
+                && matches!(url.path(), "/" | "/me/flatcrates" | "/admin/users")
+            {
+                let mut destination = origin.clone();
+                destination.set_path(if tasks.load(Ordering::Relaxed) {
+                    "/me/scheduled"
+                } else {
+                    "/me/approvals"
+                });
+                if let Some(window) = app.get_webview_window(REVIEW) {
+                    tauri::async_runtime::spawn(async move {
+                        if window.navigate(destination).is_err() {
+                            eprintln!("{FAILED}");
+                        }
+                    });
+                }
+            }
+            false
+        })
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_download(|_, _| false);
         #[cfg(target_os = "macos")]
         let builder = builder.allow_link_preview(false);
-        builder.build().map_err(|_| FAILED)?
+        let review = builder.build().map_err(|_| FAILED)?;
+        let view = review.clone();
+        review.on_window_event(move |event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                // Retain the private cookie jar, not an active inbox polling in the background.
+                if view.hide().is_ok() {
+                    api.prevent_close();
+                    if view.navigate(blank.clone()).is_err() {
+                        eprintln!("Could not stop the account page.");
+                    }
+                }
+            }
+        });
+        review
     };
     #[cfg(windows)]
     if let Err(error) = private_profile(&review).await {
@@ -126,7 +205,8 @@ pub async fn open(
         return Err(error);
     }
     if review
-        .navigate(url)
+        .set_title(&title)
+        .and_then(|_| review.navigate(url))
         .and_then(|_| review.show())
         .and_then(|_| review.unminimize())
         .and_then(|_| review.set_focus())
@@ -157,6 +237,8 @@ mod tests {
         for path in [
             "/login?approvals=1",
             "/desktop/approvals?request=FC-1234567890ABCDEF1234",
+            "/me/approvals",
+            "/me/scheduled",
         ] {
             assert!(allowed(&origin, &origin.join(path).unwrap()));
         }
@@ -167,6 +249,10 @@ mod tests {
             "//a@portal.example/login",
             "/api/portal/approvals/resolve",
             "/api/flatcode/v1/scheduled-tasks",
+            "/me/approvals?agent=somebody",
+            "/desktop/approvals?agent=somebody",
+            "/desktop/approvals?request=FC-1234567890ABCDEF1234&decision=approved",
+            "/me/scheduled?agent=somebody",
             "https://tauri.localhost/login",
             "http://ipc.localhost/workspace",
             "ipc://localhost/upload",

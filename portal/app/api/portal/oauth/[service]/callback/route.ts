@@ -5,7 +5,7 @@ import { verifyOAuthState } from "@/lib/oauth/state";
 import { setServiceOauthToken } from "@/lib/credentials/oauth";
 import { readOauthApp } from "@/lib/credentials/oauth-app";
 import { GoogleOAuthError } from "@/lib/credentials/google-oauth";
-import { browserAuth, browserBinding, browserCallback, googleConsentRevision, oauthHeaders } from "@/lib/credentials/oauth-browser";
+import { browserAuth, browserBinding, browserCallback, consentRevision, oauthHeaders } from "@/lib/credentials/oauth-browser";
 import { canConnect, serviceActor } from "@/lib/credentials/service-access";
 import { json } from "@/lib/flatcode/admin";
 import "@/lib/openclaw/services";
@@ -30,14 +30,14 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ serv
   const verifier = binding?.split(".")[1];
   let member: boolean;
   let userId: string;
-  let revision: string | undefined;
+  let revision: string;
   try {
     if (query.getAll("state").length !== 1 || state.length > 2048 ||
         !verifier || !/^[A-Za-z0-9_-]{43}$/.test(verifier)) {
       throw new Error("Invalid authorization request");
     }
     const payload = verifyOAuthState(state);
-    revision = service === "google" ? googleConsentRevision(payload.userId) : undefined;
+    revision = consentRevision(payload.userId, service);
     member = binding === browserBinding(state, true, verifier, revision);
     if (payload.service !== service || (!member && binding !== browserBinding(state, false, verifier, revision))) {
       throw new Error("Invalid browser binding");
@@ -78,11 +78,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ serv
     // Provider calls may straddle account, admin role or FlatCrate changes.
     const current = await serviceActor(req, userId, member);
     if (current instanceof Response || current.actorId !== actor.actorId || current.isAdmin !== actor.isAdmin ||
-        !await canConnect(current, userId, svc) || (service === "google" && revision !== googleConsentRevision(userId))) {
+        !await canConnect(current, userId, svc) || revision !== consentRevision(userId, service)) {
       return finish("oauth_error", "changed");
     }
     await setServiceOauthToken(userId, service, { ...bundle, refreshToken: bundle.refreshToken ?? null },
-      undefined, !!svc.browserAuth);
+      undefined, !!svc.browserAuth, revision);
   } catch (error) {
     return finish("oauth_error", error instanceof GoogleOAuthError ? error.reason : "token");
   }

@@ -41,7 +41,9 @@ kbd { margin-left: auto; font: inherit; font-size: 11px; opacity: .8; }
 .history-entry[aria-current=true] { background: #deebff; color: #11488d; }
 .history-entry small { font-size: 11px; }
 #storage-status { padding: 2px 11px; font-size: 11px; }
-#desk:is(.blank,.direct) :is(#scheduled-tasks, #approvals) { display: none; }
+#desk:is(.blank,.direct) .agent-actions { display: none; }
+.agent-actions { display: grid; margin-top: 4px; border-top: 1px solid var(--line); padding-top: 4px; }
+.agent-actions + .sessions-heading { margin-top: 0; padding-top: 4px; }
 #rail :is(#scheduled-tasks, #approvals) { justify-content: flex-start; }
 .activity .review-request { color: var(--accent, #19599e); font-weight: 600; }
 .project-layout #rail { overflow-y: auto; scrollbar-width: thin; }
@@ -125,7 +127,8 @@ kbd { margin-left: auto; font: inherit; font-size: 11px; opacity: .8; }
 #review-details { margin: 12px 0; overflow-wrap: anywhere; }
 #preview { max-height: 50vh; overflow: auto; }
 #preview pre, .diff { user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; padding: 18px; border: 1px solid #d4deed; background: #f6f8fd; border-radius: 9px; }
-.review-actions { justify-content: flex-end; margin-top: 14px; }
+.review-actions { justify-content: flex-end; flex-wrap: wrap; margin-top: 14px; }
+#review:has(#remember-command:not([hidden])) { overflow-y: auto; }
 .review-actions button { padding: 9px 16px; }
 .diff .added { background: #d6f4dd; color: #155336; }
 .diff .removed { background: #ffe7ec; color: #8b2332; }

@@ -116,9 +116,9 @@ export default function FlatCoworkerPage() {
           <div className="mt-6 grid gap-6 text-sm leading-relaxed text-slate-700 md:grid-cols-3">
             <p><strong className="mb-1 block text-base">File tools ask by default</strong>You can separately allow local reads, local writes, shared reads and new shared documents without prompts. These choices reset when your model, project, connection or access changes.</p>
             <p><strong className="mb-1 block text-base">Eligible lookups start on</strong>Gateway can allow specific service reads and built-in calculations to run automatically. Turn off <strong>Service lookups and built-in calculations</strong> for all Gateway chats on this device to review each request.</p>
-            <p><strong className="mb-1 block text-base">External changes still need review</strong>Check the action before choosing <strong>Allow once</strong> or <strong>Decline</strong>. For a pending change to a managed service, choose <strong>Review request</strong> and sign in to the Portal separately. A device key cannot approve it.</p>
+            <p><strong className="mb-1 block text-base">Marketplace actions need approval</strong>With a team write grant, <strong>Allow once</strong> lets you propose a change. To approve or decline it, choose <strong>Review request</strong> and sign in to the Portal separately. A device key cannot approve it.</p>
           </div>
-          <Link href="/gateway/#services" className="mt-5 inline-flex items-center gap-2 font-semibold text-sky-800 hover:underline">See service permissions <ArrowRight size={17} aria-hidden="true" /></Link>
+          <Link href="/gateway/#services" className="mt-5 inline-flex items-center gap-2 font-semibold text-sky-800 hover:underline">See Marketplace setup and permissions <ArrowRight size={17} aria-hidden="true" /></Link>
         </div>
         <div className="mt-8 grid gap-6 rounded-xl bg-white p-6 text-sm leading-relaxed text-slate-700 ring-1 ring-slate-200 md:grid-cols-2">
           <p><strong className="mb-1 block text-base">Queue a follow-up in chat</strong>While a reply runs, queue up to ten messages per chat. Edit, pause or remove them before they send. Stopping a reply or waiting on approval pauses the queue. Unsent messages don’t survive quitting the app.</p>

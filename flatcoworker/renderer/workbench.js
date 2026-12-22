@@ -1,8 +1,8 @@
 import { createEditor } from './editor.js';
-import { Folder, MessageSquare, ShieldCheck } from 'lucide';
+import { Folder, MessageSquare } from 'lucide';
 import { el, icon, node, answer, question, connectionInfo, showSession, showReasoning, spaceIcon, isTeam, commitKey, typeahead } from './view.js';
 import { modelPicker } from './models.js';
-import { schedulePanel } from './schedule.js';
+import { agentPanels } from './schedule.js';
 
 const stages = ['Backlog', 'Active', 'Done'];
 const clock = value => new Date(value).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -71,7 +71,7 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     const scopes = [hasLookups() && automaticReads && 'eligible lookups',
       settings?.localRead && 'local reads', settings?.localWrite && (managed() ? 'local writes' : 'Agent writes'),
       settings?.sharedRead && 'shared reads', settings?.sharedCreate && 'shared creation'].filter(Boolean);
-    control.textContent = `Auto-approve: ${scopes.join(', ') || 'Off'}`;
+    control.textContent = `Auto-approve: ${scopes.join(', ') || 'Off'}${settings?.execution ? ' / Project tools on' : ''}`;
   }
   function setupProjects() {
     document.documentElement.classList.add('project-layout');
@@ -102,11 +102,14 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
       const shared = project && managed() && isTeam(active) && option('shared', settings?.sharedRead, `List and read shared files in ${active.name}`);
       const create = shared && active.files === 'write' && option('shared-create', settings?.sharedCreate, `Create new shared documents visible to everyone in ${active.name}`);
       if (project) body.append(node('p', 'hint', 'Use only with trusted files. Local writes can replace existing text. File permissions reset when you change model, project or connection, or access changes.'));
+      const execution = project && current.projectTools && option('execution', settings?.execution,
+        `Enable project tools in ${project}${current.direct ? ' (Agent mode only)' : ''}`);
+      if (execution) body.append(node('p', 'hint', 'Bash and virtual desktop apps can read, overwrite or delete any project file, including hidden files. Output goes to the model. Git status and diff run automatically. Other commands, web search and Chrome ask first. Turn this off and apply to forget command approvals.'));
       const save = button('Apply', async () => {
         if (connection() !== current || projectId !== active.id || model.id !== current.model || locked() || navigating) return;
         save.disabled = true;
         try {
-          const options = project && { localRead: local.checked, localWrite: write.checked, sharedRead: !!shared?.checked, sharedCreate: !!create?.checked };
+          const options = project && { localRead: local.checked, localWrite: write.checked, sharedRead: !!shared?.checked, sharedCreate: !!create?.checked, execution: !!execution?.checked };
           // A device-only lookup change must not renew project grants or need a network round trip.
           if (options && Object.entries(options).some(([key, enabled]) => enabled !== !!settings?.[key])) {
             const next = await call('setFileApprovals', active.id, Object.values(options).some(Boolean) ? model.id : null,
@@ -163,12 +166,7 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
   }
   panel.querySelector('button').onclick = () => panel.close();
   panel.onclose = () => { if (!panel.open) body.replaceChildren(); };
-  schedulePanel({ panel, body, button, call, ask, display, connection, locked: () => locked() || navigating });
-  const inbox = button('Approvals', () => call('openApprovals'));
-  inbox.id = 'approvals';
-  inbox.title = 'Sign in to review requests and recent decisions';
-  inbox.prepend(icon(ShieldCheck));
-  el('scheduled-tasks').before(inbox);
+  agentPanels({ panel, body, button, call, ask, display, connection, locked: () => locked() || navigating });
 
   function setMode(mode) {
     el('mode').value = mode;
@@ -378,8 +376,8 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
       }
       home.append(node('strong', '', 'Team Projects'), list);
     }
-    if (active && (active.id !== 'personal' || !teams.length || connection().services.length)) {
-      home.append(node('p', 'hint', connectionInfo(connection())));
+    if (active) {
+      home.append(node('p', 'hint', connectionInfo(connection(), !isTeam(active) && teams.some(t => t.kind === 'flatcrate'))));
     }
     home.append(button('Connections and account setup', () => el('connections').click()));
   }
@@ -805,6 +803,7 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
   const decide = allowed => call('decide', review, allowed);
   bind('decline', () => decide(false));
   bind('approve', () => decide(true));
+  bind('remember-command', () => decide('remember'));
   approval.oncancel = event => { event.preventDefault(); void decide(false); };
   function clearReview() {
     approval.close();
@@ -817,7 +816,18 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     const target = data.path || data.query || (data.scope ? 'root folder' : data.project);
     el('review-title').textContent = data.service ? `Send ${data.name} to ${data.service}?` : `${data.name.replaceAll('_', ' ')}: ${target}`;
     let details;
-    if (data.service) details = 'Allow once sends this request to the Gateway. If it needs human approval, review it separately in Approvals.';
+    el('remember-command').hidden = data.scope !== 'execution' || !data.remember;
+    if (data.scope === 'execution') {
+      el('review-title').textContent = `${data.name.replaceAll('_', ' ')} / ${data.project}`;
+      const effect = data.online
+        ? data.name === 'web_search' ? 'Send this search to DuckDuckGo?' : 'Visit this site in a fresh online browser? Interactions can submit data or change the site.'
+        : data.name === 'chrome' ? 'Open this project file in a fresh offline, read-only browser?'
+          : 'Run offline with full access to this project, including hidden files? Changes and deletions cannot be undone here.';
+      const output = data.name === 'computer_use' ? 'Window details and, for vision models, a virtual desktop screenshot' : 'Results';
+      details = `${effect} ${output} go to ${el('model-title').textContent} via ${connection().company}.`;
+      if (data.remember) details += ' Remembering this command allows the same arguments across chats until project, model or access changes, even if scripts change.';
+    }
+    else if (data.service) details = 'Allow once sends this request to the Gateway. If it needs human approval, review it separately in Approvals.';
     else if (write && data.scope === 'workspace') {
       el('review-title').textContent = `Save to team: ${target}`;
       details = `Everyone in ${data.project} can see this new shared file. Existing files won't be replaced. This does not publish it publicly.`;
@@ -832,7 +842,7 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     el('review-details').textContent = details;
     const preview = el('preview');
     preview.replaceChildren();
-    if (data.service) preview.append(node('pre', '', JSON.stringify(data.arguments, null, 2)));
+    if (data.service || data.scope === 'execution') preview.append(node('pre', '', JSON.stringify(data.arguments, null, 2)));
     if (data.before !== undefined) preview.append(node('b', '', 'Current file'), node('pre', '', data.before));
     if (write) preview.append(node('b', '', 'Proposed file'), node('pre', '', data.text));
     approval.showModal();
@@ -850,7 +860,7 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     if (!managed() || project) commands.push(['Attach files', 'attach']);
     if (managed() && project) commands.push(['Toggle workspace files', 'toggle']);
     if (managed()) commands.push(['Refresh projects', 'refresh'], ['Connections', 'connections'],
-      ['Approvals', 'approvals'], ['Scheduled tasks', 'scheduled-tasks']);
+      ['Approvals', 'approvals'], ['Scheduled tasks', 'scheduled-tasks'], ['End Portal sign-in', 'end-portal']);
     if (!el('auto-approve').hidden) commands.push(['Auto-approve', 'auto-approve']);
     if (canPick()) {
       commands.push(['New local project', 'new-project']);
@@ -867,7 +877,13 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
     const render = () => {
       const matching = commands.filter(([label]) => label.toLowerCase().includes(search.value.trim().toLowerCase()));
       results.replaceChildren(...matching.map(([label, id, shortcut]) => {
-        const item = button(label, () => { panel.close(); el(id).click(); });
+        const item = button(label, async () => {
+          panel.close();
+          if (id === 'end-portal') {
+            await call('closePortal');
+            notice('Private Portal sign-in ended. Your Gateway connection is unchanged.');
+          } else el(id).click();
+        });
         if (shortcut) item.append(node('kbd', '', `${modifier} ${shortcut}`));
         return item;
       }));

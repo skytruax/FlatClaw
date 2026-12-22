@@ -45,6 +45,7 @@ test("managed approvals", async (t) => {
   const server = managedMcpServerName(plugin, "owner-agent");
   const toolName = gatewayToolName(server, tool);
   const deny: string[] = [];
+  let duringScan: (() => void) | undefined;
   const envelope = {
     status: "PENDING_HUMAN_APPROVAL", executed: false,
     approval: {
@@ -59,9 +60,10 @@ test("managed approvals", async (t) => {
       agents: { entries: { "owner-agent": { tools: { deny } } } },
       mcp: { servers: { [server]: { url: process.env.TEST_APPROVAL_SERVICE_URL } } },
     } };
-    if (method === "sessions.list") return {
-      sessions: params.agentId === "owner-agent" ? [{ key: "agent:owner-agent:main" }] : [],
-    };
+    if (method === "sessions.list") {
+      duringScan?.();
+      return { sessions: params.agentId === "owner-agent" ? [{ key: "agent:owner-agent:main" }] : [] };
+    }
     if (method === "chat.history") return { messages: [{
       role: "toolResult", toolCallId: "from-agent", toolName,
       content: JSON.stringify({ ...envelope, approval: { ...envelope.approval, requestedByAgentId: "owner-agent" } }),
@@ -128,6 +130,39 @@ test("managed approvals", async (t) => {
     assert.equal((audit[0].metadata as { confirmationRef: string }).confirmationRef, winner.confirmationRef);
     assert.equal(JSON.stringify([winner, audit]).includes(marker), false);
     assert.equal(listManagedApprovals("owner").resolved[0].composedRequest, undefined);
+  });
+
+  await t.test("the device sees only routed summaries, not human review data or a decision API", async () => {
+    const { createKey, revokeKey } = await import("./access");
+    const route = await import("@/app/api/flatcode/v1/approvals/route");
+    assert.equal("POST" in route, false);
+    const key = createKey("owner", "owner", "test device", null);
+    const id = await queue();
+    const before = calls.length;
+    const read = (query = "", extra: Record<string, string> = {}) => route.GET(new Request(
+      `https://portal.example/api/flatcode/v1/approvals${query}`, { headers: {
+        authorization: `Bearer ${key}`, "x-flatcode-panel":"7.9.3", "x-flatcode-device":"fixture", ...extra,
+      } }));
+    const response = await read();
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("cache-control")!, /no-store/);
+    const summary = await response.json();
+    assert.deepEqual(summary.pending.map((r: {source:string}) => r.source).sort(), ["agent", "gateway"]);
+    assert.ok(summary.pending.some((r: {reference?:string}) => r.reference === id));
+    assert.equal(summary.resolved[0].decision, "done");
+    assert.doesNotMatch(JSON.stringify(summary), /private-composed|owner-agent|from-agent|sessionKey|confirmationRef|@example/);
+    assert.equal((await read("?agent=wrong-agent")).status, 400);
+    assert.equal((await read("", {"x-flatclaw-workspace":"personal"})).status, 400);
+    assert.equal((await read("", {authorization:""})).status, 401);
+    duringScan = () => revokeKey("owner", "owner", key.split("_")[1]);
+    const revoked = await read();
+    duringScan = undefined;
+    assert.equal(revoked.status, 403);
+    assert.equal((await revoked.json()).pending, undefined);
+    assert.equal((await read()).status, 401);
+    assert.equal(row(id).status, "pending");
+    assert.equal(calls.length, before);
+    await decideApproval("owner", id, "denied");
   });
 
   await t.test("only a current role on this service can decide a routed action", async () => {

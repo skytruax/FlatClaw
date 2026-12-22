@@ -1,4 +1,4 @@
-import { CalendarClock } from 'lucide';
+import { CalendarClock, ShieldCheck } from 'lucide';
 import { el, icon, node } from './view.js';
 
 const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -87,7 +87,7 @@ function frequencyEditor(form, task) {
   return () => read();
 }
 
-export function schedulePanel({ panel, body, button, call, ask, display, connection, locked }) {
+export function agentPanels({ panel, body, button, call, ask, display, connection, locked }) {
   // Only lock the current view, never the shared dialog body. Closing or
   // replacing it must detach pending responses, including failures.
   let view;
@@ -102,13 +102,18 @@ export function schedulePanel({ panel, body, button, call, ask, display, connect
     const account = connection()?.connection;
     const active = () => current.isConnected && panel.open && connection()?.connection === account;
     if (current.inert || locked() || !account || !active()) return;
-    const status = node('div', 'hint', ['list', 'runs', 'history'].includes(action) ? 'Loading from Gateway...' : 'Sending to Gateway...');
+    const status = node('div', 'hint', ['approvals', 'list', 'runs', 'history'].includes(action) ? 'Loading from Gateway...' : 'Sending to Gateway...');
     status.setAttribute('role', 'status');
     current.prepend(status);
     current.inert = true;
     let reply;
     try {
-      reply = await call('scheduledTasks', action, id, data);
+      reply = action === 'approvals' ? await call('approvalList') : await call('scheduledTasks', action, id, data);
+      if (active() && reply.memberPage === true && (action === 'list' || action === 'approvals')) {
+        await call('openMemberPage', action);
+        if (active()) panel.close();
+        return;
+      }
     } catch (error) {
       if (active()) {
         status.className = 'error';
@@ -212,17 +217,51 @@ export function schedulePanel({ panel, body, button, call, ask, display, connect
     const top = node('div', 'row');
     const add = button('New scheduled task', () => edit(), 'primary');
     add.id = 'task-new';
-    top.append(add, button('Refresh', () => list()));
-    view.append(node('p', 'hint', 'Your Gateway runs these tasks even when FlatCoworker is closed. The Portal shows the same tasks.'), top);
+    top.append(button('Refresh', () => list()));
+    view.append(node('p', 'hint', `Your agent runs these tasks for ${connection().user}, even when FlatCoworker is closed. It cannot access your local project files.`), top);
     if (message) view.append(node('b', '', message));
     return request('list', null, null, ({ tasks }) => {
+      top.prepend(add);
       if (!tasks.length) view.append(node('p', 'hint', 'No scheduled tasks yet.'));
       for (const task of tasks) view.append(card(task));
     });
   }
+  function approvals() {
+    if (locked() || !connection() || connection().direct) return;
+    show('Approvals');
+    const top = node('div', 'row');
+    top.append(button('Refresh', approvals));
+    view.append(node('p', 'hint', `Requests for ${connection().user} across projects. Review the details in the private Portal window before approving or denying an action.`), top);
+    return request('approvals', null, null, ({ pending, resolved, incomplete, truncated }) => {
+      top.prepend(button('Review in Portal', () => call('openApprovals'), 'primary'));
+      if (incomplete) view.append(node('p', 'error', 'Some requests could not be loaded. Refresh to try again.'));
+      if (truncated) view.append(node('p', 'hint', 'Showing up to 50 recent entries per section. Open Portal for the full list.'));
+      for (const [heading, items] of [['Pending', pending], ['Recent decisions', resolved]]) {
+        view.append(node('strong', '', `${heading} (${items.length})`));
+        if (!items.length) view.append(node('p', 'hint', incomplete ? 'List unavailable or incomplete.' : `No ${heading === 'Pending' ? 'pending requests' : 'recent decisions'}.`));
+        for (const item of items) {
+          const row = node('article', 'schedule-card');
+          const source = item.source === 'gateway' ? 'Gateway' : 'Agent';
+          row.append(node('b', '', `${item.service.replaceAll('_', ' ')} / ${source}`), node('small', 'hint', date(item.at)));
+          if (item.reference) row.append(node('code', '', item.reference));
+          if (item.decision) row.append(node('span', '', `Status: ${item.decision}`));
+          else row.append(button(item.reference ? 'Review request' : 'Review agent inbox', () => call('openApprovals', item.reference ?? null), 'outlined'));
+          view.append(row);
+        }
+      }
+    });
+  }
+  const area = node('div', 'agent-actions');
+  area.setAttribute('role', 'group');
+  area.setAttribute('aria-label', 'My agent');
+  const inbox = button('Approvals', approvals);
+  inbox.id = 'approvals';
+  inbox.setAttribute('aria-haspopup', 'dialog');
+  inbox.prepend(icon(ShieldCheck));
   const open = button('Scheduled tasks', () => list());
   open.id = 'scheduled-tasks';
   open.setAttribute('aria-haspopup', 'dialog');
   open.prepend(icon(CalendarClock));
-  el('commands').before(open);
+  area.append(inbox, open);
+  el('rail').querySelector('.sessions-heading').before(area);
 }

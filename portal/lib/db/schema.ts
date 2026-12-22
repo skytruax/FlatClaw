@@ -487,6 +487,7 @@ export const flatCrateManagedServices = sqliteTable("flat_crate_managed_services
 
 export const flatCrates = sqliteTable("flat_crates", {
   id: text("id").primaryKey(),
+  allowAddons: integer("allow_addons", { mode: "boolean" }).notNull().default(false),
   name: text("name").notNull(),
   seed: text("seed").unique(),
   revision: integer("revision").notNull().default(1),
@@ -503,6 +504,24 @@ export const flatCrateServices = sqliteTable("flat_crate_member_services", {
   userId: text("user_id").notNull(),
   service: text("service").notNull(),
   mode: text("mode", { enum: ["read", "write"] }).notNull(),
+}, t => [
+  primaryKey({ columns: [t.crateId, t.userId, t.service] }),
+  foreignKey({ columns: [t.crateId, t.userId], foreignColumns: [flatCrateMembers.crateId, flatCrateMembers.userId] }).onDelete("cascade"),
+]);
+
+export const addonDefaults = sqliteTable("addon_defaults", {
+  service: text("service").primaryKey(),
+});
+
+export const personalAddons = sqliteTable("personal_addons", {
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  service: text("service").notNull(),
+}, t => [primaryKey({ columns: [t.userId, t.service] })]);
+
+export const teamAddons = sqliteTable("team_addons", {
+  crateId: text("crate_id").notNull(),
+  userId: text("user_id").notNull(),
+  service: text("service").notNull(),
 }, t => [
   primaryKey({ columns: [t.crateId, t.userId, t.service] }),
   foreignKey({ columns: [t.crateId, t.userId], foreignColumns: [flatCrateMembers.crateId, flatCrateMembers.userId] }).onDelete("cascade"),

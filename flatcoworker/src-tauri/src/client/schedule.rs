@@ -1,4 +1,44 @@
-use super::{encode, Client, Method, Value, BAD_REPLY, CONTENT_TYPE};
+use super::{encode, valid_id, Client, Method, Value, BAD_REPLY, CONTENT_TYPE};
+use serde_json::json;
+
+fn summaries(items: &Value, resolved: bool) -> Result<Vec<Value>, String> {
+    let rows = items
+        .as_array()
+        .filter(|v| v.len() <= 50)
+        .ok_or(BAD_REPLY)?;
+    rows.iter()
+        .map(|item| {
+            let service = item["service"]
+                .as_str()
+                .filter(|s| valid_id(s))
+                .ok_or(BAD_REPLY)?;
+            let source = item["source"]
+                .as_str()
+                .filter(|s| matches!(*s, "agent" | "gateway"))
+                .ok_or(BAD_REPLY)?;
+            let at = item["at"]
+                .as_u64()
+                .filter(|ts| *ts <= 8_640_000_000_000_000)
+                .ok_or(BAD_REPLY)?;
+            let mut entry = json!({"service":service,"source":source,"at":at});
+            if source == "gateway" {
+                let id = item["reference"]
+                    .as_str()
+                    .filter(|s| crate::approvals::valid(s))
+                    .ok_or(BAD_REPLY)?;
+                entry["reference"] = json!(id);
+            }
+            if resolved {
+                let decision = item["decision"]
+                    .as_str()
+                    .filter(|s| matches!(*s, "approved" | "denied" | "done" | "expired" | "failed"))
+                    .ok_or(BAD_REPLY)?;
+                entry["decision"] = json!(decision);
+            }
+            Ok(entry)
+        })
+        .collect()
+}
 
 fn job_id(id: &str) -> bool {
     (1..=128).contains(&id.len())
@@ -19,6 +59,19 @@ fn run_id(id: &str) -> bool {
 }
 
 impl Client {
+    // This is intentionally a GET-only projection. Decisions are never IPC actions.
+    pub async fn approval_list(&self) -> Result<Value, String> {
+        let response = self.send(Method::GET, "/approvals", 30, |req| req).await?;
+        let reply = self.read_json(response).await?;
+        self.check_text(&reply.to_string())?;
+        Ok(json!({
+            "pending":summaries(&reply["pending"], false)?,
+            "resolved":summaries(&reply["resolved"], true)?,
+            "incomplete":reply["incomplete"].as_bool().ok_or(BAD_REPLY)?,
+            "truncated":reply["truncated"].as_bool().ok_or(BAD_REPLY)?,
+        }))
+    }
+
     // Only the user-facing scheduler operations are reachable. No raw RPC,
     // agent selector, alternate host or project path crosses this boundary.
     pub async fn schedule(&self, op: &str, id: &Value, data: &Value) -> Result<Value, String> {
@@ -125,6 +178,21 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn approval_summary_excludes_private_fields_and_action_targets() {
+        let item = json!({"service":"files", "at":123,"source":"agent", "reference":"FC-1234567890ABCDEF1234", "composedRequest":"private", "title":"private"});
+        assert_eq!(
+            summaries(&json!([item]), false).unwrap(),
+            vec![json!({"service":"files","at":123,"source":"agent"})]
+        );
+        assert!(summaries(&json!([item]), true).is_err());
+        assert!(summaries(
+            &json!([{"source":"gateway","at":0,"service":"files","reference":"/admin"}]),
+            false
+        )
+        .is_err());
+    }
 
     #[test]
     fn scheduler_path_segments() {

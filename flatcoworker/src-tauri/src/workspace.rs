@@ -566,11 +566,42 @@ impl Workspace {
             "disconnect" => return self.disconnect(window, "").await,
             "openApprovals" => {
                 let id = if a.is_null() { None } else { Some(string(a)?) };
-                crate::approvals::open(window, &self.gateway()?.address, id).await?;
+                let page = crate::approvals::Page::Review(id);
+                crate::approvals::open(window, self.gateway()?, page).await?;
                 return Ok(Value::Null);
             }
-            "scheduledTasks" => return self.gateway()?.schedule(string(a)?, b, c).await,
+            "closePortal" => {
+                crate::approvals::close(window)?;
+                return Ok(Value::Null);
+            }
+            "openMemberPage" => {
+                let page = match string(a)? {
+                    "approvals" => crate::approvals::Page::Review(None),
+                    "list" => crate::approvals::Page::Tasks,
+                    _ => return Err("Unknown account page.".into()),
+                };
+                crate::approvals::open(window, self.gateway()?, page).await?;
+                return Ok(Value::Null);
+            }
+            "approvalList" | "scheduledTasks" => {
+                let client = self.gateway()?;
+                let result = if action == "approvalList" {
+                    client.approval_list().await
+                } else {
+                    client.schedule(string(a)?, b, c).await
+                };
+                if result.as_ref().is_err_and(|e| e == "member_page") {
+                    // Let the renderer check that the requesting panel is still open.
+                    return Ok(json!({"memberPage":true}));
+                }
+                return result;
+            }
             "spaces" => return self.assignments(window).await,
+            "teamConnections" => {
+                let team = string(a)?;
+                self.managed.turns(team, &Value::Null)?;
+                return self.gateway()?.team_connections(team).await;
+            }
             "setFileApprovals" => {
                 let project = string(a)?;
                 if self.project_id() != Some(project) {
@@ -598,8 +629,11 @@ impl Workspace {
                     local_write: c["localWrite"] == true,
                     shared_read: c["sharedRead"] == true,
                     shared_create: c["sharedCreate"] == true,
+                    execution: c["execution"] == true,
+                    ..Default::default()
                 };
                 if !model.tools
+                    || (consent.execution && api.view["projectTools"] != true)
                     || json!(model.source) != c["source"]
                     || (!api.managed() && api.view["model"] != *b)
                     || (consent.shared_read && api.file_space().is_none())

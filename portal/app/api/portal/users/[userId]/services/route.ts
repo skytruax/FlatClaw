@@ -29,7 +29,7 @@ export async function GET(
   const hidden = await getHiddenServices();
   const services = listManagedMcpServices().filter((s) =>
     !hidden.has(s.service) && (actor.isAdmin ||
-      (s.service !== "figma_canvas" && memberService(s) && assigned.has(s.service))));
+      (memberService(s) && assigned.has(s.service))));
   const out = await Promise.all(
     services.map(async (svc) => {
       const oauth = browserAuth(svc);
@@ -57,6 +57,7 @@ export async function GET(
         label: svc.label,
         emoji: svc.emoji ?? null,
         description: svc.description,
+        setupUrl: svc.bundle?.url,
         auth: svc.auth.kind === "form" ? { kind: "form", fields: svc.auth.fields, browserAuth: browser } : browser,
         status,
         administratorManaged: Boolean(svc.remoteToken),

@@ -5,6 +5,8 @@ import { and, eq, like, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/lib/db/client";
 import { portalDataDir } from "@/lib/gateways/paths";
+import { personalServices, teamServices } from "./addon-access";
+import { publicAddons } from "@/lib/openclaw/services/addon-inventory";
 
 const { flatCrates: crates, flatCrateMembers: members, flatCrateServices: services, users } = schema;
 export const crateId = /^crate-[a-f0-9]{32}$/;
@@ -12,6 +14,7 @@ const mode = z.enum(["read", "write"]);
 const serviceGrants = z.array(z.strictObject({ id: z.string().regex(/^[a-z][\w-]{0,79}$/), mode }))
   .max(128).refine(rows => new Set(rows.map(r => r.id)).size === rows.length);
 export const crateInput = z.strictObject({
+  allowAddons: z.boolean().optional(),
   name: z.string().trim().min(1).max(80).regex(/^[^\p{Cc}\p{Cf}/\\]+$/u),
   members: z.array(z.strictObject({ userId: z.string().min(1).max(128), files: mode, services: serviceGrants }))
     .max(1000).refine(rows => new Set(rows.map(r => r.userId)).size === rows.length),
@@ -24,15 +27,15 @@ export const memberServiceJoin = and(eq(services.crateId, members.crateId), eq(s
 // Read the revision and its grants in a single snapshot. Preserve both empty
 // crates in the admin editor and members with files but no service grants.
 function readCrates(filter?: SQL): FlatCrate[] {
-  const rows = db.select({ id: crates.id, name: crates.name, revision: crates.revision,
+  const rows = db.select({ id: crates.id, name: crates.name, revision: crates.revision, allowAddons: crates.allowAddons,
     member: { userId: members.userId, files: members.files }, service: { id: services.service, mode: services.mode },
   }).from(crates).leftJoin(members, eq(members.crateId, crates.id)).leftJoin(services, memberServiceJoin)
     .where(filter).orderBy(crates.name, members.userId, services.service).all();
   const result: FlatCrate[] = [];
-  for (const { id, name, revision, member, service } of rows) {
+  for (const { id, name, revision, allowAddons, member, service } of rows) {
     let crate = result.at(-1);
     if (!crate || crate.id !== id) {
-      crate = { id, name, revision, members: [] };
+      crate = { id, name, revision, ...(allowAddons && { allowAddons }), members: [] };
       result.push(crate);
     }
     if (!member) continue;
@@ -47,9 +50,12 @@ function readCrates(filter?: SQL): FlatCrate[] {
 }
 
 export function cratesFor(userId: string) {
-  return readCrates(eq(members.userId, userId)).map(({ members: [member], ...crate }) => ({
-    ...crate, kind: "flatcrate" as const, files: member.files, services: member.services,
-  }));
+  const selected = teamServices(userId);
+  return readCrates(eq(members.userId, userId)).map(({ members: [member], ...crate }) => {
+    const extras = selected.filter(s => s.crateId === crate.id && !member.services.some(v => v.id === s.service));
+    return { ...crate, kind: "flatcrate" as const, files: member.files,
+      services: [...member.services, ...extras.map(s => ({ id: s.service, mode: "read" as const }))] };
+  });
 }
 
 export function allCrates(): FlatCrate[] {
@@ -67,9 +73,11 @@ export function isMember(userId: string, id: string) {
 }
 
 export function serviceModeFor(userId: string, id: string, service: string) {
+  if (id === "personal") return personalServices(userId).has(service) ? "read" : null;
   if (!crateId.test(id)) return null;
-  return db.select({ mode: services.mode }).from(services).innerJoin(members, memberServiceJoin)
-    .where(and(eq(services.userId, userId), eq(services.crateId, id), eq(services.service, service))).get()?.mode ?? null;
+  const grant = db.select({ mode: services.mode }).from(services).innerJoin(members, memberServiceJoin)
+    .where(and(eq(services.userId, userId), eq(services.crateId, id), eq(services.service, service))).get();
+  return grant?.mode ?? (publicAddons.has(service) && teamServices(userId, id).some(s => s.service === service) ? "read" : null);
 }
 
 export function groupedServices() {
@@ -107,8 +115,9 @@ export function saveCrate(actor: string, value: CrateInput, edit?: { id: string;
     if (collision && collision.id !== id) throw new CrateConflict("This FlatCrate name is in use.");
     const valid = new Set(tx.select({ id: users.id }).from(users).all().map(u => u.id));
     if (input.members.some(m => !valid.has(m.userId))) throw new CrateConflict("Check the current account list.");
+    const selections = edit && input.allowAddons ? tx.select().from(schema.teamAddons).where(eq(schema.teamAddons.crateId, id)).all() : [];
     if (edit) {
-      const changed = tx.update(crates).set({ name: input.name, revision: edit.revision + 1 })
+      const changed = tx.update(crates).set({ name: input.name, allowAddons: !!input.allowAddons, revision: edit.revision + 1 })
         .where(and(eq(crates.id, id), eq(crates.revision, edit.revision))).run().changes;
       if (!changed) throw new CrateConflict("This FlatCrate changed. Reload before editing it again.");
       // A remove/re-add must not revive an old connector or queued write.
@@ -118,7 +127,7 @@ export function saveCrate(actor: string, value: CrateInput, edit?: { id: string;
         .where(and(eq(approvals.crateId, id), eq(approvals.status, "pending"))).run();
       tx.delete(members).where(eq(members.crateId, id)).run(); // Cascades to member services.
     } else {
-      tx.insert(crates).values({ id, name: input.name, seed: seed?.seed }).run();
+      tx.insert(crates).values({ id, name: input.name, allowAddons: !!input.allowAddons, seed: seed?.seed }).run();
       createRoot(id);
     }
     // An empty deployment seed can still reserve a service from personal use.
@@ -130,8 +139,14 @@ export function saveCrate(actor: string, value: CrateInput, edit?: { id: string;
       tx.insert(services).values(grants.map(s => ({ crateId: id, userId, service: s.id, mode: s.mode }))).run();
     }
     for (const service of managed) tx.insert(schema.flatCrateManagedServices).values({ service }).onConflictDoNothing().run();
+    // A new admin grant supersedes the optional selection. Never restore a
+    // removed member's selections when they rejoin later.
+    for (const row of selections) {
+      const member = input.members.find(m => m.userId === row.userId);
+      if (member && !member.services.some(s => s.id === row.service)) tx.insert(schema.teamAddons).values(row).run();
+    }
     tx.insert(schema.auditLog).values({ id: randomUUID(), actorUserId: actor, action: edit ? "flatcode.crate.update" : "flatcode.crate.create",
-      metadata: { id, deployment: !!seed, revision: (edit?.revision ?? 0) + 1, members: input.members } }).run();
+      metadata: { id, deployment: !!seed, revision: (edit?.revision ?? 0) + 1, allowAddons: !!input.allowAddons, members: input.members } }).run();
     return id;
   });
 }

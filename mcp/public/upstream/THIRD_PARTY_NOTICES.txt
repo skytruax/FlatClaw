@@ -1,0 +1,83 @@
+Third-party Node stdio servers and bridge dependencies
+
+The executable artifacts are the unmodified registry tarballs identified by
+package-lock.json (registry URL, SHA-512 integrity and SPDX license for each
+package, including transitives). Preserve node_modules with its copyright,
+LICENSE/LICENCE and NOTICE files when distributing the runtime. The software
+licenses do not convey provider accounts, data rights or service credits.
+
+Release review: 2026-12-21. npm audit reported zero known vulnerabilities;
+npm audit signatures verified 320 registry signatures and 77 attestations.
+The source revisions below come from verified SLSA build inputs where
+available, not necessarily the version bump commit recorded as npm gitHead.
+Registry signing alone does not establish a build's source revision.
+
+MIT
+
+@notionhq/notion-mcp-server@2.7.0  Copyright (c) 2025 Notion Labs, Inc.
+https://github.com/makenotion/notion-mcp-server/tree/7189262af2a13cc7760a2359652f425da07f2c70
+
+@todoist/mcp@26.1.0  Copyright (c) 2025 Doist
+https://github.com/todoist/todoist-mcp/tree/dcbcf34299a077e4fb110ffd673d3520f4c39146
+
+@zereight/mcp-gitlab@3.4.2  Copyright (c) 2025-2026 zereight
+https://github.com/zereight/gitlab-mcp/tree/da436b0fe3be54ed7183152be9a095833cfb8a6f
+
+@upstash/context7-mcp@4.9.15  Copyright (c) 2021 Upstash, Inc.
+https://github.com/upstash/context7 (packages/mcp; registry signature only)
+
+@brave/brave-search-mcp-server@2.2.0
+Copyright (c) 2024 Anthropic, PBC
+Copyright (c) 2025 Brave Software, Inc
+https://github.com/brave/brave-search-mcp-server/tree/ba2c637a12d616455cef9b2ae83b57a09d5ca4b3
+
+tavily-mcp@0.2.22  Copyright (c) 2024 Alpha AI Technologies Inc.
+https://github.com/tavily-ai/tavily-mcp/tree/d9284253d9c9137d13e0fffc12c5e57c277f5d9b
+(npm gitHead; registry signature only; license filename LICENCE)
+
+@perplexity-ai/mcp-server@1.5.0  Copyright (c) 2025 perplexity
+https://github.com/perplexityai/modelcontextprotocol/tree/51c650ae75515583d976dd473fe98d2d296c0f48
+
+@modelcontextprotocol/sdk@1.32.3  Copyright (c) 2024 Anthropic, PBC
+https://github.com/modelcontextprotocol/typescript-sdk/tree/430ae35504035ccc309a7d199c74a12c20dd2962
+
+zod@4.6.7  Copyright (c) 2025 Colin McDonnell
+https://github.com/colinhacks/zod/tree/b500a2ee95134f81d74da7911d7378dd2853d042
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Apache-2.0
+
+@supabase/mcp-server-supabase@0.22.0  Copyright 2025 Supabase
+https://github.com/supabase/mcp/tree/29fbd19d55595aa8f0d662f4437fa87c46a7ad47
+Full license: node_modules/@supabase/mcp-server-supabase/LICENSE
+https://www.apache.org/licenses/LICENSE-2.0
+
+Dependency resolution notes
+
+Tavily requests MCP SDK 1.26.0. The override uses the bridge's patched
+1.32.3 instead (including the fix for GHSA-46jr-4wx8-v453). Perplexity
+requests Zod 3; the override uses 4.6.7 (GHSA-mrhx-c7xc-m3w5). Both allowed
+search operations run against offline response fixtures during preflight.
+These substitutions are scoped to those two packages. They do not establish
+compatibility with any other operations. The deprecated server-legacy
+transport helpers and node-domexception are transitive dependencies, not
+launch targets. Re-review licenses, inventory, arguments and overrides when
+updating pins. Registry audit and signature checks are separate from offline
+preflight; neither scans arbitrary code embedded in upstream bundles.

@@ -3,6 +3,7 @@ import { ExternalLink } from "lucide-react";
 // Only link to fixed provider pages. Never include a site, client ID, callback or form value.
 const destinations = {
   atlassianTokens: "https://id.atlassian.com/manage-profile/security/api-tokens",
+  atlassianApps: "https://developer.atlassian.com/console/myapps/",
   firefliesKey: "https://app.fireflies.ai/integrations/custom/fireflies",
   firefliesMcp: "https://docs.fireflies.ai/getting-started/mcp-configuration",
   figmaTokens: "https://help.figma.com/hc/en-us/articles/8085703771159-Manage-personal-access-tokens",

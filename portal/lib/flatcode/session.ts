@@ -26,8 +26,8 @@ export async function sessionPolicy(req: Request, user: GatewayUser, recheck: ()
   const panel = includeEssentials ? {
     ...config, builtInTools: essentials,
     connectionAccess: Object.fromEntries(Object.keys(config.config.mcp).flatMap(id => {
-      if (!crate || id === "essentials") return [];
-      const mode = serviceModeFor(user.userId, crate, id);
+      if (id === "essentials") return [];
+      const mode = serviceModeFor(user.userId, crate ?? "personal", id);
       return mode ? [[id, mode]] : [];
     })),
   } : config;

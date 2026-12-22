@@ -52,20 +52,34 @@ fn reserved(key: &str) -> bool {
 }
 
 pub(super) fn check_arguments(args: &Value, schema: &Value) -> Result<(), String> {
-    let fields = args.as_object().ok_or(INVALID)?;
-    if unsafe_values(args)
-        || fields.keys().any(|key| {
-            schema["additionalProperties"] == false && schema["properties"].get(key).is_none()
-        })
-        || schema["required"].as_array().is_some_and(|names| {
-            names
-                .iter()
-                .any(|n| !n.as_str().is_some_and(|k| fields.contains_key(k)))
-        })
-    {
+    if !args.is_object() || unsafe_values(args) || !declared_fields(args, schema) {
         return Err(INVALID.into());
     }
     Ok(())
+}
+
+// Check field names before showing the approval, including nested entries
+// such as GitLab's files[].repo_file_path. Full validation stays at the Gateway.
+fn declared_fields(value: &Value, schema: &Value) -> bool {
+    match value {
+        Value::Object(fields) => {
+            fields
+                .iter()
+                .all(|(key, item)| match schema["properties"].get(key) {
+                    Some(field) => declared_fields(item, field),
+                    None => schema["additionalProperties"] != false,
+                })
+                && schema["required"].as_array().is_none_or(|names| {
+                    names
+                        .iter()
+                        .all(|n| n.as_str().is_some_and(|k| fields.contains_key(k)))
+                })
+        }
+        Value::Array(items) if schema["items"].is_object() => items
+            .iter()
+            .all(|item| declared_fields(item, &schema["items"])),
+        _ => true,
+    }
 }
 
 fn unsafe_values(value: &Value) -> bool {
@@ -190,6 +204,11 @@ pub(super) async fn company_tools(
     api: &Client,
     window: &WebviewWindow,
 ) -> Result<Vec<Tool>, String> {
+    // With more connections than slots, start with selection instead of
+    // initializing unrelated connectors on every turn, even ordinary chat.
+    if api.services().count() > PAGE_SIZE {
+        return Ok(vec![selector(api)]);
+    }
     let mut tools = Vec::new();
     for service in api.services() {
         match discover(api, service, true).await {
@@ -306,6 +325,13 @@ mod tests {
             ("jira", "confluence_get_page", true),
             ("jira", "jira_update_issue", false),
             ("jira", "get_transcript", false),
+            ("gitlab", "get_file_contents", false),
+            ("gitlab", "push_files", false),
+            ("notion", "API-post-search", false),
+            ("todoist", "add-tasks", false),
+            ("supabase", "execute_sql", false),
+            ("microsoft365", "list_files", false),
+            ("box", "search_files", false),
             ("essentials", "run_python", true),
             ("essentials", "create_pdf", false),
         ] {
@@ -316,6 +342,33 @@ mod tests {
                 let tool = definition(service, &item, "mock-key").unwrap();
                 assert_eq!(tool.lookup, eligible && tag == true, "{service}/{name}");
             }
+        }
+    }
+
+    #[test]
+    fn gitlab_repository_fields_remain_remote_and_closed_at_each_level() {
+        let file = json!({"type":"object","additionalProperties":false,
+            "properties":{"repo_file_path":{"type":"string"},"content":{"type":"string"}},
+            "required":["repo_file_path"]});
+        let mut item = entry("push_files");
+        item["inputSchema"]["properties"]["files"] = json!({"type":"array","items":file});
+        let tool = definition("gitlab", &item, "mock-key").unwrap();
+        let valid = json!({"repo_file_path":"docs/notes.md","content":"example"});
+        assert!(check_arguments(&json!({"files":[valid]}), &tool.schema).is_ok());
+        for invalid in [
+            json!({"content":"missing destination"}),
+            json!({"repo_path":"wrong alias"}),
+            json!({"repo_file_path":"notes.md","extra":true}),
+            json!({"repo_file_path":" file:///host.txt"}),
+        ] {
+            assert!(check_arguments(&json!({"files":[valid, invalid]}), &tool.schema).is_err());
+        }
+        for key in ["path", "file_path", "filePath", "localPath", "command"] {
+            let mut unsafe_item = item.clone();
+            unsafe_item["inputSchema"]["properties"]["files"]["items"]["properties"][key] =
+                json!({"type":"string"});
+            assert!(definition("gitlab", &unsafe_item, "mock-key").is_none());
+            assert!(check_arguments(&json!({"files":[{key:"x"}]}), &json!({})).is_err());
         }
     }
 

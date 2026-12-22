@@ -57,6 +57,9 @@ export async function register(): Promise<void> {
     }
   }
 
+  const { installAddons } = await import("./lib/flatcode/addons");
+  installAddons();
+
   // Gateway-side invariants. Neither may take the portal down with it: with
   // the gateway unreachable the portal still has to boot (and says so).
   try {
@@ -82,7 +85,8 @@ export async function register(): Promise<void> {
     // Tenants provisioned before MCP server names were capped at the gateway's
     // 30 characters: an over-long name is visible to every agent.
     await import("./lib/openclaw/services");
-    const { repairLegacyServerNames } = await import("./lib/openclaw/managed-mcp");
+    const { repairLegacyServerNames, repairBundledEntries } = await import("./lib/openclaw/managed-mcp");
+    await repairBundledEntries();
     const repaired = await repairLegacyServerNames();
     if (repaired.length > 0) {
       console.log(`[boot] re-registered MCP servers for ${repaired.length} user(s) whose server names were too long`);

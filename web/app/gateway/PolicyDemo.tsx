@@ -133,7 +133,7 @@ export function PolicyDemo() {
           </ol>
           <div className={`rounded-xl border-l-4 p-4 ${!allowed ? "border-rose-600 bg-rose-50 text-rose-950" : review ? "border-amber-500 bg-amber-50 text-amber-950" : "border-emerald-600 bg-emerald-50 text-emerald-950"}`}>
             <strong className="flex items-center gap-2"><Icon size={19} aria-hidden="true" />{status}</strong>
-            <p className="mt-1.5 text-sm leading-relaxed">{!active ? "The Portal rejects this device before it can reach a model, a tool or a workspace. Other devices keep their own keys." : !permitted ? request.blocked : isJira && !connected ? "A member grant alone is not enough. Connect your own Atlassian account under Personal connections in the Portal." : failedCheck >= 0 ? modelChecks[failedCheck].blocked : request.result}</p>
+            <p className="mt-1.5 text-sm leading-relaxed">{!active ? "The Portal rejects this device before it can reach a model, a tool or a workspace. Other devices keep their own keys." : !permitted ? request.blocked : isJira && !connected ? "A member grant alone is not enough. Connect your own Atlassian account under Your connections in the Portal." : failedCheck >= 0 ? modelChecks[failedCheck].blocked : request.result}</p>
           </div>
         </div>
       </div>

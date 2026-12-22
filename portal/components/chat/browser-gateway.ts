@@ -72,7 +72,7 @@ export async function connect(account: string, agent: string, project: string, l
   if (!selected) throw new Error("The assigned model is unavailable.");
   const services = Object.keys(mcp).filter(id => validId.test(id) && mcp[id].enabled);
   const names = new Map([["google", "Google Workspace"], ["jira", "Jira and Confluence"], ["fireflies", "Fireflies"],
-    ["slack", "Slack"], ["figma", "Figma"], ["figma_canvas", "Figma Canvas"]]);
+    ["slack", "Slack"], ["figma", "Figma"]]);
   const connections = services.filter(id => id !== "essentials").map(id => ({
     id, name: names.get(id) ?? id.replace(/[-_]/g, " "), mode: panel.connectionAccess?.[id],
   }));

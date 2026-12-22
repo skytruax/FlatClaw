@@ -7,6 +7,7 @@ import { text } from 'node:stream/consumers';
 import { test } from 'node:test';
 import { start } from './server.mjs';
 import { openDesktop } from './window.mjs';
+import { publicMcp } from './public-mcp.mjs';
 
 const fileTools = ['list_workspace_files', 'read_workspace_file', 'list_files', 'read_file', 'search_files', 'create_file', 'edit_file'];
 
@@ -88,6 +89,7 @@ test('native FlatCoworker: offline, personal streaming, managed approval and rev
     await connect(`http://127.0.0.1:${server.address().port}/v1`, key);
     await waitFor(() => js($ => !!$('#desk.direct #switch:enabled') && !$('#welcome').open));
     assert.equal(await content('#model-title'), 'initial');
+    assert(await js($ => !$('.agent-actions').offsetWidth));
     assert(await js($ => $('#reasoning').hidden && !$('#reasoning select')));
     await navigation();
     assert(await js($ => !$('#key').value && !$('#sidebar').offsetWidth));
@@ -109,6 +111,7 @@ test('native FlatCoworker: offline, personal streaming, managed approval and rev
   await click('#personal-route');
   assert(await js($ => !$('#key').value));
   await click('#offline');
+  assert(await js($ => !$('.agent-actions').offsetWidth));
   await ctrlK();
   assert(await js($ => !$('#welcome').open && $('#desk.blank #offline-help').offsetWidth > 0
     && !$('#choose-model').offsetWidth && !$('#panel').open && !$('#thread').textContent));
@@ -542,7 +545,30 @@ test('Connections names active services, separates built-ins, and refreshes with
   await fill('#key', gateway.key);
   await click('#sign-in');
   await waitFor(() => js($ => !!$('.team-shortcuts button') && !$('#switch').disabled));
-  await openTeam(`#team-projects [value="${id}"]`);
+  await navigation();
+  assert(await js($ => $('#count').hidden));
+  assert.match(await content('#managed-home'), /Team services are separate/);
+  await fill('#prompt', 'Private draft');
+  await click('#connections');
+  assert.match(await content('#details'), /Meetings.*Show services.*Set up/s);
+  assert.match(await content('#details'), /Browse integrations.*read-only/);
+  assert(!gateway.scopes.some(r => r.scope));
+  const check = '.connection-team button:first-of-type';
+  await click(check);
+  await waitFor(() => js($ => !!$('.team-services .connected-service')));
+  assert.match(await content('.team-services'), /Fireflies.*Read only.*Connected/s);
+  assert.doesNotMatch(await content('#details'), /Slack|office|Built-in tools/i);
+  assert.ok(!(await content('#details')).includes(gateway.key));
+  assert.equal(await js($ => $('#space').value), 'personal');
+  assert(await js($ => $('#count').hidden));
+  assert.deepEqual(gateway.scopes.filter(r => r.scope).map(r => [r.route, r.scope, r.tag]), [['/session', id, undefined]]);
+  gateway.policies.delete(id);
+  await click(check);
+  await waitFor(() => js($ => $('.team-services').textContent.includes('Team access changed')));
+  assert.doesNotMatch(await content('#details'), /Fireflies/);
+  assert.equal(await js($ => $('#prompt').value), 'Private draft');
+  gateway.policies.set(id, team);
+  await openTeam('.connection-team button:last-of-type');
   await navigation();
   assert.equal(await content('#count'), '1');
   await click('#connections');
@@ -563,16 +589,18 @@ test('Connections names active services, separates built-ins, and refreshes with
   assert.deepEqual(gateway.rpc, []);
 });
 
+test('39 public services: scoped discovery, reviewed reads and separate approval for all nine write services', publicMcp);
+
 test('six assigned services: bounded search, scoped approval, stale capabilities and direct isolation', async t => {
   const { js, click, fill, navigation, waitFor, content, openTeam } = await openDesktop(t);
   const gateway = await start(t);
   const crate = `crate-${'c'.repeat(32)}`;
   const matrix = [
     ['figma', 'get_figma_data', { fileKey: 'design' }, 15],
-    ['figma_canvas', 'get_node_info', { nodeId: '1:2' }, 40],
     ['fireflies', 'get_summary', { transcriptId: 'meeting' }, 24],
     ['google', 'search_gmail_messages', { query: 'fixture' }, 145],
     ['jira', 'confluence_get_page', { page_id: '100' }, 78],
+    ['lucidchart', 'search_documents', { keywords: 'diagram' }, 40],
     ['slack', 'read_thread', { channel_id: 'C123', message_ts: '123.456' }, 33],
   ];
   gateway.session.workspaceId = 'personal';

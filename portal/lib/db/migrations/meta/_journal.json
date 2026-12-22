@@ -106,6 +106,13 @@
       "when": 1797808900000,
       "tag": "0014_flatcrate_member_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1797896608000,
+      "tag": "0015_bundled_addons",
+      "breakpoints": true
     }
   ]
 }

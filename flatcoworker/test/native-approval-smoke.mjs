@@ -72,6 +72,7 @@ test('native webview: automatic lookup, opt-out, mandatory write review and no b
   await writeFile(join(dir, 'src-tauri/tauri.conf.json'), JSON.stringify(config));
 
   const gateway = await start(t);
+  gateway.session.user.id = '1'.repeat(64);
   const reviewed = Promise.withResolvers();
   gateway.review = { push: reviewed.resolve };
   const request = 'FC-A1B2C3D4E5F67890ABCD';

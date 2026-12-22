@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { getTableColumns, getTableName } from "drizzle-orm";
+import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { atlassianAdditionalReadFixtures } from "./additional-read-fixtures";
 import { atlassianAdditionalReads } from "./additional-reads";
 
@@ -14,11 +14,8 @@ test("Atlassian managed plugin and approval contract (offline)", async t => {
   process.env.PORTAL_SECRETS_KEY = randomBytes(32).toString("hex");
   process.env.FLATCLAW_COMPANY_MCP = "";
   const { db, schema } = await import("@/lib/db/client");
-  for (const table of [schema.users, schema.serviceSettings, schema.jiraCredentials]) {
-    const columns = Object.values(getTableColumns(table)).map(c => `"${c.name}"`);
-    db.$client.exec(`CREATE TABLE "${getTableName(table)}" (${columns})`);
-  }
-  const { setJiraCredential } = await import("@/lib/credentials/jira");
+  migrate(db, { migrationsFolder: "./lib/db/migrations" });
+  const { jiraBinding, setJiraCredential } = await import("@/lib/credentials/jira");
   const { getManagedMcpService } = await import("../../managed-mcp");
   await import("../jira.plugin");
   const svc = getManagedMcpService("jira")!;
@@ -29,11 +26,12 @@ test("Atlassian managed plugin and approval contract (offline)", async t => {
   db.insert(schema.users).values({ id: "owner", email, passwordHash: "unused", agentId: "agent" }).run();
   db.insert(schema.serviceSettings).values({ service: "jira", enabled: true }).run();
   await setJiraCredential("owner", { workspaceUrl: workspace, email, apiToken });
-  const root = resolve("../mcp/public/jira");
+  const binding = jiraBinding("owner")!;
+  const root = resolve("../mcp/public/atlassian");
   const writes: Record<string, [Record<string, unknown>, string, string]> = JSON.parse(readFileSync(resolve(root, "test/writes.json"), "utf8"));
   const client = new Client({ name: "offline", version: "1" });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [resolve(root, "test/offline.mjs")],
-    env: { CAPABILITY_TOKEN: "synthetic-cap", PORTAL_BASE_URL: "https://portal.example", JIRA_MCP_MODE: "off" } }));
+    env: { TEST_JIRA_BINDING: binding, CAPABILITY_TOKEN: "synthetic-cap", PORTAL_BASE_URL: "https://portal.example", JIRA_MCP_MODE: "off" } }));
   t.after(() => client.close());
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map(t => t.name).sort(), svc.toolGroups!.flatMap(g => g.tools).sort());
@@ -65,6 +63,9 @@ test("Atlassian managed plugin and approval contract (offline)", async t => {
     const before = dispatched.length;
     for (const bad of [
       { ...run, kind: "jira_search" }, { ...run, targetUserId: "other" }, { ...run, requestedByAgentId: "unknown" },
+      { ...run, approverUserId: "other" },
+      { ...run, composedRequest: { ...composedRequest, binding: undefined } },
+      { ...run, composedRequest: { ...composedRequest, binding: "e".repeat(64) } },
       { ...run, composedRequest: { ...composedRequest, workspace: "https://other.atlassian.net" } },
       { ...run, composedRequest: { ...composedRequest, method: "DELETE", url: `${workspace}/rest/api/3/user` } },
       { ...run, composedRequest: { ...composedRequest, args: { ...composedRequest.args, local_path: "unsafe" } } },
@@ -91,7 +92,7 @@ test("Atlassian managed plugin and approval contract (offline)", async t => {
   });
   await t.test("reject unreviewed fields, unsafe storage, forged targets, disabled service and legacy proxies", async () => {
     const before = dispatched.length;
-    const check = (kind: string, args: object) => execute({ ...signed, kind, composedRequest: { tool: kind, workspace, args } });
+    const check = (kind: string, args: object) => execute({ ...signed, kind, composedRequest: { tool: kind, workspace, binding, args } });
     await assert.rejects(check("jira_update_issue", { issue_key: "TEST-1", fields: { update: { worklog: [] } } }));
     await assert.rejects(check("jira_update_issue", { issue_key: "TEST-1", fields: { customfield_1: { url: "https://other.example" } } }));
     await assert.rejects(check("confluence_add_comment", { page_id: "1", body: "<script>unsafe</script>" }));
@@ -102,9 +103,12 @@ test("Atlassian managed plugin and approval contract (offline)", async t => {
     } });
     await assert.rejects(legacy(`${workspace}/rest/api/3/attachment/8`));
     assert.equal(dispatched.length, before);
-    await legacy(`${workspace}/rest/api/3/attachment/7`);
+    await assert.rejects(legacy(`${workspace}/rest/api/3/attachment/7`));
     db.update(schema.serviceSettings).set({ enabled: false }).run();
     await assert.rejects(check("delete_attachment", { attachment_id: "7" }));
-    assert.equal(dispatched.length, before + 1);
+    db.update(schema.serviceSettings).set({ enabled: true }).run();
+    await setJiraCredential("owner", { workspaceUrl: workspace, email: "other@example.org", apiToken });
+    await assert.rejects(check("delete_attachment", { attachment_id: "7" }));
+    assert.equal(dispatched.length, before);
   });
 });

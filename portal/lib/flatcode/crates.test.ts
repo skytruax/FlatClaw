@@ -39,7 +39,7 @@ test("upgrading a populated 0013 tenant copies only the service grants for each 
   migrate(db, migrations);
   migrate(db, migrations);
   const { flatCrates, flatCrateMembers: members, flatCrateServices: services, flatCrateManagedServices: managed } = schema;
-  assert.deepEqual(db.select().from(flatCrates).where(eq(flatCrates.id, "a")).get(), { id: "a", name: "Alpha", seed: "seed-a", revision: 7 });
+  assert.deepEqual(db.select().from(flatCrates).where(eq(flatCrates.id, "a")).get(), { id: "a", name: "Alpha", seed: "seed-a", revision: 7, allowAddons: false });
   assert.deepEqual(db.select().from(members).all().map(m => m.files), ["write", "write", "write", "write"]);
   assert.deepEqual(db.select().from(services).orderBy(services.crateId, services.userId, services.service).all(), [
     { crateId: "a", userId: "one", service: "google", mode: "read" },
@@ -61,7 +61,8 @@ test("FlatCrate member grants on a disposable Portal", async t => {
   const origin = "https://portal.example";
   const secret = randomBytes(32).toString("hex");
   Object.assign(process.env, { PORTAL_DB_PATH: join(scratch, "portal.db"), PORTAL_PUBLIC_URL: origin,
-    AUTH_URL: origin, AUTH_SECRET: secret, FLATCLAW_COMPANY_MCP: "" });
+    AUTH_URL: origin, AUTH_SECRET: secret, FLATCLAW_MCP_TEST_URL: origin,
+    FLATCLAW_COMPANY_MCP: JSON.stringify([{ id: "test", name: "Company", tools: ["lookup"] }]) });
   const { db } = await import("../db/client");
   t.after(() => { db.$client.close(); rmSync(scratch, { recursive: true, force: true }); });
   migrate(db, migrations);
@@ -79,7 +80,9 @@ test("FlatCrate member grants on a disposable Portal", async t => {
       method, body: JSON.stringify(body), headers: { origin, "content-type": "application/json" },
     }));
     const input: CrateInput = { name: "Design", members: [
-      { userId: "one", files: "read", services: [{ id: "figma", mode: "write" }, { id: "jira", mode: "read" }] },
+      { userId: "one", files: "read", services: [
+        { id: "company-test", mode: "write" }, { id: "figma", mode: "write" }, { id: "jira", mode: "read" },
+      ] },
       { userId: "three", files: "read", services: [] },
       { userId: "two", files: "write", services: [{ id: "figma", mode: "read" }] },
     ] };
@@ -100,7 +103,7 @@ test("FlatCrate member grants on a disposable Portal", async t => {
       { revision: 0 }, { revision: undefined }, { id: "personal" }, { members: [member, member] },
       { members: [{ ...member, files: undefined }] }, { members: [{ ...member, files: "off" }] },
       { members: [{ ...member, services: undefined }] }, { members: [{ ...member, extra: true }] },
-      ...[[...member.services, ...member.services], [{ id: "unknown", mode: "write" }], [{ id: "caldav", mode: "read" }],
+      ...[[...member.services, ...member.services], [{ id: "unknown", mode: "write" }], [{ id: "company-test", mode: "read" }],
         [{ id: "jira", mode: "off" }], [{ id: "jira", mode: "read", extra: true }]].map(services => ({ members: [{ ...member, services }] })),
     ]) assert.equal((await send("PUT", { ...crate, ...invalid })).status, 400);
     assert.equal((await send("PUT", { ...crate, members: [{ ...member, userId: "gone" }] })).status, 409);
@@ -109,6 +112,33 @@ test("FlatCrate member grants on a disposable Portal", async t => {
     assert.equal((await send("PUT", crate)).status, 409);
     assert.deepEqual(allCrates(), [{ ...crate, revision: 2, members: [member] }]);
     assert.equal(groupedServices().has("jira"), true);
+  });
+
+  // Exercise personal access before the deployment seed groups Google.
+  await t.test("scoped capabilities are per user and cannot revive after removal and regrant", async () => {
+    const { ensureCapabilityToken, resolveCapabilityToken } = await import("../oauth/capability-tokens");
+    const service = "google";
+    const personalScope = `${service}.token` as const;
+    db.insert(schema.serviceSettings).values({ service, enabled: true }).run();
+    const personal = await ensureCapabilityToken("one", personalScope);
+    const other = await ensureCapabilityToken("two", personalScope);
+    const expected = { userId: "one", scope: personalScope };
+    assert.deepEqual(await resolveCapabilityToken(personal), expected);
+    const data: CrateInput = { name: "Mail", members: [
+      { userId: "one", files: "read", services: [{ id: service, mode: "write" }] },
+      { userId: "two", files: "write", services: [] },
+    ] };
+    const id = saveCrate("admin", data);
+    const scope = `flatcrate:${id}:${personalScope}` as const;
+    const token = await ensureCapabilityToken("one", scope);
+    assert.deepEqual(await resolveCapabilityToken(token), expected);
+    assert.equal(await resolveCapabilityToken(await ensureCapabilityToken("two", scope)), null);
+    assert.equal(await resolveCapabilityToken(other), null);
+    saveCrate("admin", { name: data.name, members: [] }, { id, revision: 1 });
+    assert.equal(await resolveCapabilityToken(personal), null);
+    saveCrate("admin", data, { id, revision: 2 });
+    assert.equal(await resolveCapabilityToken(token), null);
+    assert.deepEqual(await resolveCapabilityToken(await ensureCapabilityToken("one", scope)), expected);
   });
 
   await t.test("deployment seeds preserve legacy grants and do not overwrite later edits", () => {
@@ -124,30 +154,5 @@ test("FlatCrate member grants on a disposable Portal", async t => {
     saveCrate("admin", { name: team.name, members: [] }, team);
     seed();
     assert.deepEqual(allCrates().find(c => c.id === team.id), { ...team, revision: 2, members: [] });
-  });
-
-  await t.test("scoped capabilities are per user and cannot revive after removal and regrant", async () => {
-    const { ensureCapabilityToken, resolveCapabilityToken } = await import("../oauth/capability-tokens");
-    const service = "caldav";
-    db.insert(schema.serviceSettings).values({ service, enabled: true }).run();
-    const personal = await ensureCapabilityToken("one", "caldav.token");
-    const other = await ensureCapabilityToken("two", "caldav.token");
-    const expected = { userId: "one", scope: "caldav.token" };
-    assert.deepEqual(await resolveCapabilityToken(personal), expected);
-    const data: CrateInput = { name: "Mail", members: [
-      { userId: "one", files: "read", services: [{ id: service, mode: "write" }] },
-      { userId: "two", files: "write", services: [] },
-    ] };
-    const id = saveCrate("admin", data);
-    const scope = `flatcrate:${id}:caldav.token` as const;
-    const token = await ensureCapabilityToken("one", scope);
-    assert.deepEqual(await resolveCapabilityToken(token), expected);
-    assert.equal(await resolveCapabilityToken(await ensureCapabilityToken("two", scope)), null);
-    assert.equal(await resolveCapabilityToken(other), null);
-    saveCrate("admin", { name: data.name, members: [] }, { id, revision: 1 });
-    assert.equal(await resolveCapabilityToken(personal), null);
-    saveCrate("admin", data, { id, revision: 2 });
-    assert.equal(await resolveCapabilityToken(token), null);
-    assert.deepEqual(await resolveCapabilityToken(await ensureCapabilityToken("one", scope)), expected);
   });
 });

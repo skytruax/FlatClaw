@@ -23,7 +23,7 @@ import { workspacePathFor } from "@/lib/gateways/paths";
  * policy layers on top via the per-agent allowlist.
  *
  * Note: there is no longer any "gog" CLI in the FlatClaw deployment. The
- * per-user `google-<safeAgentId>` MCP at `mcp/public/google/` talks directly to
+ * per-user `google-<safeAgentId>` Google Workspace MCP talks directly to
  * Gmail / Drive / Calendar / Docs / Sheets / People REST APIs using the
  * cap-token bridge for fresh access tokens. The legacy
  * `skills.entries.gog.env.GOG_KEYRING_*` tenant-global env has been
@@ -103,8 +103,7 @@ export async function ensureTenantBaseline(): Promise<boolean> {
  *     the built-in tool deny list, the browser off, no unrequested background
  *     model work
  *   - agents.defaults.{verboseDefault, thinkingDefault} set
- *   - legacy `mcp.servers.cpanel` entry cleanup (was a single-host MCP
- *     before per-user provisioning)
+ *   - removal of the legacy single-host MCP registration
  *
  * Does NOT manage:
  *   - `agents.defaults.skills` — owned by `tenant-skills.ts`
@@ -142,11 +141,7 @@ function applyGlobalConfig(blob: ConfigBlob): void {
     blob.agents.defaults.thinkingDefault = thinking;
   }
 
-  // cPanel MCP servers are now per-user — provisioned by
-  // `provisionCpanelMcpForUser` when an admin saves vault creds, named
-  // `cpanel-<safeAgentId>` so each user's MCP runs with its own capability
-  // token. The legacy single-host `mcp.servers.cpanel` registration is
-  // dropped here for any config still carrying it from earlier dev runs.
+  // Older gateways may still carry the retired single-host registration.
   if (blob.mcp?.servers?.cpanel) {
     delete blob.mcp.servers.cpanel;
   }
@@ -173,14 +168,7 @@ export function buildAgentsMd(args: {
   agentId: string;
   enabledSkillIds: string[];
   /**
-   * Per-user cpanel MCP server name (e.g. `cpanel-skyler-flatclaw-org`).
-   * Empty/undefined = no per-user cpanel MCP — agent isn't told about it.
-   */
-  cpanelMcpServerName?: string | null;
-  /** cpanel username this agent acts as. Informational. */
-  cpanelUsername?: string | null;
-  /**
-   * Per-user google MCP server name (e.g. `google-skyler-truax-gmail-com`).
+   * Per-user Google MCP server name (e.g. `google-member`).
    * Empty/undefined = the user hasn't connected Google yet — no Google
    * tools are mentioned in the prompt.
    */
@@ -195,9 +183,8 @@ export function buildAgentsMd(args: {
   extraServiceSections?: string[];
   /**
    * When true: this agent is the *primary router*. Service work goes
-   * through `sessions_spawn` to focused subagents (`<agentId>-cpanel`,
-   * `-caldav`, `-google`, `-jira`). Direct service-MCP tool calls are
-   * denied at the policy pipeline.
+   * through `sessions_spawn` to focused subagents (`<agentId>-<service>`).
+   * Direct service-MCP tool calls are denied at the policy pipeline.
    */
   subagentsMode?: boolean;
 }): string {
@@ -206,7 +193,7 @@ export function buildAgentsMd(args: {
   const capabilities: string[] = [];
   if (subagents) {
     capabilities.push(
-      `- **Spawn focused subagents** via \`sessions_spawn\` for service work. Each subagent (\`${args.agentId}-cpanel\`, \`${args.agentId}-caldav\`, \`${args.agentId}-google\`, \`${args.agentId}-jira\`) runs in its own session with only its own service's tool schemas — keeps your context tiny. You read the subagent's result and translate it into a user-facing answer.`,
+      `- **Spawn focused subagents** via \`sessions_spawn\` for service work. Each subagent (\`${args.agentId}-google\`, \`${args.agentId}-jira\`) runs in its own session with only its own service's tool schemas. You read the subagent's result and translate it into a user-facing answer.`,
     );
   }
   if (args.googleMcpServerName && !subagents) {
@@ -221,20 +208,6 @@ export function buildAgentsMd(args: {
   if (enabled.has("github") || enabled.has("gh-issues")) {
     capabilities.push(
       `- **GitHub** via the \`gh\` shell binary. Invoke through the \`exec\` tool, e.g. \`exec\` with command \`gh repo list <owner>\`. Pre-authenticated on this host.`,
-    );
-  }
-  if (args.cpanelMcpServerName && !subagents) {
-    // openclaw's pi-embedded-runner exposes MCP tools as
-    // `<safeServerName>__<toolName>` — no `mcp__` prefix, hyphens preserved
-    // (see openclaw/src/agents/pi-bundle-mcp-names.ts). Claude Desktop / CLI
-    // adds `mcp__` on its side; the embedded runner FlatClaw runs against
-    // never does.
-    const cpanelPrefix = `${args.cpanelMcpServerName}__`;
-    const cpanelUserNote = args.cpanelUsername
-      ? ` These tools act on the cPanel account **${args.cpanelUsername}** — your own hosting slice. They will never touch other users' accounts.`
-      : "";
-    capabilities.push(
-      `- **cPanel hosting** (files, email accounts, DNS, MySQL, FTP, PHP, SSL, backups) via \`${cpanelPrefix}*\` tools — structured tool calls, not shell commands. e.g. \`${cpanelPrefix}list_email_accounts\`, \`${cpanelPrefix}upload_file\`, \`${cpanelPrefix}get_dns_records\`.${cpanelUserNote}`,
     );
   }
   if (!subagents && args.extraServiceSections?.length) {
@@ -359,10 +332,10 @@ ${capList}
 
 ## What I should NOT do
 
-- **Do NOT use the \`browser\` tool.** It's been disabled. For Google services, reach for the \`${args.googleMcpServerName ? `${args.googleMcpServerName}__*` : "google"}\` tool family${args.cpanelMcpServerName ? `; for cPanel hosting use \`${args.cpanelMcpServerName}__*\`` : ""}.
-- **Do NOT invent OAuth flows, ask the user to paste tokens, or try to authenticate yourself.** Auth is already wired through the portal. The Google and cPanel tools fetch fresh credentials per call from a loopback endpoint; you don't see or handle them.
+- **Do NOT use the \`browser\` tool.** It's been disabled. Use the connected services described above.
+- **Do NOT invent OAuth flows, ask the user to paste tokens, or try to authenticate yourself.** The portal handles credentials for connected services. You don't see or handle them.
 - **Do NOT touch credential files** like \`~/.openclaw/credentials/*\` or anything that looks like a token store. If a tool errors with a credential problem, surface the error verbatim to ${args.identityName} — don't try to repair it yourself.
-- **Do NOT call any tool whose name doesn't begin with one of:** \`read\`, \`write\`, \`edit\`, \`exec\`${args.toolSearch ? ", \`tool_search\`, \`tool_describe\`, \`dispatch_action\`" : ""}${args.googleMcpServerName ? `, \`${args.googleMcpServerName}\`` : ""}${args.cpanelMcpServerName ? `, \`${args.cpanelMcpServerName}\`` : ""}. Tool names starting with another user's prefix (e.g. \`google-someoneelse__*\` or \`cpanel-someoneelse__*\`) are not yours and will be rejected${args.toolSearch ? ", and \`tool_search\` will not list them" : ""}.
+- **Do NOT call any tool whose name doesn't begin with one of:** \`read\`, \`write\`, \`edit\`, \`exec\`${args.toolSearch ? ", \`tool_search\`, \`tool_describe\`, \`dispatch_action\`" : ""}${subagents ? ", \`sessions_spawn\`" : args.googleMcpServerName ? `, \`${args.googleMcpServerName}\`` : ""}. Tool names starting with another user's prefix (e.g. \`google-someoneelse__*\`) are not yours and will be rejected${args.toolSearch ? ", and \`tool_search\` will not list them" : ""}.
 - Do NOT send email from any address other than your connected Google account${args.googleEmail ? ` (\`${args.googleEmail}\`)` : ""}.
 
 ## Time & dates — ALWAYS check, never assume
@@ -424,8 +397,6 @@ export function buildToolsMd(args: {
   identityName: string;
   agentId: string;
   enabledSkillIds: string[];
-  cpanelMcpServerName?: string | null;
-  cpanelUsername?: string | null;
   googleMcpServerName?: string | null;
   googleEmail?: string | null;
   /** Generic per-service tool bullets from plugins' `buildToolsSection` hook. */
@@ -462,7 +433,7 @@ export function buildToolsMd(args: {
 How ${args.identityName} should think about reaching for tools.
 
 > **IMPORTANT:** Tool names that begin with a service prefix (e.g.
-> \`${args.googleMcpServerName ?? "google-<your-id>"}__*\`${args.cpanelMcpServerName ? `, \`${args.cpanelMcpServerName}__*\`` : ""}) are STRUCTURED tools${
+> \`${args.googleMcpServerName ?? "google-<your-id>"}__*\`) are STRUCTURED tools${
     args.toolSearch
       ? `. They are not listed among your tools: find one with
 > \`tool_search({ query: "<what you need, in English>" })\`, check its exact
@@ -491,8 +462,6 @@ when you need to do work for a specific service, you **spawn a focused
 subagent** with \`sessions_spawn\`:
 
 - **Email / Calendar / Drive / Docs / Sheets / Contacts** → \`sessions_spawn({ task: "<one-line description>", agentId: "${args.agentId}-google" })\`
-- **cPanel hosting** (files, DNS, MySQL, PHP, SSL, FTP, email accounts) → \`sessions_spawn({ task: "...", agentId: "${args.agentId}-cpanel" })\`
-- **Mailbox / CalDAV / CardDAV / IMAP / SMTP** → \`sessions_spawn({ task: "...", agentId: "${args.agentId}-caldav" })\`
 - **Jira / tickets / sprints / boards** → \`sessions_spawn({ task: "...", agentId: "${args.agentId}-jira" })\`
 
 Subagents are leaves — they run with focused tool schemas, do the work, and
@@ -525,18 +494,6 @@ are bundled tools, not service-specific.
       `- **GitHub repos, PRs, issues** → invoke the \`exec\` tool with a \`gh\` command. The CLI is already authenticated on this host.`,
     );
   }
-  if (args.cpanelMcpServerName && !subagents) {
-    const prefix = `${args.cpanelMcpServerName}__`;
-    if (catalog) {
-      sections.push(
-        `- **cPanel hosting actions** (files, email accounts, DNS, MySQL, FTP, PHP, SSL, backups) → start with \`${prefix}cpanel_help({ query? })\`, then \`${prefix}cpanel_describe({ tool })\`, then \`${prefix}cpanel_call({ tool, args })\`. Full tool roster is hidden from your tool list — discover via _help, invoke via _call.`,
-      );
-    } else {
-      sections.push(
-        `- **cPanel hosting actions** (files, email accounts, DNS records, MySQL/Postgres databases, FTP, PHP, SSL, backups) → call the \`${prefix}*\` tools directly. They're structured tools, not shell commands.`,
-      );
-    }
-  }
   if (!subagents && args.extraServiceSections?.length) {
     for (const s of args.extraServiceSections) sections.push(s);
   }
@@ -550,73 +507,24 @@ are bundled tools, not service-specific.
     `- Both \`path\`/\`old_string\`/\`new_string\` (for \`edit\`) and \`path\`/\`content\` (for \`write\`) are **required** — never call these tools with empty args.`,
   );
 
-  // ---- common multi-step patterns ---------------------------------
-  // The model frequently knows about each tool family in isolation
-  // but doesn't connect them — e.g. "read this from cpanel and copy
-  // it to my workspace" requires chaining a service-side read with
-  // the built-in `write`. Spell out the chains explicitly.
-  //
-  // In catalog mode the underlying tool is invoked via
-  //   <prefix>_call({ tool: "<name>", args: {...} })
-  // not by name directly. The cookbook chains adapt.
-  const renderCall = (
-    serverPrefix: string,
-    serviceTag: string,
-    toolName: string,
-    argsRender: string,
-  ) => {
-    if (catalog) {
-      return `\`${serverPrefix}${serviceTag}_call({ tool: "${toolName}", args: ${argsRender} })\``;
-    }
-    return `\`${serverPrefix}${toolName}(${argsRender})\``;
-  };
-  const cookbookChains: string[] = [];
-  if (args.cpanelMcpServerName) {
-    const cp = `${args.cpanelMcpServerName}__`;
-    cookbookChains.push(
-      `- **"copy a file FROM cPanel TO my workspace"** → ${renderCall(cp, "cpanel", "download_file", `{ path: "/public_html/foo.txt" }`)} — server-side stream straight into your workspace. Bytes never go through the model. Don't read_file → write; that wastes context and breaks on big files.`,
-      `- **"copy a file FROM my workspace TO cPanel"** → ${renderCall(cp, "cpanel", "upload_file_from_workspace", `{ source: "${workspacePath}foo.txt", path: "/public_html/foo.txt" }`)} — same pattern, server-side. Don't read → create_file.`,
-      `- **"download a whole cPanel directory"** → ${renderCall(cp, "cpanel", "download_directory", `{ path: "/public_html/demo" }`)} — recursive server-side copy.`,
-      `- **"find / search / look for X across cPanel files"** → ${renderCall(cp, "cpanel", "grep_files", `{ dir: "/public_html", pattern: "<regex>", glob: "*.php" }`)}. Returns matched lines + context. **This is the right tool when the user says "where", "find", "look for", "search". Reach for it BEFORE read_file.**`,
-      `- **"find pattern X in this one cPanel file"** → ${renderCall(cp, "cpanel", "grep_file", `{ path: "/public_html/index.php", pattern: "<regex>" }`)} returns matched lines + context. Cheaper than read_file when you only need the lines around a symbol.`,
-      `- **"inspect a cPanel file" (small, e.g. config)** → ${renderCall(cp, "cpanel", "read_file", `{ path }`)} — but note: read_file tiers by size. Files ≤32 KB inline; ≤256 KB return head+tail+size header (then call read_file_range or grep_file for the rest); >256 KB are refused — use download_file and read locally instead.`,
-      `- **"read a slice / specific lines of a large cPanel file"** → ${renderCall(cp, "cpanel", "read_file_range", `{ path, offset, length }`)} for byte ranges, or ${renderCall(cp, "cpanel", "grep_file", `{ path, pattern }`)} for pattern-anchored slices.`,
-      `- **"author or replace a small file on cPanel"** → ${renderCall(cp, "cpanel", "create_file", "{...}")} / ${renderCall(cp, "cpanel", "edit_file", "{...}")} for inline content. For pure copies, prefer the upload/download pair above.`,
-    );
-  }
-  if (args.googleMcpServerName) {
-    const g = `${args.googleMcpServerName}__`;
-    cookbookChains.push(
-      `- **"save this Drive file to my workspace"** → \`${g}drive_download({ file_id, out_path: "${workspacePath}filename" })\` writes directly to your workspace; no chain needed.`,
-      `- **"upload this workspace file to my Drive"** → \`${g}drive_upload({ local_path: "${workspacePath}foo.txt", parent_folder_id?: ... })\` reads from your workspace; no chain needed.`,
-      `- **"email this workspace file as an attachment"** → 1. \`read({ path: "${workspacePath}foo.txt" })\` to get the bytes. 2. \`${g}gmail_send({ to, subject, body, attachments: [{ filename: "foo.txt", content: <the content> }] })\`.`,
-    );
-  }
-  if (cookbookChains.length > 0) {
-    sections.push(`
-## Common multi-step patterns
-
-These are the chains people ask for most often. The agent MUST recognise them and call the tools in sequence — no manual copy-paste, no asking the human to do file moves between calls.
-
-${cookbookChains.join("\n")}
-
-The general rule: **service tools fetch/write external data; built-in tools (\`read\`/\`write\`/\`edit\`/\`exec\`) operate on your workspace at \`${workspacePath}\`**.
-
-**Reading large files efficiently — pattern over slurp.** Whether the file is on cPanel, in Drive, or in your workspace: when the question is "where" or "what does X look like in this file", reach for **grep / pattern search FIRST**, then read just the slice you need. Slurping a multi-MB file into context wastes tokens, triggers compaction, and often blows the budget mid-turn.
-- "where is the config X set?" → \`grep_file\` or \`grep_files\` first; only \`read_file_range\` around the hit if needed.
-- "show me the function that does Y" → \`grep_file\` with \`context_lines\` set, no read_file at all in many cases.
-- "is there any reference to Z in this codebase?" → \`grep_files\` with a glob filter; capped, fast, returns just the matches.
-- For very large files (>256 KB on cPanel, >50 k tokens anywhere): always download to workspace first, then operate locally with the bundled \`Grep\` and \`Read\` tools, which already do head/tail truncation + ranged reads.
-
-You always have a budget. Treat tool-result bytes as expensive — they sit in your context for the rest of the session unless compacted.`);
-  }
-
-  if (args.googleMcpServerName) {
+  if (args.googleMcpServerName && !subagents) {
     const p = `${args.googleMcpServerName}__`;
     const acctNote = args.googleEmail
       ? `These tools act on the Google account **${args.googleEmail}** — never another user's.`
       : `These tools act on ${args.identityName}'s connected Google account.`;
     sections.push(`
+## Common multi-step patterns
+
+These are the chains people ask for most often. The agent MUST recognise them and call the tools in sequence — no manual copy-paste, no asking the human to do file moves between calls.
+
+- **"save this Drive file to my workspace"** → \`${p}drive_download({ file_id, out_path: "${workspacePath}filename" })\` writes directly to your workspace; no chain needed.
+- **"upload this workspace file to my Drive"** → \`${p}drive_upload({ local_path: "${workspacePath}foo.txt", parent_folder_id?: ... })\` reads from your workspace; no chain needed.
+- **"email this workspace file as an attachment"** → 1. \`read({ path: "${workspacePath}foo.txt" })\` to get the bytes. 2. \`${p}gmail_send({ to, subject, body, attachments: [{ filename: "foo.txt", content: <the content> }] })\`.
+
+The general rule: **service tools fetch/write external data; built-in tools (\`read\`/\`write\`/\`edit\`/\`exec\`) operate on your workspace at \`${workspacePath}\`**.
+
+**Reading large files efficiently:** Download large Drive files to your workspace first. Use \`grep\` via \`exec\` to find matches in text files, then \`read\` only the relevant lines.
+
 ## Google cookbook — \`${p}*\` tool family
 
 ${acctNote} Real structured tools. Call them by name with the listed args.
@@ -666,46 +574,6 @@ the per-user MCP isolation).
 - \`gh repo list <owner>\`
 - \`gh issue list --repo owner/repo --state open\`
 - \`gh pr view <number> --repo owner/repo\`
-`);
-  }
-
-  if (args.cpanelMcpServerName) {
-    const p = `${args.cpanelMcpServerName}__`;
-    const acctNote = args.cpanelUsername
-      ? `These tools act on the cPanel account **${args.cpanelUsername}** — ${args.identityName}'s own hosting slice on flatclaw.org.`
-      : `These tools act on ${args.identityName}'s own cPanel slice.`;
-    sections.push(`
-## cPanel cookbook — \`${p}*\` tool family
-
-${acctNote} Real structured tools. Call them by name with the listed args.
-
-**Files on the website** (paths relative to the cPanel home dir; \`public_html\` is the doc root):
-- \`${p}list_files\` { dir: "/public_html" }
-- \`${p}read_file\` { path: "/public_html/index.html" }
-- \`${p}edit_file\` { path, content }
-- \`${p}create_file\` { path, content }
-- \`${p}upload_file\` { local_path, remote_dir } — multipart upload of a workspace file
-- \`${p}mkdir\` { parent_dir, name }
-- \`${p}move_path\` / \`copy_path\` / \`chmod_path\` / \`delete_file\`
-- \`${p}search_files\` { dir, pattern: "*.html" }
-
-**Email**:
-- \`${p}list_email_accounts\`
-- \`${p}create_email_account\` { email, password, quota }
-- \`${p}list_email_forwarders\` / \`create_email_forwarder\` / \`delete_email_forwarder\`
-- \`${p}list_autoresponders\` / \`create_autoresponder\`
-
-**DNS** (zone records for a domain):
-- \`${p}get_dns_records\` { domain }
-- \`${p}add_dns_record\` / \`edit_dns_record\` / \`delete_dns_record\`
-
-**Databases**:
-- \`${p}list_mysql_databases\` / \`list_mysql_users\`
-- \`${p}create_mysql_database\` / \`create_mysql_user\` / \`set_mysql_privileges\`
-
-**SSL / domains / PHP / cron / FTP / WordPress / version control**: similar shape — list / get / create / delete tools per module. Look for the matching \`${p}*\` name.
-
-**When to reach for these vs \`exec\`:** hosting plumbing → \`${p}*\`. Local workspace shell work → \`exec\`. These tools touch the live hosting account; treat as production.
 `);
   }
 

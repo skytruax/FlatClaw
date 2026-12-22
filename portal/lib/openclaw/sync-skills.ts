@@ -12,8 +12,6 @@ import { buildSoul } from "./agent-mapper";
 import { db, schema } from "@/lib/db/client";
 import { eq } from "drizzle-orm";
 import { readServiceOauthStatus } from "@/lib/credentials/oauth";
-import { readCpanelStatus } from "@/lib/credentials/cpanel";
-import { cpanelServerNameForAgent } from "./cpanel-mcp";
 import { managedServerName } from "./agent-tool-policy";
 import { listManagedMcpServices } from "./managed-mcp";
 import "./services"; // populate the managed-MCP registry (plugin side effects)
@@ -25,10 +23,7 @@ import "./services"; // populate the managed-MCP registry (plugin side effects)
  *
  *   - the tenant skill allowlist (read live from openclaw config — set by
  *     `tenant-skills.ts` materialization)
- *   - the user's google OAuth status (drives whether the gog MCP tools
- *     are mentioned in the prompt)
- *   - the user's cpanel vault status (drives whether the cpanel MCP tools
- *     are mentioned in the prompt)
+ *   - the user's Google OAuth status and connected service prompt sections
  *
  * Idempotent. Doesn't write any openclaw config — only the workspace
  * files for this agent. The skill allowlist is owned by `tenant-skills.ts`
@@ -62,14 +57,6 @@ export async function syncSkillsForUser(
   // config (agents.list[i].skills if explicit, else agents.defaults.skills).
   // The tenant allowlist materializer keeps that in sync with our portal DB.
   const skillIds = await readEffectiveSkillAllowlist(agentId);
-
-  // Per-user cpanel MCP wiring: only mention the cpanel tool family in
-  // AGENTS.md when this user has creds in the vault.
-  const cpStatus = await readCpanelStatus(userId);
-  const cpanelMcpServerName = cpStatus.connected
-    ? cpanelServerNameForAgent(agentId)
-    : null;
-  const cpanelUsername = cpStatus.username;
 
   const client = await gatewayClientFor(agentId);
   const identityName = u.identityName ?? u.email;
@@ -117,8 +104,6 @@ export async function syncSkillsForUser(
     agentId,
     toolSearch,
     enabledSkillIds: skillIds,
-    cpanelMcpServerName,
-    cpanelUsername,
     googleMcpServerName,
     googleEmail,
     extraServiceSections: extraAgentsSections,
@@ -129,8 +114,6 @@ export async function syncSkillsForUser(
     agentId,
     toolSearch,
     enabledSkillIds: skillIds,
-    cpanelMcpServerName,
-    cpanelUsername,
     googleMcpServerName,
     googleEmail,
     extraServiceSections: extraToolsSections,

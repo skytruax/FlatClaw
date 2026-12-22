@@ -5,7 +5,7 @@ import { decrypt, encrypt } from "@/lib/crypto/aes-gcm";
 import { db, schema } from "@/lib/db/client";
 import {
   APPROVE_ACTION, DENY_ACTION, PENDING_STATUS, executeApprovedRequest,
-  makeConfirmationRef, roleAgents, routeFor,
+  listApprovals, makeConfirmationRef, roleAgents, routeFor,
   type ApprovalDecision, type PendingApproval, type ResolvedApproval,
 } from "@/lib/openclaw/approvals";
 import { audit, gatewayOwner, scopedUser, type GatewayUser } from "./access";
@@ -96,6 +96,17 @@ export async function queueApproval(
 
 export function isManagedApprovalId(id: string) {
   return /^FC-[0-9A-F]{20}$/.test(id);
+}
+
+// Chat As can only inspect agent transcripts, never another user's managed requests.
+export async function approvalInbox(agentId: string, ownUserId?: string) {
+  const agent = await listApprovals(agentId);
+  const managed = ownUserId ? listManagedApprovals(ownUserId) : null;
+  return {
+    pending: agent.pending.concat(managed?.pending ?? []).sort((a, b) => b.composedAt - a.composedAt),
+    resolved: agent.resolved.concat(managed?.resolved ?? []).sort((a, b) => b.decidedAt - a.decidedAt),
+    incomplete: agent.incomplete || !!managed?.incomplete,
+  };
 }
 
 function viewer(userId: string) {

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import "@/lib/openclaw/services";
 import { getManagedMcpService } from "@/lib/openclaw/managed-mcp";
-import { browserAppStatus, browserAuth, browserBinding, browserCallback, googleConsentRevision, oauthHeaders, startPkce } from "@/lib/credentials/oauth-browser";
+import { browserAppStatus, browserAuth, browserBinding, browserCallback, consentRevision, oauthHeaders, startPkce } from "@/lib/credentials/oauth-browser";
 import { canConnect, serviceActor } from "@/lib/credentials/service-access";
 import { json } from "@/lib/flatcode/admin";
 import { signOAuthState } from "@/lib/oauth/state";
@@ -36,8 +36,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ userId: 
     ...oauth.authorizationParams, response_type: "code", client_id: app.clientId,
     redirect_uri: redirectUri, scope: oauth.scopes.join(" "), state,
   }).toString();
-  const verifier = startPkce(url);
-  const revision = service === "google" ? googleConsentRevision(userId) : undefined;
+  // Atlassian 3LO uses confidential client authentication without PKCE.
+  // Its random cookie verifier still binds the initiating browser and revision.
+  const verifier = startPkce(service === "jira" ? null : url);
+  const revision = consentRevision(userId, service);
   const response = NextResponse.redirect(url, { status: 302, headers: oauthHeaders });
   response.cookies.set({ ...cookie, value: browserBinding(state, !actor.isAdmin, verifier, revision), maxAge: 600 });
   return response;

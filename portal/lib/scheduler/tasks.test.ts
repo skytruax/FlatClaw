@@ -121,6 +121,8 @@ test("Portal requires a current user, same-origin writes and live admin delegati
   await request(device, "GET", "?targetUserId=one", undefined, 400);
   await request(device, "POST", "/first/run", { targetUserId: "one" }, 400);
   await request(device, "GET", "", undefined, 403, { "x-flatclaw-workspace": "unassigned" });
+  await request(device, "GET", "", undefined, 400, { "x-flatclaw-workspace": "personal" });
+  await request(device, "POST", "/first/run", {}, 400, { "x-flatclaw-workspace": "personal" });
   assert.equal(calls.length, 0);
   assert.deepEqual((await request(device, "GET")).tasks, []);
   assert.equal((await status.GET()).status, 200);

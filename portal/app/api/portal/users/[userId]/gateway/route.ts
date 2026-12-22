@@ -4,7 +4,7 @@ import { db, schema } from "@/lib/db/client";
 import { accessFor, createKey, deviceRows, policy, revokeKey, saveAccess } from "@/lib/flatcode/access";
 import { admin, json } from "@/lib/flatcode/admin";
 import { catalog, spaces } from "@/lib/flatcode/catalog";
-import { connectedServices, serviceChoices } from "@/lib/flatcode/connections";
+import { serviceChoices } from "@/lib/flatcode/connections";
 import { modelRoutes, userModelChoices, validReasoning } from "@/lib/flatcode/model-policy";
 import { weeklyUsage } from "@/lib/flatcode/usage";
 
@@ -72,7 +72,7 @@ async function handle(req: Request, { params }: Context) {
       }
       if (!validReasoning(routes, data.reasoning)) return unsupported();
     }
-    const services = data.enabled && user.agentId && data.services.length ? await connectedServices(userId) : [];
+    const services = data.enabled && user.agentId && data.services.length ? (await serviceChoices(userId, true)).services : [];
     if (data.enabled && data.services.some((id) => !services.some((s) => s.id === id))) {
       return json({ error: "Connect the service for this user and enable it in the Portal first." }, 409);
     }

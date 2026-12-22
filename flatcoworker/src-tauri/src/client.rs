@@ -215,6 +215,9 @@ pub struct FileConsent {
     pub local_write: bool,
     pub shared_read: bool,
     pub shared_create: bool,
+    pub execution: bool,
+    #[serde(skip)]
+    pub commands: HashSet<[u8; 32]>,
 }
 
 pub struct Client {
@@ -285,7 +288,8 @@ impl Client {
             "connection":Uuid::new_v4().to_string(),
             "provider": provider, "address": address, "remembered": false, "direct": !managed,
             "company": company, "user": if managed { "You" } else { "Personal chat" },
-            "model": model, "models": models, "services": [], "notice": ""
+            "model": model, "models": models, "services": [], "notice": "",
+            "projectTools": !managed && crate::turn::runtime::available()
         });
         let http = reqwest::Client::builder()
             .redirect(redirect::Policy::none())
@@ -435,23 +439,22 @@ impl Client {
         self.refresh_for(self.space.clone().as_deref()).await
     }
 
-    // Switching is transactional. Never send the previous project's validator,
-    // or commit the new route before its policy has been checked.
-    pub async fn refresh_for(&mut self, space: Option<&str>) -> Result<bool, String> {
-        if space.is_some_and(|id| {
-            (!valid_id(id) && !local_project(id)) || (id.starts_with("crate-") && !flatcrate(id))
-        }) {
-            return Err(BAD_REPLY.into());
-        }
-        let scope = space.filter(|id| flatcrate(id));
-        let same = space == self.space();
+    pub fn portal_account(&self) -> Option<&str> {
+        self.account.as_deref()
+    }
+
+    async fn session_data(
+        &self,
+        scope: Option<&str>,
+        validator: Option<&HeaderValue>,
+    ) -> Result<Option<(Value, Option<HeaderValue>)>, String> {
         let response = self
             .send(Method::GET, "/session", 15, |mut req| {
                 req = req.header("x-flatclaw-essentials", "1");
                 if let Some(id) = scope {
                     req = req.header(WORKSPACE, id);
                 }
-                if let Some(tag) = self.etag.as_ref().filter(|_| same) {
+                if let Some(tag) = validator {
                     req = req.header(IF_NONE_MATCH, tag.clone());
                 }
                 req
@@ -459,10 +462,10 @@ impl Client {
             .await?;
         let tag = response.headers().get(ETAG).cloned();
         if response.status() == 304 {
-            if !same || self.etag.is_none() || (tag.is_some() && tag != self.etag) {
+            if validator.is_none() || (tag.is_some() && tag.as_ref() != validator) {
                 return Err(BAD_REPLY.into());
             }
-            return Ok(false);
+            return Ok(None);
         }
         if let Some(value) = &tag {
             let value = value.to_str().map_err(|_| BAD_REPLY)?;
@@ -490,6 +493,75 @@ impl Client {
         {
             return Err(BAD_REPLY.into());
         }
+        Ok(Some((data, tag)))
+    }
+
+    fn service_projection(&self, data: &Value) -> Result<(Vec<String>, Value), String> {
+        let mut ids = Vec::new();
+        let mut modes = json!({});
+        if let Some(entries) = data["config"]["mcp"].as_object() {
+            for (id, service) in entries {
+                if valid_id(id)
+                    && !id.contains(self.key())
+                    && service["type"] == "remote"
+                    && service["enabled"] == true
+                    && service["url"] == format!("${{FLATCODE}}/mcp/{id}")
+                    && (service.get("oauth").is_none() || service["oauth"] == false)
+                    && ["command", "environment", "env", "headers", "args"]
+                        .iter()
+                        .all(|field| service.get(*field).is_none())
+                {
+                    ids.push(id.clone());
+                    if ids.len() > ASSIGNMENT_LIMIT {
+                        return Err(BAD_REPLY.into());
+                    }
+                    let mode = &data["connectionAccess"][id];
+                    if id != "essentials" && (mode == "read" || mode == "write") {
+                        modes[id] = mode.clone();
+                    }
+                }
+            }
+        }
+        ids.sort_unstable();
+        Ok((ids, modes))
+    }
+
+    // A preview is never a policy switch. Do not reuse a validator, install
+    // routes, or let a denied preview invalidate the active project's policy.
+    pub async fn team_connections(&self, id: &str) -> Result<Value, String> {
+        if !self.managed() || self.account.is_none() || !flatcrate(id) {
+            return Err("Choose an assigned FlatCrate to check its connections.".into());
+        }
+        let (data, _) = match self.session_data(Some(id), None).await {
+            Err(e) if e == "policy" => {
+                return Err("Team access changed. Refresh your projects.".into())
+            }
+            result => result?.ok_or(BAD_REPLY)?,
+        };
+        if !data["config"]["mcp"].is_object() {
+            return Err(BAD_REPLY.into());
+        }
+        let (mut services, modes) = self.service_projection(&data)?;
+        services.retain(|id| id != "essentials");
+        Ok(json!({"services":services, "connectionAccess":modes}))
+    }
+
+    // Switching is transactional. Never send the previous project's validator,
+    // or commit the new route before its policy has been checked.
+    pub async fn refresh_for(&mut self, space: Option<&str>) -> Result<bool, String> {
+        if space.is_some_and(|id| {
+            (!valid_id(id) && !local_project(id)) || (id.starts_with("crate-") && !flatcrate(id))
+        }) {
+            return Err(BAD_REPLY.into());
+        }
+        let scope = space.filter(|id| flatcrate(id));
+        let same = space == self.space();
+        let validator = self.etag.as_ref().filter(|_| same);
+        let Some((data, tag)) = self.session_data(scope, validator).await? else {
+            return Ok(false);
+        };
+        let account = data["user"]["id"].as_str();
+        let reports_scope = data.get("workspaceId").is_some();
         let config = &data["config"];
         let unavailable =
             "No assigned model is available. Ask your administrator to check your FlatClaw access.";
@@ -527,26 +599,7 @@ impl Client {
             .and_then(|s| s.strip_prefix("flatclaw/"))
             .filter(|id| models.iter().any(|m| m.id == *id))
             .unwrap_or_default();
-        let mut services = BTreeMap::new();
-        if let Some(entries) = config["mcp"].as_object() {
-            for (id, service) in entries {
-                if valid_id(id)
-                    && !id.contains(self.key())
-                    && service["type"] == "remote"
-                    && service["enabled"] == true
-                    && service["url"] == format!("${{FLATCODE}}/mcp/{id}")
-                    && (service.get("oauth").is_none() || service["oauth"] == false)
-                    && ["command", "environment", "env", "headers", "args"]
-                        .iter()
-                        .all(|field| service.get(*field).is_none())
-                {
-                    services.insert(id.clone(), Mutex::new(MCP_VERSION));
-                    if services.len() > ASSIGNMENT_LIMIT {
-                        return Err(BAD_REPLY.into());
-                    }
-                }
-            }
-        }
+        let (ids, modes) = self.service_projection(&data)?;
         // Commit the ETag together with the validated projection. Ignore plugins, URLs and provider options.
         let previous = self.view.clone();
         let same_identity =
@@ -555,20 +608,26 @@ impl Client {
         self.reports_scope = reports_scope;
         self.space = space.map(str::to_owned);
         self.view["space"] = json!(space);
+        // Never interpret an unknown or stricter Gateway policy as an allowance.
+        self.view["projectTools"] = json!(
+            space.is_some_and(local_project)
+                && crate::turn::runtime::available()
+                && config["permission"]["bash"]
+                    == json!({
+                        "*":"ask", "git status":"allow", "git diff":"allow", "sudo *":"deny"
+                    })
+        );
         self.view["user"] = json!(self.label(&data["user"]["name"], "You"));
         self.view["company"] = json!(self.label(&data["server"]["name"], "FlatClaw"));
         self.view["notice"] = json!(self.label(&data["notice"], ""));
         self.view["model"] = json!(selected);
         self.view["models"] = json!(models);
-        self.view["services"] = json!(services.keys().collect::<Vec<_>>());
-        let mut modes = json!({});
-        for id in services.keys() {
-            let mode = &data["connectionAccess"][id];
-            if id != "essentials" && (mode == "read" || mode == "write") {
-                modes[id] = mode.clone();
-            }
-        }
+        self.view["services"] = json!(ids);
         self.view["connectionAccess"] = modes;
+        let services: BTreeMap<_, _> = ids
+            .into_iter()
+            .map(|id| (id, Mutex::new(MCP_VERSION)))
+            .collect();
         let builtins = [
             "create_pdf",
             "run_python",
@@ -951,10 +1010,13 @@ impl Client {
         configure: impl FnOnce(RequestBuilder) -> RequestBuilder,
     ) -> Result<Response, String> {
         let direct_route = matches!(route, "/models" | "/chat/completions");
+        let account_route = route == "/approvals" || route.starts_with("/scheduled-tasks");
+        let account_list =
+            method == Method::GET && matches!(route, "/approvals" | "/scheduled-tasks");
         if self.managed() == direct_route
             || (self.managed()
                 && !matches!(route, "/session" | "/workspaces")
-                && !route.starts_with("/scheduled-tasks")
+                && !account_route
                 && self.space.is_none())
         {
             return Err("A connected FlatClaw session is required.".into());
@@ -1008,6 +1070,9 @@ impl Client {
             if self.managed() && matches!(status, 401 | 426) {
                 return Err("revoked".into());
             }
+            if self.managed() && account_list && status == 404 {
+                return Err("member_page".into());
+            }
             if !self.managed() && matches!(status, 401 | 403) {
                 return Err("provider_key".into());
             }
@@ -1022,12 +1087,22 @@ impl Client {
                     .max(1);
                 let error = match read_body(response, 64 * 1024).await {
                     Ok(raw) => serde_json::from_slice::<Value>(&raw).unwrap_or(Value::Null),
+                    Err(_) if status == 403 && account_route => {
+                        return Err("Your agent could not authorize this request.".into())
+                    }
                     Err(_) if status == 403 => return Err("policy".into()),
                     Err(err) => return Err(err),
                 };
                 let code = &error["error"]["code"];
                 if code == "flatcode_off" {
                     return Err("revoked".into());
+                }
+                if status == 403 && account_route {
+                    return Err(if code == "no_agent" {
+                        "Your account needs an assigned agent. Ask your administrator."
+                    } else {
+                        "Your account does not have access to this agent action. Refresh your connection."
+                    }.into());
                 }
                 if status == 403 {
                     return Err("policy".into());
@@ -1751,6 +1826,52 @@ mod tests {
         assert!(requests[0].starts_with("get /api/flatcode/v1/scheduled-tasks "));
         assert!(requests[0].contains("x-flatcode-device:"));
         assert!(!requests[0].contains(WORKSPACE));
+    }
+
+    #[tokio::test]
+    async fn preview_checks_team_and_account_without_installing_a_policy() {
+        const ID: &str = "crate-0123456789abcdef0123456789abcdef";
+        const TEAM: &str = r#"{"workspaceId":"crate-0123456789abcdef0123456789abcdef",
+            "user":{"id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+            "instructions":"not for the renderer", "config":{"mcp":{
+                "fireflies":{"type":"remote","enabled":true,"url":"${FLATCODE}/mcp/fireflies"},
+                "figma":{"type":"remote","enabled":true,"url":"${FLATCODE}/mcp/figma","headers":{}},
+                "essentials":{"type":"remote","enabled":true,"url":"${FLATCODE}/mcp/essentials"}
+            }},"connectionAccess":{"fireflies":"read","figma":"write","unknown":"write"}}"#;
+        let (address, server) = server(vec![
+            (200, "ETag: \"team\"\r\n", TEAM),
+            (403, "", "{}"),
+            (304, "", ""),
+            (200, "", TEAM),
+            (200, "", TEAM),
+        ]);
+        let mut client = Client::new(&gateway(&address)).unwrap();
+        assert!(client.team_connections(ID).await.is_err());
+        client.account = Some("0123456789abcdef".repeat(4));
+        client.space = Some("personal".into());
+        client.etag = Some(HeaderValue::from_static("\"personal\""));
+        let before = client.policy_id;
+        assert!(client.team_connections("personal").await.is_err());
+        assert_eq!(
+            client.team_connections(ID).await.unwrap(),
+            json!({"services":["fireflies"],"connectionAccess":{"fireflies":"read"}})
+        );
+        let denied = client.team_connections(ID).await.unwrap_err();
+        assert!(denied.contains("Team access changed"));
+        assert!(client.team_connections(ID).await.is_err());
+        let other = "crate-1123456789abcdef0123456789abcdef";
+        assert!(client.team_connections(other).await.is_err());
+        assert_eq!(client.space(), Some("personal"));
+        assert_eq!(client.etag.as_ref().unwrap(), "\"personal\"");
+        assert_eq!(client.policy_id, before);
+        assert!(client.services.is_empty());
+        assert!(client.instructions.is_empty());
+        client.account = Some("f".repeat(64));
+        assert_eq!(client.team_connections(ID).await.unwrap_err(), "revoked");
+        let requests = server.join().unwrap();
+        assert!(requests
+            .iter()
+            .all(|r| r.contains(WORKSPACE) && !r.contains("if-none-match")));
     }
 
     #[tokio::test]

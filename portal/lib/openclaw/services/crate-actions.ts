@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { CallToolResultSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { z } from "zod";
 import { PENDING_STATUS } from "../approvals";
+import { getManagedMcpService } from "../managed-mcp";
 import { serviceModeFor } from "@/lib/flatcode/crates";
 import { figmaTools } from "./figma-tools";
-import { canvasArgs, canvasCall, canvasTools } from "./figma-canvas";
 import { hosted } from "./hosted-tools";
 
 const sealedAction = z.strictObject({
@@ -17,18 +18,27 @@ function definition(tool: Tool) {
   return createHash("sha256").update(JSON.stringify([tool.name, tool.description, tool.inputSchema])).digest("hex");
 }
 
+function bundledWrite(service: string, name: string) {
+  const bundle = getManagedMcpService(service)?.bundle;
+  return bundle?.id === service && bundle.writes?.includes(name) && !bundle.tools.includes(name);
+}
+
 function validate(service: string, tool: Tool, args: Record<string, unknown>) {
-  if (service === "figma_canvas" && canvasTools.some(t => t.write && t.tool.name === tool.name)) {
-    return canvasArgs(tool.name, args);
-  }
   if (service === "figma") {
     const operation = figmaTools.find(t => t.write && t.tool.name === tool.name);
     if (operation) return operation.validate(args);
   }
-  if (hosted(service)?.write.includes(tool.name)) {
+  const bundled = bundledWrite(service, tool.name);
+  if (bundled || hosted(service)?.write.includes(tool.name)) {
     const { properties, required } = tool.inputSchema;
     if (!properties || Object.keys(args).some(k => !Object.hasOwn(properties, k)) ||
         required?.some(k => !Object.hasOwn(args, k))) throw new Error("Invalid tool arguments");
+    if (bundled) {
+      // Compile the pinned bridge's sanitized schema afresh, never an HTTP
+      // provider's schema or a cached validator for a previous definition.
+      const check = new AjvJsonSchemaValidator().getValidator(tool.inputSchema);
+      if (!check(args).valid) throw new Error("Invalid tool arguments");
+    }
     return args;
   }
   throw new Error("Unsupported FlatCrate action");
@@ -52,22 +62,20 @@ export function proposeCrateWrite(service: string, tool: Tool, args: Record<stri
 // Only the claimed FlatCode queue calls this, after fresh policy and discovery.
 export async function executeCrateWrite(
   userId: string, crateId: string, service: string, tool: Tool, request: unknown,
-  binding: string, client: Client, updatedAt: number | null | undefined, current: () => boolean,
+  binding: string, client: Client, current: () => boolean,
 ) {
   const action = sealedAction.parse(request);
   if (!binding || action.binding !== binding || action.tool !== tool.name || action.definition !== definition(tool)) return false;
   const args = sealedAction.shape.arguments.parse(validate(service, tool, action.arguments));
   const canDispatch = () => current() && serviceModeFor(userId, crateId, service) === "write";
   if (!canDispatch()) return false;
-  if (service === "figma_canvas" && updatedAt) {
-    await canvasCall(userId, crateId, tool.name, args, updatedAt);
-  } else if (service === "figma") {
+  if (service === "figma") {
     const { figmaCredential } = await import("./crate-adapters");
     const credential = await figmaCredential(userId);
     const operation = figmaTools.find(t => t.write && t.tool.name === tool.name);
     if (!operation || !canDispatch()) return false;
     await operation.call(credential.token, args, credential.oauth);
-  } else if (hosted(service)?.write.includes(tool.name)) {
+  } else if (bundledWrite(service, tool.name) || hosted(service)?.write.includes(tool.name)) {
     const result = await client.request({ method: "tools/call", params: { name: tool.name, arguments: args } },
       CallToolResultSchema, { timeout: 30_000 });
     if (result.isError || result.structuredContent?.status === PENDING_STATUS) return false;

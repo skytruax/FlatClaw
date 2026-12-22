@@ -8,7 +8,9 @@ rm -rf /work/* && mkdir -p /work/user/User /work/extensions && cp -r /tests/samp
 mkdir -p ~/.kilo ~/.config/Code/User/globalStorage/kilocode.kilo-code/settings
 echo '{"mcp":{"of-kilo":{"type":"remote","url":"http://127.0.0.1:4200/mcp/kilo","enabled":true}}}' > ~/.kilo/kilo.json
 echo '{"mcpServers":{"of-old-kilo":{"command":"true","args":[]}}}' > ~/.config/Code/User/globalStorage/kilocode.kilo-code/settings/mcp_settings.json
-cd /work/project && git init -q -b main && git -c user.email=t@example.invalid -c user.name=T add -A && git -c user.email=t@example.invalid -c user.name=T commit -qm "Sample"
+if [ "${SCENARIO:-}" != marketplace ]; then
+  cd /work/project && git init -q -b main && git -c user.email=t@example.invalid -c user.name=T add -A && git -c user.email=t@example.invalid -c user.name=T commit -qm "Sample"
+fi
 for p in "$@"; do /opt/code/bin/code --no-sandbox --user-data-dir /work/user --extensions-dir /work/extensions --install-extension "$p" 2>&1 | grep -iE "success|fail|error" || { echo "could not install $p"; exit 1; }; done
 if [ "${PACKAGED:-}" != 1 ]; then
   for d in /work/extensions/flatclaw.flatcode-*/flatcode; do [ -d "$d" ] && cp /panel/* "$d"/; done

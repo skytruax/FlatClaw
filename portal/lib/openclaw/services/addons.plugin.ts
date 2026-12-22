@@ -1,0 +1,54 @@
+import { z } from "zod";
+import { deleteServiceCredential, readServiceStatus, setServiceCredential } from "@/lib/credentials/service-vault";
+import { personalServices } from "@/lib/flatcode/addon-access";
+import { cratesFor } from "@/lib/flatcode/crates";
+import { isServiceEnabled, isServiceHidden, registerManagedMcpService } from "../managed-mcp";
+import { bundledServers, type BundledServer } from "./addon-inventory";
+
+async function verify({ probe, id }: BundledServer, token: string) {
+  if (!probe) return; // No free verification endpoint. Label as unverified in the Portal.
+  const headers = new Headers({ Accept: "application/json" });
+  for (const [key, value] of Object.entries(probe.headers)) headers.set(key, value.replace("{token}", () => token));
+  if (probe.body) headers.set("Content-Type", "application/json");
+  const response = await fetch(probe.url, {
+    method: probe.body ? "POST" : "GET", headers, body: JSON.stringify(probe.body),
+    cache: "no-store", redirect: "error", credentials: "omit", signal: AbortSignal.timeout(12_000),
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error("Provider rejected credential");
+  }
+  if (id === "linear" || id === "monday" || id === "cloudflare") {
+    const body = await response.json();
+    if (body.errors?.length || (id === "cloudflare" ? body.result?.status !== "active" : !body.data)) throw new Error("Invalid credential");
+  } else await response.body?.cancel();
+}
+
+for (const bundle of bundledServers) {
+  const { id: service, name: label, description, help, tools, writes, accountless } = bundle;
+  registerManagedMcpService({
+    service, label, description, bundle, crateOnly: true, prefix: `${service}-`, capabilityScope: `${service}.token`,
+    toolGroups: [
+      { id: "read", label, description, tools },
+      ...(writes?.length ? [{ id: "write", label: "Changes", description: "Each action requires Portal approval.", tools: writes }] : []),
+    ],
+    auth: { kind: "form", fields: accountless ? [] : [{ name: "token", label: `${label} access token or API key`, type: "secret", help }] },
+    async readStatus(userId) {
+      if (accountless) return { connected: true, meta: { auth: "none", verified: null } };
+      const status = await readServiceStatus(userId, service, true);
+      return { connected: status.connected, updatedAt: status.updatedAt?.getTime(), lastUsedAt: status.lastUsedAt?.getTime(),
+        meta: { auth: "form", verified: status.data?.verified === true } };
+    },
+    async setCredential(userId, payload) {
+      if (accountless) throw new Error("No credential required");
+      const secret = z.string().trim().regex(/^[\x21-\x7e]{8,8192}$/).parse(payload.token);
+      await verify(bundle, secret);
+      if (!await isServiceEnabled(service) || await isServiceHidden(service) ||
+          (!personalServices(userId).has(service) && !cratesFor(userId).some(c => c.services.some(s => s.id === service)))) {
+        throw new Error("Service not assigned");
+      }
+      await setServiceCredential(userId, service, { secret, data: { verified: !!bundle.probe } });
+    },
+    deleteCredential: userId => deleteServiceCredential(userId, service),
+  });
+}

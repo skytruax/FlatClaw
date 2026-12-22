@@ -23,14 +23,15 @@ const panel = "min-w-0 scroll-mt-24 rounded-2xl bg-white p-5 shadow-sm ring-1 ri
 export default function DownloadsPage() {
   return (
     <div className="mx-auto max-w-6xl px-5 py-8 md:py-10">
-      <p className="text-xs font-semibold uppercase tracking-widest text-sky-800">FlatClaw {SITE_VERSION} · {SITE_RELEASE_DATE}</p>
+      <p className="text-xs font-semibold uppercase tracking-widest text-sky-800">FlatClaw source release {SITE_VERSION} · {SITE_RELEASE_DATE}</p>
       <h1 className="mt-3 text-4xl font-bold tracking-tight md:text-5xl">Downloads and source</h1>
+      <p className="mt-3 max-w-3xl leading-relaxed text-slate-600">The FlatClaw source ZIP includes <Link className={textLink} href="/gateway/#services">39 public Marketplace integrations</Link>. This release does not replace the VSIX packages or include desktop installers.</p>
       <nav aria-label="Downloads" className="mt-5 flex flex-wrap gap-x-6 gap-y-3 text-sm">
         <a className={textLink} href="#flatcode">VS Code packages</a>
-        <a className={textLink} href="#flatcoworker">Desktop source ZIP</a>
+        <a className={textLink} href="#flatcoworker">FlatClaw source ZIP</a>
         <a className={textLink} href="#pycharm">PyCharm plugin</a>
         <a className={textLink} href="#gateway">Browser and Gateway</a>
-        <a className={textLink} href={`${GITHUB_URL}/releases/tag/${SITE_VERSION}`}>Release notes</a>
+        <a className={textLink} href={`${GITHUB_URL}/releases/tag/${SITE_VERSION}`}>FlatClaw {SITE_VERSION} release notes</a>
       </nav>
       <div className="mt-7 grid gap-6 md:grid-cols-2">
         <section id="flatcode" className={panel}>
@@ -70,6 +71,7 @@ export default function DownloadsPage() {
           <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm">
             <Link className={textLink} href="/gateway/#browser">Browser chat</Link>
             <Link className={textLink} href="/gateway/#setup">Device sign-in</Link>
+            <Link className={textLink} href="/gateway/#flatcrates">Member permissions</Link>
             <a className={textLink} href={`${GITHUB_URL}/blob/${SITE_VERSION}/portal/README.md#flatclaw-gateway`}>Administrator guide</a>
           </div>
         </section>

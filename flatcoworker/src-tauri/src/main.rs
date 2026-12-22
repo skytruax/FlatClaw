@@ -32,7 +32,7 @@ struct Host {
     listening: AtomicBool,
     session: Mutex<Workspace>,
     cancel: watch::Sender<()>,
-    decision: Mutex<Option<(String, oneshot::Sender<bool>)>>,
+    decision: Mutex<Option<(String, oneshot::Sender<Decision>)>>,
 }
 
 // Construct AppKit sheets and invoke the Windows shell on the owning UI thread.
@@ -60,8 +60,19 @@ fn notify(window: &WebviewWindow, data: Value) -> Result<(), String> {
         .map_err(|_| "Could not update the desktop window.".into())
 }
 
+#[derive(PartialEq)]
+enum Decision {
+    Deny,
+    Once,
+    Remember,
+}
+
 impl Host {
-    async fn approve(&self, window: &WebviewWindow, mut details: Value) -> Result<bool, String> {
+    async fn approve(&self, window: &WebviewWindow, details: Value) -> Result<bool, String> {
+        Ok(self.review(window, details).await? == Decision::Once)
+    }
+
+    async fn review(&self, window: &WebviewWindow, mut details: Value) -> Result<Decision, String> {
         let id = uuid::Uuid::new_v4().to_string();
         let (send, receive) = oneshot::channel();
         details["id"] = json!(id);
@@ -70,7 +81,7 @@ impl Host {
         let result = tokio::time::timeout(std::time::Duration::from_secs(180), receive).await;
         self.decision.lock().await.take();
         notify(window, json!({"reviewed":id}))?;
-        Ok(matches!(result, Ok(Ok(true))))
+        Ok(result.ok().and_then(Result::ok).unwrap_or(Decision::Deny))
     }
 }
 
@@ -114,8 +125,14 @@ async fn workspace(
                 .is_some_and(|(id, _)| args[0] == id.as_str())
             {
                 if let Some((_, tx)) = pending.take() {
-                    tx.send(args[1] == true)
-                        .map_err(|_| "This approval expired.")?;
+                    let choice = if args[1] == true {
+                        Decision::Once
+                    } else if args[1] == "remember" {
+                        Decision::Remember
+                    } else {
+                        Decision::Deny
+                    };
+                    tx.send(choice).map_err(|_| "This approval expired.")?;
                 }
             }
             return Ok(Value::Null);

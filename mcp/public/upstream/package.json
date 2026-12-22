@@ -1,0 +1,34 @@
+{
+  "name": "@flatclaw/upstream-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Permission-scoped stdio bridge to a fixed catalog of third-party MCP servers.",
+  "type": "module",
+  "main": "index.mjs",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node index.mjs",
+    "build": "node --check index.mjs && npm run preflight",
+    "preflight": "node --test inventory.test.mjs",
+    "test": "node --test *.test.mjs"
+  },
+  "dependencies": {
+    "@brave/brave-search-mcp-server": "2.2.0",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@notionhq/notion-mcp-server": "2.7.0",
+    "@perplexity-ai/mcp-server": "1.5.0",
+    "@supabase/mcp-server-supabase": "0.22.0",
+    "@todoist/mcp": "26.1.0",
+    "@upstash/context7-mcp": "4.9.15",
+    "@zereight/mcp-gitlab": "3.4.2",
+    "tavily-mcp": "0.2.22",
+    "zod": "4.6.7"
+  },
+  "overrides": {
+    "@perplexity-ai/mcp-server": { "zod": "$zod" },
+    "tavily-mcp": { "@modelcontextprotocol/sdk": "1.32.3" }
+  }
+}

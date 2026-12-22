@@ -20,13 +20,13 @@
 
 **FlatClaw is an open-source Private AI Platform.** Run the Portal, OpenClaw agents and inference in your own cloud account or on your own hardware. Give people access to models, tools and shared files from the browser, VS Code or a native desktop app. You choose which services can receive data, including whether to use hosted inference.
 
-## v0.4.13 release scope
+## v0.4.14 release scope
 
-**December 21, 2026.** Gateway members can use their assigned models, connections and FlatCrates in [browser chat](portal/README.md#browser-chat) without a device key. The browser and FlatCoworker can prepare a PDF, run a short Python calculation and manage the same [scheduled tasks](portal/README.md#scheduled-tasks). Tasks run on the member's OpenClaw agent, not on the computer that scheduled them.
+**December 22, 2026.** Search the [39 public integrations](mcp/public/README.md) by service or tool in **FlatCrates > Browse integrations**. Administrators assign read or read and write access to each team member independently of file uploads. Private tools stay separate. Connect a provider once in the Portal and use the assigned tools in [browser chat](portal/README.md#browser-chat), FlatCoworker or FlatCode.
 
 | Component | Get started |
 |---|---|
-| **Portal 0.4.13 and FlatClaw Gateway** | [Upgrade the control service](portal/README.md#upgrade-and-migration), check [member permissions](portal/README.md#flatcrate-permissions) and review [service setup](portal/README.md#service-setup) and [built-in tools](portal/README.md#built-in-tools). |
+| **Portal 0.4.14 and FlatClaw Gateway** | [Upgrade the control service](portal/README.md#upgrade-and-migration), check [member permissions](portal/README.md#flatcrate-permissions) and review [service setup](portal/README.md#service-setup) and [built-in tools](portal/README.md#built-in-tools). |
 | **FlatCoworker 0.3.5** | [Build the native desktop preview from source](flatcoworker/README.md#build-from-source). Unsigned installers remain private. |
 | **FlatCode for VS Code** | 7.9.6 preview on Linux x64, 7.9.5 on other listed platforms. See the [VS Code guide](flatcode/README.md). Check the [VSIX version and SHA-256](https://flatclaw.org/flatcode/#download) before installing. Use VS Code 1.105.1 or later. |
 
@@ -41,7 +41,7 @@ FlatClaw Gateway is the **Portal API for managed chat**, not a model, a separate
 3. **Choose Personal or a FlatCrate.** Check your permissions under **My FlatCrates**. Members share uploads, not chats or credentials. A team does not isolate local files or limit a connected account to records about that team. Use provider-side access controls too.
 4. **Check the starting model.** An administrator assigns models and stars one default per person. Switch among allowed models in the same project and chat. The next request may send earlier context, attachments and tool results to the new provider. To avoid carrying over the conversation, start a new chat and check project memory and attachments. There is no automatic provider failover.
 
-**Check what can run automatically.** In browser chat and FlatCoworker, selected service lookups and calculations can run without prompting by default. Results go to the model. Turn off automatic lookups to review them first. A local **Allow once** is not a [human approval](portal/README.md#human-approvals). Supported changes to Google Workspace, Atlassian Cloud, hosted Slack and Fireflies, Figma and Figma Canvas wait for a signed-in reviewer. Mailbox, cPanel and custom connectors can act directly. [Compare service permissions](mcp/public/README.md).
+**Check what can run automatically.** In browser chat and FlatCoworker, selected service lookups and calculations can run without prompting by default. Results go to the model. Turn off automatic lookups to review them first. A local **Allow once** is not a [human approval](portal/README.md#human-approvals). Supported changes through public integrations wait for a signed-in reviewer. Custom connectors can act directly. [Compare service permissions](mcp/public/README.md).
 
 **Keep local files separate from uploads.** Gateway browser chats last only in the tab. **Local files** persist in that browser profile, not in the server workspace. Attaching a file sends it to the model with the message. Uploading to a FlatCrate shares it with current and future members. **OpenClaw history** shows earlier agent conversations read-only for Gateway members.
 
@@ -128,7 +128,7 @@ The [control image](infra/control/README.md) bundles the Portal, OpenClaw **2026
 
 The Portal owns SQLite records for users, credentials, settings, managed access, usage, Gateway approvals and audit. The Linux control service stores this state and server workspace files on a persistent volume. OpenClaw owns its agent transcripts, scheduled jobs and per-agent memory. For private inference, SGLang can fetch the model at boot from the internal `weights-server` backed by a tenant-local volume.
 
-**Existing operators:** stop writes and back up the control volume and matching secrets before upgrading. There is no new SQLite migration after `0014` in v0.4.13. Earlier upgrades through `0014` preserve existing upload rights and team service grants. [Review Gateway members' browser access, schedules and default-on built-ins](portal/README.md#upgrade-and-migration) before restoring access.
+**Existing operators:** stop writes and back up the control volume and matching secrets before upgrading. Migration `0015` adds catalog selections and retires three services. [Review permissions, expanded reads and provider scopes](portal/README.md#upgrade-and-migration) before restoring access.
 
 ---
 
@@ -223,7 +223,7 @@ It is the SGLang base plus a single `entrypoint.sh` layer, built registry-to-reg
 | Path | What it is |
 |---|---|
 | [`portal/`](portal/README.md) | Portal, FlatClaw Gateway, FlatCrates, admin and member setup, approvals and migrations. |
-| [`mcp/public/`](mcp/public/README.md) | Public service packages, Figma Canvas plugin and the integration guide, including Portal adapters and hosted tools. |
+| [`mcp/public/`](mcp/public/README.md) | Public service packages, bundled upstream kits, Portal adapters and hosted tools. |
 | [`flatcode/`](flatcode/README.md) | VS Code extension, [architecture](flatcode/ARCHITECTURE.md), [API contract](flatcode/CONTRACT.md), build scripts and checks. |
 | [`flatcoworker/`](flatcoworker/README.md) | Native desktop client, projects, direct providers, managed workspaces and source build instructions. |
 | [`web/`](web/) | flatclaw.org informational site — Next.js static export. `web/data/builds.json` is the source of the [Build recipes](https://flatclaw.org/builds/) section; `web/scripts/price-watch.mjs` reads the Newegg prices it links, `web/scripts/build-sheets.mjs` renders the PDF build sheets. |
@@ -237,7 +237,7 @@ It is the SGLang base plus a single `entrypoint.sh` layer, built registry-to-reg
 
 ## Verification
 
-For v0.4.13, follow the [Portal checks](portal/README.md#local-development), [FlatCode instructions](flatcode/README.md#build-it-yourself) and [native desktop guide](flatcoworker/README.md). Use disposable accounts and synthetic files. Compare a reader and a writer in one FlatCrate. Check a refused upload, a declined read, a denied service change and key revocation. Confirm a local PDF is not a team upload and check a queued task's eventual result in **Run history**. A local fixture is not evidence of live provider or cross-platform support.
+For v0.4.14, follow the [Portal checks](portal/README.md#local-development), [FlatCode instructions](flatcode/README.md#build-it-yourself) and [native desktop guide](flatcoworker/README.md). Use disposable accounts and synthetic files. Compare a reader and a writer in one FlatCrate. Check a refused upload, a declined read, a denied service change and key revocation. Confirm a local PDF is not a team upload and check a queued task's eventual result in **Run history**. A local fixture is not evidence of live provider or cross-platform support.
 
 ### Historical checks
 
@@ -254,7 +254,7 @@ These notes describe the indicated versions only, not the current release.
 - Inference image build pipeline: GitHub Actions republishes `:latest` on every change to `Dockerfile` or `entrypoint.sh`
 - License + data-locality smoke: image manifest + LICENSE files match what the README claims
 - MCP service round-trip: Google / Jira tool call through the Portal with per-user credentials
-- Mailbox and cPanel servers: each builds from a clean install, starts, and lists its tools
+- Run `npm test` in `mcp/public/upstream` after `npm ci` to compare each pinned kit against its reviewed tools and exclusions.
 - Tenant provisioning: `infra/scripts/provision-tenant.sh` created a tenant from nothing (project, weights, control service, model server), and the model server booted from its own project's weights server
 - Developer lane: `infra/scripts/prod-up.sh` started a tenant's model server, reached it through the Northflank CLI's port forward with no public address, and registered it with a local gateway; `portal/scripts/real-model-check.ts` then passed through it, five turns with Tool Search off and five with it on; `prod-down.sh` unregistered it and paused the GPU
 - RBAC / tool access: a tool denied for a user in the admin Tool Access panel is written to the agent's native `tools.deny` and filtered from its roster — verified end-to-end on a live model turn (denied → the model has no such tool; re-enabled → it returns), and via `portal/scripts/verify-tool-access.ts`
@@ -313,7 +313,13 @@ These notes describe the indicated versions only, not the current release.
 - **Four model classes, and a build for each.** Small, mid, flagship and frontier, as the Managed Service Subscription has them. The builds page carries a machine to buy and a cloud node for each class, hardware prices with the date they were read, and estimates at the on-demand list prices of Azure and AWS read from the providers' own price lists.
 - **Amazon Ergo is the frontier model.** It replaces GLM-5.2. Its weights as released are 626 GB, so the frontier footprint is eight H200-class or B200-class GPUs.
 
-### v0.4.13 (this release)
+### v0.4.14 (this release)
+
+- **Browse integrations** covers 39 public services. Eight pinned kits expose 212 reads and 188 approval-required actions. Self-service and organization defaults remain read-only. Private tools never appear in the catalog.
+- **Atlassian Cloud** adds browser authorization alongside existing API tokens. The Portal checks account changes during sign-in and during approval.
+- **Desktop source** adds approval summaries and a shared private Portal sign-in. The published VSIX versions and their checksums have not changed.
+
+### v0.4.13
 
 - **Portal 0.4.13** brings FlatClaw Gateway to browser chat, with project-specific local files, service setup guidance, links to individual approvals and administrator controls for PDF creation, Python calculations, text counts and number summaries.
 - **FlatCoworker 0.3.5** is a desktop source preview with separate file permissions, queued follow-ups and a private Portal sign-in window for approvals. The desktop and Portal share OpenClaw task management and run history.
@@ -377,7 +383,7 @@ These notes describe the indicated versions only, not the current release.
 
 - **Rule books as files.** Limits, escalation rules and audit requirements written by the business in a file the agent reads, applied as code by any connector: inside the limits the agent acts, above them it composes the exact action and parks it. Proven this quarter on a customer-service agent that refunds inside limits, escalates with the customer's callback details, and writes every conversation back to the CRM with the transcript. v0.5 makes the rule-book format and its evaluator a platform feature every connector can declare.
 - **Approvals as the operating console.** Requests routed to approvers by role, not only to the requester; each card shows the facts, the tool's reasons and how to reach the person affected; decisions and the approver's identity written back into the system of record; a weekly view of what the agents handled, resolved alone, or escalated.
-- **First-party connectors through the plugin contract.** Commerce and CRM (Shopify, Dynamics 365) and estimating from marked-up drawings, alongside Google, Jira, the mailbox server and cPanel, which ship today. The approval queue extended to the mailbox and cPanel servers. The contract (tool groups, role-denied groups, workspace skills, prompt sections, approval executor) documented so partners ship their own add-ons without touching the public tree.
+- **First-party connectors through the plugin contract.** Extend reviewed business integrations and document tool groups, workspace skills and approval executors so partners can ship add-ons independently.
 - **Channels.** The agent where the customer already is: a chat widget on the storefront that runs the same rule book, email in and out, Slack or Teams for internal agents. Every channel ends in the same case record.
 - **Scheduled agents and reports.** Daily and weekly digests, the report that writes itself across several ERPs, exceptions raised to a person; run by the gateway's own scheduler and shown in the Portal.
 - **Model classes per tenant.** Small, mid, flagship (one H100-class card: Gemma 4 31B at FP8) and frontier (eight GPUs, a mixture-of-experts model) served by the same platform, chosen per job and swappable without touching agents; Tool Search for tenants with large tool rosters. Build sheets for the local and cloud versions of each class live on [flatclaw.org/builds](https://flatclaw.org/builds/).
