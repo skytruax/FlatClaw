@@ -20,16 +20,16 @@ test("a catalog cold start waits for discovery capacity without queuing tool cal
     active--;
     return i;
   }, signal);
-  const burst = Array.from({ length: 39 }, (_, i) => discover(i, controller.signal));
+  const burst = Array.from({ length: 69 }, (_, i) => discover(i, new AbortController().signal));
   t.after(() => {
     release.resolve();
     burst.forEach((_, i) => disconnect("fixture", target(i).service));
   });
   const abort = new AbortController();
-  const cancelled = discover(39, abort.signal);
+  const cancelled = discover(burst.length, abort.signal);
   abort.abort();
   await assert.rejects(cancelled, ConnectionBusy);
-  await assert.rejects(withConnection(target(40), async () => assert.fail("unexpected dispatch")), ConnectionBusy);
+  await assert.rejects(withConnection(target(burst.length + 1), async () => assert.fail("unexpected dispatch")), ConnectionBusy);
   await assert.rejects(discover(0, controller.signal), ConnectionBusy);
   release.resolve();
   assert.deepEqual(await Promise.all(burst), burst.map((_, i) => i));

@@ -1,6 +1,6 @@
 # FlatClaw Portal
 
-**Portal 0.4.14 | FlatClaw v0.4.14 | December 22, 2026**
+**Portal 0.4.15 | FlatClaw v0.4.15 | December 22, 2026**
 
 The Portal runs the browser interface and FlatClaw Gateway. It stores users, settings, credentials, assignments, usage, Gateway approvals and audit data in SQLite. OpenClaw owns its agent sessions and transcripts, schedules, agent settings and per-agent memory. Gateway chat does not create an OpenClaw session.
 
@@ -94,7 +94,7 @@ Text counts and number summaries can run automatically in both clients. Python a
 
 ### FlatCrate permissions
 
-**Browse integrations** shows the [39 public connectors](../mcp/public/README.md) and their tools. A personal selection, an administrator default for everyone and a team self-service selection grant reviewed reads only. To assign a public service to a particular team member, use the team editor. Private integrations are separate and never available through the public catalog. Each user connects a provider account once; the Gateway checks the current workspace grant on every request.
+**Browse integrations** shows the [69 public connectors](../mcp/public/README.md) and their tools. A personal selection, an administrator default for everyone and a team self-service selection grant reviewed reads only. To assign a public service to a particular team member, use the team editor. Private integrations are separate and never available through the public catalog. Each user connects a provider account once where needed; the Gateway checks the current workspace grant on every request.
 
 Choose **New FlatCrate** or **Edit FlatCrate**. Check a member to add them. Choose **Edit** next to a member and check **Permissions for** before changing their settings. New and re-added members start with **Read only** shared files and every service **Off**. Repeat for each person, then choose **Create FlatCrate** or **Save changes**.
 
@@ -159,7 +159,7 @@ The [device API](../flatcode/CONTRACT.md) lives at `/api/flatcode/v1`. The [mini
 **From v0.4.13:** [Migration 0015](lib/db/migrations/0015_bundled_addons.sql) adds public integration choices and retires the old mailbox, hosting and Canvas connectors. Review public reads, existing provider scopes and any team self-service settings before reopening access. Device keys can read approval summaries but cannot decide human approvals. No OpenClaw pin change.
 
 1. Schedule downtime. Finish or stop active work, check scheduled runs and review pending approvals. With writers stopped, back up the **whole control volume**, including SQLite, OpenClaw state, schedules, device identity, workspaces and `flatcode-workspaces/crates/` under the Portal data directory. Preserve matching secrets separately, especially the vault key. Test restoration in isolation.
-2. Rebuild the [control image](../infra/control/README.md#build) from v0.4.14 with the matching Portal lockfile, Node connectors and Google reader. Keep [OpenClaw 2026.12.1](lib/openclaw/version-pin.ts) and Node 24. For custom standalone builds, include the [traced Python worker and Monty dependencies](next.config.ts). If upgrading older OpenClaw state, `doctor --fix` is one-way. Roll back with the previous image **and** matching backup, not an older image against migrated data.
+2. Rebuild the [control image](../infra/control/README.md#build) from v0.4.15 with the matching Portal lockfile, Node connectors and Google reader. Keep [OpenClaw 2026.12.1](lib/openclaw/version-pin.ts) and Node 24. For custom standalone builds, include the [traced Python worker and Monty dependencies](next.config.ts). If upgrading older OpenClaw state, `doctor --fix` is one-way. Roll back with the previous image **and** matching backup, not an older image against migrated data.
 3. Start one instance. [Portal boot](instrumentation.ts) applies pending [SQLite migrations](lib/db/migrations/) in order. **From earlier releases**, include `0011` through `0013` for Gateway access, teams and policy, then [0014_flatcrate_member_grants](lib/db/migrations/0014_flatcrate_member_grants.sql). It preserves upload rights for existing members, even in files-only teams, copies previous service modes to each member and reserves managed services even for empty teams. Do not reapply SQL by hand.
 4. Review device keys, default models, [built-in switches](#built-in-tools), agent schedules and member grants before admitting traffic. The [new-member defaults](#flatcrate-permissions) are not retroactive. Legacy `FLATCLAW_CRATES` deployment seeds still assign file write and the seed's services to each listed member on first creation only. Check old personal grants and replace any legacy `default` model assignment that should have a fixed destination.
 5. Check startup logs, callback registrations and existing grants. Reconnect Google accounts if verified identity or scopes are missing. With synthetic data, compare a reader and writer in one team, deny a proposal, revoke a device key and check that browser access remains independent. Check PDF saving, a short calculation and a one-time task's history before normal use.

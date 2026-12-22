@@ -1,4 +1,8 @@
 {
+  "xero": {
+    "url": "https://api.xero.com/connections",
+    "headers": { "Authorization": "Bearer {token}" }
+  },
   "notion": {
     "url": "https://api.notion.com/v1/users/me",
     "headers": { "Authorization": "Bearer {token}", "Notion-Version": "2025-09-03" }

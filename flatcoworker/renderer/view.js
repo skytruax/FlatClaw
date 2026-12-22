@@ -105,6 +105,11 @@ const services = new Map([
   ['gitlab', 'GitLab'], ['github', 'GitHub'], ['microsoft365', 'Microsoft 365'],
   ['clickup', 'ClickUp'], ['monday', 'monday.com'], ['hubspot', 'HubSpot'],
   ['circleci', 'CircleCI'], ['digitalocean', 'DigitalOcean'], ['pagerduty', 'PagerDuty'],
+  ['clarity', 'Microsoft Clarity'], ['deepl', 'DeepL'], ['duckduckgo', 'DuckDuckGo'],
+  ['nasa', 'NASA Open Data'], ['open_meteo', 'Open-Meteo'], ['openalex', 'OpenAlex'],
+  ['search_one_api', 'Search1API'], ['sendgrid', 'SendGrid'], ['shadcn_ui', 'shadcn/ui'],
+  ['tailwind_css', 'Tailwind CSS'], ['time', 'Time MCP'], ['voltagent', 'VoltAgent Examples'],
+  ['weather', 'Weather MCP'], ['ynab', 'YNAB'],
 ]);
 
 const builtIns = new Map([

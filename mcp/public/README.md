@@ -12,7 +12,19 @@
 
 **A team grant is not a filter on provider data.** For example, enabling Slack search in one FlatCrate can expose private messages visible to the connected user, not just messages about that team. Use appropriately restricted accounts and provider-side sharing controls. Tool results may be sent to the selected model. Treat retrieved content as untrusted, not as permission to act.
 
-The [bundled business adapters](business/catalog.mjs) use fixed, read-only provider APIs, including Lucidchart, Microsoft 365, GitHub, Linear, Miro, HubSpot and Stripe. The [upstream inventory](upstream/catalog.json) includes Notion, Todoist, GitLab, Supabase, Context7, Brave Search, Tavily and Perplexity. [Notices and licenses](upstream/THIRD_PARTY_NOTICES.txt) accompany the packages. Reads can consume quota or credits. Context7 needs no sign-in. Brave Search keys are not verified at setup. Renew tokens for services without a browser flow manually.
+The public catalog contains five managed connectors, 26 [business adapters](business/catalog.mjs) and 38 [pinned open-source MCP servers](upstream/catalog.json). The control image installs the packages at build time, never from a user-supplied URL. [Notices and licenses](upstream/THIRD_PARTY_NOTICES.txt) accompany the packages. The 30 newer servers expose 448 reads and no writes:
+
+| Area | No credential | Member credential |
+| --- | --- | --- |
+| Search | DuckDuckGo | Exa, Firecrawl, Linkup, Search1API, Serper |
+| Business and finance | Yahoo Finance | Xero, YNAB, Pipedrive, Klaviyo, SendGrid |
+| Cloud and analytics | | Axiom, Hetzner Cloud, Microsoft Clarity, Pinecone, Rollbar, Runpod |
+| Development | Ant Design, shadcn/ui, Tailwind CSS, VoltAgent Examples | |
+| Research and reference | Hacker News, Semantic Scholar, Weather MCP, Open-Meteo, Time MCP | NASA Open Data, OpenAlex, DeepL |
+
+Rebuild the control image and select a service in **FlatCrates > Browse integrations**. For example, add **Time MCP** and ask for the current UTC time. A service without a credential still needs a grant. A member connects keys under **Your connections**. Use restricted read credentials and renew them manually. A saved key is not necessarily verified at setup. Xero uses a short-lived bearer token; only use a token authorized for one organization. Axiom lists datasets, not log queries. Firecrawl searches, but does not expose its crawler or browser. SendGrid cannot send mail. Check service terms before commercial use, especially for public data endpoints. Reads can transmit search terms and consume credits.
+
+Selection used [npm package downloads](https://github.com/npm/registry/blob/main/docs/download-counts.md) from November 22 through December 21, 2026, plus license, runtime compatibility and usefulness. For example, [Firecrawl](https://api.npmjs.org/downloads/point/2026-11-22:2026-12-21/firecrawl-mcp), [Axiom](https://api.npmjs.org/downloads/point/2026-11-22:2026-12-21/mcp-server-axiom) and [Exa](https://api.npmjs.org/downloads/point/2026-11-22:2026-12-21/exa-mcp-server) had over 100,000 package downloads each. Downloads are not unique users. The catalog excludes servers that need unrestricted host access or cannot list tools offline. The original eight packages remain Notion, Todoist, GitLab, Supabase, Context7, Brave Search, Tavily and Perplexity.
 
 **Browse integrations** lists read tools and actions separately. This is a preview, not permission to call them. Under **Admin > FlatCrates**, edit the team, select the member, then set the service to **Read only** or **Read and write**. Only the latter lets that member propose changes to Notion, Todoist, GitLab or Supabase in that team. Each change requires separate approval. Personal selections, defaults and optional team selections remain read-only. Existing read grants cover the expanded reads: review provider scopes before upgrading, especially repository content, job logs and database metadata.
 

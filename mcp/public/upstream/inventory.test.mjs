@@ -11,6 +11,7 @@ import pkg from "./package.json" with { type: "json" };
 import lock from "./package-lock.json" with { type: "json" };
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { confirmCost } from "./policy.mjs";
+import additions from "./test/inventory.json" with { type: "json" };
 
 const root = import.meta.dirname;
 const args = ["--import", join(root, "test/offline.mjs"), join(root, pkg.main)];
@@ -23,6 +24,7 @@ const forbidden = {
 // Supabase docs requires a network call just to list tools, so it is not
 // selected. Cost confirmation is private to the approved creation operation.
 const excluded = {
+  ...Object.fromEntries(Object.entries(additions).map(([id, row]) => [id, row.excluded])),
   supabase: ["confirm_cost", "submit_feedback", "delete_feedback"],
   gitlab: [
     "get_pipeline_variables", "list_pipeline_triggers", "get_pipeline_trigger", "create_pipeline_trigger", "trigger_pipeline",
@@ -33,6 +35,10 @@ const excluded = {
   ],
 };
 
+function fixtureToken(id) {
+  return ({ sendgrid: 'SG.', klaviyo: 'pk_' }[id] ?? '') + `dummy-${id}`;
+}
+
 for (const addon of catalog) test(`${addon.id}: every installed tool has a permission decision`, { timeout: 45_000 }, async t => {
   const client = new Client({ name: "inventory-audit", version: "1" });
   t.after(() => client.close());
@@ -41,7 +47,8 @@ for (const addon of catalog) test(`${addon.id}: every installed tool has a permi
     command: process.execPath, args: ["--import", join(root, "test/offline.mjs"), join(root, addon.entry), ...features],
     cwd: join(root, "test"), stderr: "ignore",
     env: { HOME: "", GITLAB_DISABLE_VERSION_CHECK: "true", GITLAB_TOOLSETS: "all",
-      ...(addon.secretEnv && { [addon.secretEnv]: `dummy-${addon.id}` }) },
+      ...(addon.id === 'weather' && { ENABLED_TOOLS: 'full' }),
+      ...(addon.secretEnv && { [addon.secretEnv]: fixtureToken(addon.id) }) },
   }));
   const result = await client.listTools();
   assert.equal(result.nextCursor, undefined, "New provider pagination requires review");
@@ -57,11 +64,17 @@ const invalid = {
   brave_search: [["brave_web_search", { query: "docs", goggles: ["https://example.invalid"] }]],
   tavily: [["tavily_search", { query: "docs", api_key: "mine" }], ["tavily_crawl", { url: "file:///etc/hosts" }]],
   perplexity: [["perplexity_search", { query: "docs", headers: { Authorization: "mine" } }], ["perplexity_context", { urls: ["http://127.0.0.1/"] }]],
+  firecrawl: [["firecrawl_search", { query: "fixture", scrapeOptions: { headers: { x: "raw" } } }]],
+  klaviyo: [["klaviyo_metrics_list", { fetch_all: true }], ["klaviyo_profiles_get", { id: "../lists" }]],
+  shadcn_ui: [["get_component", { componentName: "../private" }]],
+  pinecone: [["list-indexes", { llm_provider: "private" }]],
+  runpod: [["get-cost-center", { id: "a?query=x" }]],
+  yahoo_finance: [["yahoo_get_stock_info", { ticker: "../private" }]],
 };
 
 test("the catalog is a closed set of pinned npm executables with reviewed licenses", () => {
-  assert.ok(catalog.length >= 8);
-  assert.deepEqual(catalog.map(a => a.id).sort(), Object.keys(forbidden).sort());
+  assert.equal(catalog.length, 38);
+  assert.deepEqual(catalog.map(a => a.id).sort(), [...Object.keys(forbidden), ...Object.keys(additions)].sort());
   assert.deepEqual(lock.packages[""].dependencies, pkg.dependencies);
   const notices = readFileSync(join(root, "THIRD_PARTY_NOTICES.txt"), "utf8");
   for (const [name, version] of Object.entries(pkg.dependencies)) {
@@ -70,13 +83,15 @@ test("the catalog is a closed set of pinned npm executables with reviewed licens
   }
   const licenses = new Set([
     "MIT", "Apache-2.0", "ISC", "BSD-2-Clause", "BSD-3-Clause", "CC0-1.0", "Unlicense", "Python-2.0",
-    "BlueOak-1.0.0", "(MIT OR CC0-1.0)", "(MPL-2.0 OR Apache-2.0)",
+    "0BSD", "BlueOak-1.0.0", "(MIT OR CC0-1.0)", "(MPL-2.0 OR Apache-2.0)",
   ]);
   for (const [path, info] of Object.entries(lock.packages)) {
     if (!path) continue;
     assert.match(info.resolved, /^https:\/\/registry\.npmjs\.org\//, path);
     assert.match(info.integrity, /^sha512-/, path);
-    assert.ok(licenses.has(info.license), `${path}: ${info.license}`);
+    const publicDomain = path === 'node_modules/uri-templates' && info.version === '0.2.0' &&
+      info.license === 'http://geraintluff.github.io/tv4/LICENSE.txt';
+    assert.ok(licenses.has(info.license) || publicDomain, `${path}: ${info.license}`);
     assert.ok(!info.hasInstallScript, path);
   }
   for (const addon of catalog) {
@@ -93,10 +108,15 @@ test("the catalog is a closed set of pinned npm executables with reviewed licens
     const dir = join(root, "node_modules", name);
     const meta = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
     assert.equal(meta.version, pkg.dependencies[name]);
-    assert.ok(Object.values(meta.bin).some(bin => join(dir, bin) === realpathSync(join(root, addon.entry))), addon.entry);
-    assert.ok(["MIT", "Apache-2.0"].includes(meta.license));
-    const notice = readFileSync(join(dir, name === "tavily-mcp" ? "LICENCE" : "LICENSE"), "utf8");
-    assert.match(notice, meta.license === "MIT" ? /Permission is hereby granted/i : /Apache License/);
+    const bins = typeof meta.bin === 'string' ? [meta.bin] : Object.values(meta.bin);
+    assert.ok(bins.some(bin => join(dir, bin) === realpathSync(join(root, addon.entry))), addon.entry);
+    assert.ok(["MIT", "Apache-2.0", "ISC"].includes(meta.license));
+    const copyright = { clarity: 'Copyright (c) Microsoft Corporation.', voltagent: 'Copyright (c) 2025 VoltAgent Inc.' }[addon.id];
+    if (copyright) assert.ok(notices.includes(copyright));
+    else {
+      const notice = readFileSync(join(dir, name === "tavily-mcp" ? "LICENCE" : "LICENSE"), "utf8");
+      assert.match(notice, { MIT: /Permission is hereby granted/i, ISC: /Permission to use/i, 'Apache-2.0': /Apache License/ }[meta.license]);
+    }
   }
   for (const [id, probe] of Object.entries(probes)) {
     assert.ok(catalog.find(a => a.id === id)?.secretEnv);
@@ -136,7 +156,7 @@ for (const addon of catalog) for (const write of addon.writes ? [false, true] : 
     const transport = new StdioClientTransport({
       command: process.execPath, args, cwd: join(root, "test"), stderr: "pipe",
       env: {
-        FLATCLAW_ADDON: addon.id, ...(addon.secretEnv && { ADDON_TOKEN: `dummy-${addon.id}` }),
+        FLATCLAW_ADDON: addon.id, ...(addon.secretEnv && { ADDON_TOKEN: fixtureToken(addon.id) }),
         ...(write && { FLATCLAW_ADDON_MODE: "write" }),
         PERPLEXITY_BASE_URL: "must-not-inherit", BRAVE_API_KEY_FILE: "must-not-inherit", HOME: "must-not-inherit",
         GITLAB_API_URL: "must-not-inherit", NOTION_TOKEN: "must-not-inherit", CONTEXT7_API_KEY: "must-not-inherit",
@@ -154,6 +174,12 @@ for (const addon of catalog) for (const write of addon.writes ? [false, true] : 
     assert.equal(inventory.nextCursor, undefined);
     assert.deepEqual(inventory.tools.map(tool => tool.name), write ? addon.tools.concat(addon.writes) : addon.tools);
     const validator = new AjvJsonSchemaValidator();
+    if (additions[addon.id]) {
+      const sample = additions[addon.id].sample;
+      assert.ok(validator.getValidator(inventory.tools[0].inputSchema)(sample).valid, addon.id);
+      assert.ok(!addon.writes, addon.id);
+      assert.ok(!JSON.stringify(inventory).includes(fixtureToken(addon.id)));
+    }
     for (const { name, inputSchema, annotations } of inventory.tools) {
       assert.equal(annotations.readOnlyHint, addon.tools.includes(name));
       assert.equal(inputSchema.additionalProperties, false);
@@ -162,14 +188,18 @@ for (const addon of catalog) for (const write of addon.writes ? [false, true] : 
       const rejected = await client.callTool({ name, arguments: { endpoint: "https://example.invalid" } });
       assert.equal(rejected.content[0].text, "Invalid tool arguments", name);
     }
-    for (const [name, input] of invalid[addon.id]) {
+    for (const [name, input] of invalid[addon.id] ?? []) {
       const rejected = await client.callTool({ name, arguments: input });
       assert.equal(rejected.content[0].text, "Invalid tool arguments", name);
     }
-    for (const name of [forbidden[addon.id], "constructor", "__proto__", ...(write ? [] : addon.writes ?? [])]) {
+    for (const name of [forbidden[addon.id] ?? 'raw_request', ...excluded[addon.id] ?? [], "constructor", "__proto__", ...(write ? [] : addon.writes ?? [])]) {
       const rejected = await client.callTool({ name, arguments: {} });
       assert.equal(rejected.isError, true);
       assert.equal(rejected.content[0].text, "Tool not allowed");
+    }
+    if (['time', 'ant_design', 'voltagent'].includes(addon.id)) {
+      const response = await client.callTool({ name: addon.tools[0], arguments: additions[addon.id].sample });
+      assert.ok(!response.isError && response.content[0].text.length > 5, addon.id);
     }
     if (addon.id === "perplexity" || addon.id === "tavily") {
       const response = await client.callTool({ name: addon.tools[0], arguments: { query: "fixture" } });

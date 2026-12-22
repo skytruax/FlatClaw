@@ -18,7 +18,12 @@ async function verify({ probe, id }: BundledServer, token: string) {
     await response.body?.cancel();
     throw new Error("Provider rejected credential");
   }
-  if (id === "linear" || id === "monday" || id === "cloudflare") {
+  if (id === "xero") {
+    // The pinned Xero client selects the first tenant, not a user-selected one.
+    const connections = await response.json();
+    if (!Array.isArray(connections) || connections.length !== 1 || !connections[0]?.tenantId ||
+        connections[0].tenantType !== "ORGANISATION") throw new Error("Authorize just one Xero organization");
+  } else if (id === "linear" || id === "monday" || id === "cloudflare") {
     const body = await response.json();
     if (body.errors?.length || (id === "cloudflare" ? body.result?.status !== "active" : !body.data)) throw new Error("Invalid credential");
   } else await response.body?.cancel();
@@ -42,6 +47,9 @@ for (const bundle of bundledServers) {
     async setCredential(userId, payload) {
       if (accountless) throw new Error("No credential required");
       const secret = z.string().trim().regex(/^[\x21-\x7e]{8,8192}$/).parse(payload.token);
+      if (bundle.entryEnv === "FLATCLAW_UPSTREAM_MCP_ENTRY" && !/^[a-zA-Z0-9_.~+=:/-]{8,4096}$/.test(secret)) {
+        throw new Error("Invalid integration credential format");
+      }
       await verify(bundle, secret);
       if (!await isServiceEnabled(service) || await isServiceHidden(service) ||
           (!personalServices(userId).has(service) && !cratesFor(userId).some(c => c.services.some(s => s.id === service)))) {

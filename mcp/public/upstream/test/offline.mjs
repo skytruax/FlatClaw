@@ -32,7 +32,7 @@ if (process.argv[1] === fileURLToPath(new URL("../index.mjs", import.meta.url)))
     assert.ok(!Object.values(options.env).includes("must-not-inherit"));
     assert.equal(options.env.ADDON_TOKEN, undefined);
     for (const { id, secretEnv } of catalog) {
-      if (secretEnv) assert.equal(options.env[secretEnv], id === process.env.FLATCLAW_ADDON ? `dummy-${id}` : undefined);
+      if (secretEnv) assert.equal(options.env[secretEnv], id === process.env.FLATCLAW_ADDON ? process.env.ADDON_TOKEN : undefined);
     }
     const guard = [`--allow-fs-read=${import.meta.filename}`, `--import=${import.meta.url}`];
     return spawn(command, [...guard, ...args], options);

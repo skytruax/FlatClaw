@@ -25,7 +25,7 @@ export default function DownloadsPage() {
     <div className="mx-auto max-w-6xl px-5 py-8 md:py-10">
       <p className="text-xs font-semibold uppercase tracking-widest text-sky-800">FlatClaw source release {SITE_VERSION} · {SITE_RELEASE_DATE}</p>
       <h1 className="mt-3 text-4xl font-bold tracking-tight md:text-5xl">Downloads and source</h1>
-      <p className="mt-3 max-w-3xl leading-relaxed text-slate-600">The FlatClaw source ZIP includes <Link className={textLink} href="/gateway/#services">39 public Marketplace integrations</Link>. This release does not replace the VSIX packages or include desktop installers.</p>
+      <p className="mt-3 max-w-3xl leading-relaxed text-slate-600">The FlatClaw source ZIP includes <Link className={textLink} href="/gateway/#services">69 public Marketplace integrations</Link>. This release does not replace the VSIX packages or include desktop installers.</p>
       <nav aria-label="Downloads" className="mt-5 flex flex-wrap gap-x-6 gap-y-3 text-sm">
         <a className={textLink} href="#flatcode">VS Code packages</a>
         <a className={textLink} href="#flatcoworker">FlatClaw source ZIP</a>

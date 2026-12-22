@@ -74,13 +74,14 @@ const poolKey = Symbol.for("flatclaw.flatcode.managed-mcp");
 const globalPool = globalThis as typeof globalThis & { [poolKey]?: Map<string, Slot> };
 const pool = globalPool[poolKey] ??= new Map<string, Slot>();
 const MAX_CLIENTS = 32;
+const MAX_WAITING = 128 - MAX_CLIENTS; // One full assignment, including private connectors.
 const IDLE_MS = 10 * 60_000;
 const discoveryQueue = new Set<() => void>();
 
 // A cold client may list the entire catalog concurrently. Wait for an idle
 // slot only during discovery, never queue (or replay) a tool invocation.
 function waitForSlot(signal: AbortSignal, remaining: number) {
-  if (remaining <= 0 || signal.aborted || discoveryQueue.size >= MAX_CLIENTS) throw new ConnectionBusy();
+  if (remaining <= 0 || signal.aborted || discoveryQueue.size >= MAX_WAITING) throw new ConnectionBusy();
   return new Promise<void>((resolve, reject) => {
     const finish = () => {
       clearTimeout(timer);

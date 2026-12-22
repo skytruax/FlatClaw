@@ -66,7 +66,7 @@ if (plugins.includes("addons.plugin")) {
     }
     ids.add(addon.id);
   }
-  if (addons.filter(a => !a.private).length + 5 < 30) throw new Error("Incomplete bundled integration catalog");
+  if (addons.filter(a => !a.private).length + 5 < 69) throw new Error("Incomplete bundled integration catalog");
 }
 const inventory = join(servicesDir, "_generated-addons.json");
 const contents = JSON.stringify(addons, null, 2) + "\n";

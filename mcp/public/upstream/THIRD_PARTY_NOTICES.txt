@@ -6,8 +6,8 @@ package, including transitives). Preserve node_modules with its copyright,
 LICENSE/LICENCE and NOTICE files when distributing the runtime. The software
 licenses do not convey provider accounts, data rights or service credits.
 
-Release review: 2026-12-21. npm audit reported zero known vulnerabilities;
-npm audit signatures verified 320 registry signatures and 77 attestations.
+Dependency review: 2026-12-22. npm audit reported zero known vulnerabilities;
+npm audit signatures verified 724 registry signatures and 166 attestations.
 The source revisions below come from verified SLSA build inputs where
 available, not necessarily the version bump commit recorded as npm gitHead.
 Registry signing alone does not establish a build's source revision.
@@ -69,15 +69,85 @@ https://github.com/supabase/mcp/tree/29fbd19d55595aa8f0d662f4437fa87c46a7ad47
 Full license: node_modules/@supabase/mcp-server-supabase/LICENSE
 https://www.apache.org/licenses/LICENSE-2.0
 
+Additional upstream programs (unmodified, installed by npm)
+
+@jzone-mcp/antd-components-mcp@2.0.28  MIT
+https://github.com/zhixiaoqiang/antd-components-mcp
+mcp-server-axiom@1.1.0  MIT
+https://github.com/ThetaBird/mcp-server-axiom-js
+@microsoft/clarity-mcp-server@2.0.1  MIT
+https://github.com/microsoft/clarity-mcp-server
+deepl-mcp-server@1.3.16  MIT
+https://github.com/DeepL/deepl-mcp-server
+duckduckgo-mcp-server@0.1.2  MIT
+https://github.com/zhsama/duckduckgo-mcp-server
+exa-mcp-server@3.7.0  MIT
+https://github.com/exa-labs/exa-mcp-server
+firecrawl-mcp@3.34.1  MIT
+https://github.com/firecrawl/firecrawl-mcp-server
+hn-mcp-server@1.1.0  MIT
+https://github.com/wei/hn-mcp-server
+@mguttmann/hetzner-cloud-mcp@0.2.0  MIT
+https://github.com/mguttmann/the-real-hetzner-mcp
+klaviyo-mcp@1.0.0  MIT
+https://github.com/doinglean/klaviyo-mcp
+linkup-mcp-server@3.4.0  MIT
+https://github.com/LinkupPlatform/linkup-mcp-server
+@programcomputer/nasa-mcp-server@1.3.1  ISC
+https://github.com/ProgramComputer/NASA-MCP-server
+open-meteo-mcp-server@2.5.8  MIT
+https://github.com/cmer81/open-meteo-mcp
+openalex-research-mcp@0.5.0  MIT
+https://github.com/oksure/openalex-research-mcp
+@pinecone-database/mcp@0.4.0  Apache-2.0
+https://github.com/pinecone-io/pinecone-mcp
+pipedrive-mcp-server@2.1.0  MIT
+https://github.com/WillDent/pipedrive-mcp-server
+@rollbar/mcp-server@0.2.3  MIT
+https://github.com/rollbar/rollbar-mcp-server
+@runpod/mcp-server@6.4.0  Apache-2.0
+https://github.com/runpod/runpod-mcp
+search1api-mcp@0.7.1  MIT
+https://github.com/superagents-lab/search1api-mcp
+@xbghc/semanticscholar-mcp@1.0.1  MIT
+https://github.com/xbghc/semanticscholar-mcp
+sendgrid-mcp@1.4.0  ISC
+https://github.com/deyikong/sendgrid-mcp
+serper-search-mcp@3.0.3  Apache-2.0
+https://github.com/smjahid012/serper-search-mcp-server
+@jpisnice/shadcn-ui-mcp-server@3.0.0  MIT
+https://github.com/Jpisnice/shadcn-ui-mcp-server
+tailwindcss-mcp-server@0.1.1  MIT
+https://github.com/CarbonoDev/tailwindcss-mcp-server
+time-mcp@1.0.6  MIT
+https://github.com/yokingma/time-mcp
+@voltagent/docs-mcp@2.0.3  MIT
+https://github.com/VoltAgent/voltagent
+@dangahagan/weather-mcp@1.100.2  MIT
+https://github.com/weather-mcp/weather-mcp
+@xeroapi/xero-mcp-server@0.0.18  MIT
+https://github.com/XeroAPI/xero-mcp-server
+@mgcrea/mcp-yahoo-finance@0.7.0  MIT
+https://github.com/mgcrea/mcp-yahoo-finance
+ynab-mcp-server@0.13.2  MIT
+https://github.com/calebl/ynab-mcp-server
+
+The following two npm distributions omit the upstream license text. The MIT
+License reproduced above applies to both, with their own notices:
+
+@microsoft/clarity-mcp-server@2.0.1  Copyright (c) Microsoft Corporation.
+https://github.com/microsoft/clarity-mcp-server/blob/main/LICENSE
+@voltagent/docs-mcp@2.0.3  Copyright (c) 2025 VoltAgent Inc.
+https://github.com/VoltAgent/voltagent/blob/main/LICENCE
+
+The remaining listed packages include their licenses under node_modules.
+uri-templates@0.2.0 (Firecrawl dependency) is released into the public domain.
+See its README and https://geraintluff.github.io/tv4/LICENSE.txt.
+
 Dependency resolution notes
 
-Tavily requests MCP SDK 1.26.0. The override uses the bridge's patched
-1.32.3 instead (including the fix for GHSA-46jr-4wx8-v453). Perplexity
-requests Zod 3; the override uses 4.6.7 (GHSA-mrhx-c7xc-m3w5). Both allowed
-search operations run against offline response fixtures during preflight.
-These substitutions are scoped to those two packages. They do not establish
-compatibility with any other operations. The deprecated server-legacy
-transport helpers and node-domexception are transitive dependencies, not
-launch targets. Re-review licenses, inventory, arguments and overrides when
-updating pins. Registry audit and signature checks are separate from offline
-preflight; neither scans arbitrary code embedded in upstream bundles.
+The bridge pins @modelcontextprotocol/sdk 1.32.3 and Zod 4.6.7 throughout
+the graph, including Tavily and Perplexity. css-what 8.1.0 and parse5 8.1.1
+replace older transitive parser versions. Recheck tool schemas and behavior,
+licenses and registry advisories when upgrading; passing offline discovery
+does not establish compatibility with production provider accounts.

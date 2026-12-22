@@ -17,7 +17,7 @@ if (!addon) {
 const write = process.env.FLATCLAW_ADDON_MODE === "write" && !!addon.writes?.length;
 const names = write ? [...addon.tools, ...addon.writes] : addon.tools;
 const token = addon.secretEnv ? process.env.ADDON_TOKEN : undefined;
-if (addon.secretEnv && (!token || !/^[a-zA-Z0-9_.~+=-]{1,4096}$/.test(token))) {
+if (addon.secretEnv && (!token || !/^[a-zA-Z0-9_.~+=:/-]{1,4096}$/.test(token))) {
   console.error("Missing or invalid ADDON_TOKEN");
   process.exit(1);
 }
@@ -39,6 +39,7 @@ if (addon.id === "gitlab") {
   if (process.platform === "linux") args.push("--allow-fs-read=/proc/sys/fs/binfmt_misc/WSLInterop", "--allow-fs-read=/run/WSL");
 }
 if (addon.id === "brave_search") env.BRAVE_MCP_ENABLED_TOOLS = addon.tools.join(" ");
+if (addon.id === "weather") env.ENABLED_TOOLS = "full";
 args.push(join(import.meta.dirname, addon.entry));
 if (addon.id === "supabase") {
   if (!write) args.push("--read-only");
@@ -74,6 +75,7 @@ async function start() {
       throw new InventoryError(`Upstream inventory mismatch for ${addon.id}: ${name}`);
     }
     const action = !addon.tools.includes(name);
+    if (token && JSON.stringify(tool).includes(token)) throw new InventoryError(`Unsafe provider metadata for ${addon.id}`);
     const item = definition(addon.id, tool, action);
     allowed.set(name, item);
     return { ...item.tool, annotations: { readOnlyHint: !action, destructiveHint: action } };

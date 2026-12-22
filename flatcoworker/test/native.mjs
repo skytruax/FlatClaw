@@ -589,7 +589,7 @@ test('Connections names active services, separates built-ins, and refreshes with
   assert.deepEqual(gateway.rpc, []);
 });
 
-test('39 public services: scoped discovery, reviewed reads and separate approval for all nine write services', publicMcp);
+test('69 public services: scoped discovery, reviewed reads and separate approval for all nine write services', publicMcp);
 
 test('six assigned services: bounded search, scoped approval, stale capabilities and direct isolation', async t => {
   const { js, click, fill, navigation, waitFor, content, openTeam } = await openDesktop(t);

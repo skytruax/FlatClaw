@@ -6,6 +6,36 @@ import { openDesktop } from './window.mjs';
 // not the Portal, connector packages or any tenant-specific inventory.
 const query = { query: 'fixture' };
 export const reads = {
+  ant_design: ['Ant Design', 'list-components'],
+  axiom: ['Axiom', 'listDatasets'],
+  clarity: ['Microsoft Clarity', 'query-analytics-dashboard', { query: 'Top browsers in the last 3 days' }],
+  deepl: ['DeepL', 'get-source-languages'],
+  duckduckgo: ['DuckDuckGo', 'duckduckgo_web_search', { ...query, count: 1, safeSearch: 'strict' }],
+  exa: ['Exa', 'web_search_exa', { ...query, numResults: 1 }],
+  firecrawl: ['Firecrawl', 'firecrawl_search', { ...query, limit: 2 }],
+  hacker_news: ['Hacker News', 'search-posts', { query: 'typesetting', hitsPerPage: 2 }],
+  hetzner_cloud: ['Hetzner Cloud', 'hcloud_get_pricing'],
+  klaviyo: ['Klaviyo', 'klaviyo_metrics_list'],
+  linkup: ['Linkup', 'linkup-search', { ...query, depth: 'fast', maxResults: 1 }],
+  nasa: ['NASA Open Data', 'nasa_images', { q: 'moon' }],
+  open_meteo: ['Open-Meteo', 'geocoding', { name: 'London' }],
+  openalex: ['OpenAlex', 'search_works', { query: 'lunar cartography' }],
+  pinecone: ['Pinecone', 'list-indexes'],
+  pipedrive: ['Pipedrive', 'get-pipelines', { limit: 5 }],
+  rollbar: ['Rollbar', 'get-deployments', { limit: 5 }],
+  runpod: ['Runpod', 'get-balance'],
+  search_one_api: ['Search1API', 'search', { ...query, max_results: 1 }],
+  semantic_scholar: ['Semantic Scholar', 'search_papers', { query: 'lunar cartography', limit: 2 }],
+  sendgrid: ['SendGrid', 'list_email_lists', { page_size: 5 }],
+  serper: ['Serper', 'search_web', { ...query, num_results: 1 }],
+  shadcn_ui: ['shadcn/ui', 'list_components'],
+  tailwind_css: ['Tailwind CSS', 'get_tailwind_colors', { colorName: 'blue' }],
+  time: ['Time MCP', 'current_time', { timezone: 'UTC' }],
+  voltagent: ['VoltAgent Examples', 'search_voltagent_examples', { query: 'typescript' }],
+  weather: ['Weather MCP', 'search_location', { query: 'Chicago' }],
+  xero: ['Xero', 'list-accounts'],
+  yahoo_finance: ['Yahoo Finance', 'yahoo_get_stock_info', { ticker: 'MSFT' }],
+  ynab: ['YNAB', 'ynab_list_plans'],
   notion: ['Notion', 'API-post-search', query],
   todoist: ['Todoist', 'find-projects'],
   gitlab: ['GitLab', 'get_file_contents', { project_id: 'demo/repo', repo_path: 'docs/notes.md', ref: 'main' }],
@@ -78,7 +108,7 @@ export async function publicMcp(t, inventory = {}) {
   gateway.spaces.push({ id: scope, kind: 'flatcrate', name: 'Integrations', files: 'read' });
   gateway.projectFiles.set(scope, new Map());
   const ids = Object.keys(reads).sort();
-  assert.equal(ids.length, 39);
+  assert.equal(ids.length, 69);
   for (const id of ids) {
     team.config.mcp[id] = { enabled: true, type: 'remote', url: '${FLATCODE}/mcp/' + id, oauth: false };
     team.connectionAccess[id] = writes[id] ? 'write' : 'read';
@@ -95,8 +125,8 @@ export async function publicMcp(t, inventory = {}) {
   await waitFor(() => js($ => !!$('.team-shortcuts button') && !$('#switch').disabled));
   await openTeam(`#team-projects [value="${scope}"]`);
   await navigation();
-  assert.equal(await content('#count'), '39');
-  assert.match(await content('#managed-home'), /39 active connections/);
+  assert.equal(await content('#count'), String(ids.length));
+  assert.match(await content('#managed-home'), /69 active connections/);
   await click('#connections');
   assert.deepEqual(await js(() => [...document.querySelectorAll('.connected-service')].map(row =>
     [row.querySelector('strong').textContent, row.querySelector('small').textContent])),
@@ -145,7 +175,7 @@ export async function publicMcp(t, inventory = {}) {
   }
   for (const id of ids) await exercise(id, false, reads[id].slice(1));
   for (const [id, entry] of Object.entries(writes)) await exercise(id, true, entry);
-  assert.equal(gateway.calls.length, 48);
+  assert.equal(gateway.calls.length, ids.length + Object.keys(writes).length);
   assert.equal(gateway.catalogs.get('gitlab').length, 264);
   assert.equal(gateway.rpc.filter(r => r.service === 'gitlab' && r.params?.cursor === 'cursor-256').length, 4);
 }

@@ -50,7 +50,7 @@ test("bundled library, upgrade and grants", async t => {
   await t.test("Browse lists each public Gateway tool once at its minimum grant", () => {
     db.update(serviceSettings).set({ enabled: true, hidden: false }).where(inArray(serviceSettings.service, ["airtable", "asana"])).run();
     const all = addonLibrary("member");
-    assert.ok(all.length >= 39);
+    assert.equal(all.length, 69);
     assert.deepEqual(all.map(s => s.id).sort(), [...publicAddons.keys()].sort());
     for (const item of all) {
       const svc = getManagedMcpService(item.id)!;
@@ -101,6 +101,38 @@ test("bundled library, upgrade and grants", async t => {
     assert.deepEqual(addonLibrary("other").find(s => s.id === "slack")?.grants, []);
   });
   const actor = { actorId: "member", isAdmin: false };
+  await t.test("new services stay opt-in and Xero requires a single organization", async t => {
+    const xero = getManagedMcpService("xero")!;
+    const time = getManagedMcpService("time")!;
+    assert.equal(await canConnect(actor, "member", xero), false);
+    assert.equal(serviceModeFor("member", "personal", "time"), null);
+    assert.equal(await send("personal", "time"), 200);
+    assert.equal(serviceModeFor("member", "personal", "time"), "read");
+    assert.equal(serviceModeFor("other", "personal", "time"), null);
+    assert.equal(serviceModeFor("member", crate, "time"), null);
+    assert.equal((await time.readStatus("member")).connected, true);
+    assert.equal(await send("personal", "xero"), 200);
+    const one = { tenantId: "fixture", tenantType: "ORGANISATION" };
+    let connections = [one, one];
+    t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+      assert.equal(url, "https://api.xero.com/connections");
+      assert.equal(options.redirect, "error");
+      assert.equal(new Headers(options.headers).get("Authorization"), "Bearer fixture-token");
+      return Response.json(connections);
+    });
+    const save = () => xero.setCredential!("member", { token: "fixture-token" });
+    await assert.rejects(save, /one Xero organization/);
+    connections = [];
+    await assert.rejects(save, /one Xero organization/);
+    assert.equal((await xero.readStatus("member")).connected, false);
+    connections = [one];
+    await save();
+    assert.equal((await xero.readStatus("member")).meta?.verified, true);
+    assert.equal((await xero.readStatus("other")).connected, false);
+    assert.equal(cratePermits(xero, "write", "create-payment"), false);
+    assert.equal(await send("personal", "time", false), 200);
+    assert.equal(await send("personal", "xero", false), 200);
+  });
   const svc = getManagedMcpService("linear")!;
   assert.ok(await canConnect(actor, "member", svc));
   assert.equal(await canConnect(actor, "other", svc), false);

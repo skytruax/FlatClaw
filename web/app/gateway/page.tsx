@@ -8,7 +8,7 @@ import { GITHUB_URL, SCHEDULE_DEMO_URL, SITE_VERSION } from "@/lib/site";
 import { PolicyDemo } from "./PolicyDemo";
 
 const title = "FlatClaw Gateway for models and company tools";
-const description = "Explore 39 public Marketplace integrations. Set read and write access per FlatCrate member, keep private tools separate and review proposed changes in the Portal.";
+const description = "Explore 69 public Marketplace integrations. Set read and write access per FlatCrate member, keep private tools separate and review proposed changes in the Portal.";
 const docs = `${GITHUB_URL}/blob/${SITE_VERSION}`;
 const image = { url: "/gateway/access.webp", width: 2208, height: 1748, alt: "Gateway settings for a sample user with Amazon Ergo as the starting model." };
 
@@ -63,7 +63,7 @@ export default function GatewayPage() {
           <div>
             <p className="flex items-center gap-2 text-sm font-semibold text-sky-200"><Network size={19} aria-hidden="true" />Portal {SITE_VERSION} · Managed access preview</p>
             <h1 className="mt-5 text-5xl font-bold leading-[1.02] tracking-tight sm:text-6xl lg:text-7xl">FlatClaw <span className="text-sky-300">Gateway</span></h1>
-            <p className="mt-5 max-w-xl text-lg leading-relaxed text-slate-100">Use your assigned models in the browser, FlatCoworker or FlatCode. Choose from 39 public Marketplace integrations. Admins set read and write access for each member of a team workspace, called a FlatCrate.</p>
+            <p className="mt-5 max-w-xl text-lg leading-relaxed text-slate-100">Use your assigned models in the browser, FlatCoworker or FlatCode. Choose from 69 public Marketplace integrations. Admins set read and write access for each member of a team workspace, called a FlatCrate.</p>
             <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-4 text-sm font-semibold">
               <a href="#browser" className="inline-flex items-center gap-2 rounded-lg bg-white px-5 py-3 text-sky-950 hover:bg-sky-100">Browser chat <ArrowDown size={16} aria-hidden="true" /></a>
               <a href="#setup" className="inline-flex items-center gap-2 hover:underline">Connect a device <ArrowDown size={16} aria-hidden="true" /></a>
@@ -177,14 +177,20 @@ export default function GatewayPage() {
         <p className="mt-6 text-sm leading-relaxed text-slate-600">Current and future team members can read uploaded files, not each other’s chats or sign-ins. Linking a local project in FlatCoworker does not sync that folder. <a className="font-semibold text-sky-800 underline underline-offset-4" href="#simulator">Try the permission simulator</a>.</p>
       </Section>
 
-      <Section id="services" eyebrow={`FlatClaw ${SITE_VERSION} · Public Marketplace`} title="39 bundled integrations"
+      <Section id="services" eyebrow={`FlatClaw ${SITE_VERSION} · Public Marketplace`} title="69 bundled integrations"
         lede={<>In the Portal, open <strong>Your apps and teams → Browse integrations</strong>. Choose a workspace and search by service or task. Compare <strong>Read tools</strong> and <strong>Actions</strong> before adding as many integrations as you need. Listing a tool does not grant access.</>}>
         <dl className="divide-y divide-slate-200 border-y border-slate-200 leading-relaxed text-slate-600">
           <div className="grid gap-3 py-6 md:grid-cols-[1fr_2fr] md:gap-8">
-            <dt className="text-xl font-semibold text-slate-900">8 pinned upstream kits</dt>
+            <dt className="text-xl font-semibold text-slate-900">38 pinned upstream kits</dt>
             <dd>
-              <p className="mb-2 font-semibold text-sky-800">400 tools in these kits: 212 reads and 188 actions that require review.</p>
-              <p>Notion, Todoist, GitLab and Supabase support reads and proposed changes. Context7, Brave Search, Tavily and Perplexity are read-only.</p>
+              <p className="mb-2 font-semibold text-sky-800">848 tools in these kits: 660 reads and 188 actions that require review.</p>
+              <p>Notion, Todoist, GitLab and Supabase support reads and proposed changes. Context7, Brave Search, Tavily, Perplexity and the 30 new kits are read-only.</p>
+              <details className="mt-2">
+                <summary className="cursor-pointer font-semibold text-sky-800 hover:underline">30 new read-only integrations</summary>
+                <p className="mt-2"><strong>No sign-in:</strong> Ant Design, DuckDuckGo, Hacker News, Open-Meteo, Semantic Scholar, shadcn/ui, Tailwind CSS, Time MCP, VoltAgent Examples, Weather MCP and Yahoo Finance.</p>
+                <p className="mt-2"><strong>Connect your account:</strong> Axiom, DeepL, Exa, Firecrawl, Hetzner Cloud, Klaviyo, Linkup, Microsoft Clarity, NASA Open Data, OpenAlex, Pinecone, Pipedrive, Rollbar, Runpod, Search1API, SendGrid, Serper, Xero and YNAB.</p>
+                <p className="mt-2">All require workspace access. Searches can consume provider credits. Check each provider’s terms before commercial use.</p>
+              </details>
             </dd>
           </div>
           <div className="grid gap-3 py-6 md:grid-cols-[1fr_2fr] md:gap-8">

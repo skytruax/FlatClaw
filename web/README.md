@@ -4,7 +4,7 @@ The [FlatClaw website](https://flatclaw.org/) is a static export. It explains se
 
 ## Release information
 
-**v0.4.14 | December 22, 2026**
+**v0.4.15 | December 22, 2026**
 
 | Page | Source of truth |
 |---|---|
@@ -12,7 +12,7 @@ The [FlatClaw website](https://flatclaw.org/) is a static export. It explains se
 | [FlatCode](https://flatclaw.org/flatcode/#download) | This source release keeps the [VSIX manifest](data/flatcode.json) unchanged. Package links and `SHA256SUMS` stay on v0.4.13 for 7.9.6 (Linux x64) and v0.4.11 for 7.9.5 (other listed platforms). The [PyCharm manifest](data/flatcode-pycharm.json) is separate. |
 | [FlatCoworker](https://flatclaw.org/flatcoworker/) | [Native 0.3.5 preview](../flatcoworker/README.md#build-from-source): source only, no public installers. The single GitHub source ZIP includes the complete tagged tree needed to build on Windows x64/ARM64, macOS ARM64/Intel and Linux x64. |
 | [FlatClaw Gateway](https://flatclaw.org/gateway/) | [Portal setup and migration](../portal/README.md#flatclaw-gateway) and [service capabilities](../mcp/public/README.md). Browser chat uses the signed-in Portal session. Installed apps use individual device keys. FlatCrates set shared file and service access per member. |
-| [Public Marketplace](https://flatclaw.org/gateway/#services) | Count the 39 bundled integrations separately from private tools. The [8 pinned upstream kits](../mcp/public/upstream/catalog.json) cover 400 tools (212 reads and 188 review-required actions). The [26 fixed read adapters](../mcp/public/business/catalog.mjs) and [5 managed connectors](../mcp/public/README.md#managed-service-capabilities) are additional integrations. |
+| [Public Marketplace](https://flatclaw.org/gateway/#services) | Count the 69 bundled integrations separately from private tools. The [38 pinned upstream kits](../mcp/public/upstream/catalog.json) cover 848 tools (660 reads and 188 review-required actions). The [26 fixed read adapters](../mcp/public/business/catalog.mjs) and [5 managed connectors](../mcp/public/README.md#managed-service-capabilities) are additional integrations. |
 
 The [FlatCode release script](../flatcode/build/release.py) prepares eligible VSIX files, `SHA256SUMS` and the website manifest. It does not upload packages. Check that every asset on the tagged public release matches the manifest before publishing links. Do not advertise a platform just because a build script supports it.
 

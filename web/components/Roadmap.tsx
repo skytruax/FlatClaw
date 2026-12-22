@@ -6,7 +6,7 @@ const milestones = [
     version: `${SITE_VERSION} · ${SITE_RELEASE_DATE}`,
     status: "Current",
     points: [
-      "The public Marketplace bundles 39 integrations: 8 pinned upstream kits, 26 fixed read adapters and 5 managed connectors. The kits alone cover 400 tools: 212 reads and 188 actions that require Portal review.",
+      "The public Marketplace now includes 69 integrations: 38 pinned upstream kits, 26 fixed read adapters and 5 managed connectors. The 30 new kits add 448 read-only tools without changing anyone’s access.",
       "Admins set read and write access per member in each FlatCrate. Private tools sit outside the public catalog. Members can add public integrations for read-only use where allowed.",
       `FlatCoworker ${nativeDesktop.version} remains a source-only preview for Windows x64 and ARM64, Apple silicon and Intel Macs, and Linux x64. You can also use Gateway in the browser without a download.`,
       `This is a FlatClaw source release. FlatCode for VS Code keeps the existing VSIX packages, including ${extension.version} for Linux x64.`,

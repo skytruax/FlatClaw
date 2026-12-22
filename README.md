@@ -20,13 +20,13 @@
 
 **FlatClaw is an open-source Private AI Platform.** Run the Portal, OpenClaw agents and inference in your own cloud account or on your own hardware. Give people access to models, tools and shared files from the browser, VS Code or a native desktop app. You choose which services can receive data, including whether to use hosted inference.
 
-## v0.4.14 release scope
+## v0.4.15 release scope
 
-**December 22, 2026.** Search the [39 public integrations](mcp/public/README.md) by service or tool in **FlatCrates > Browse integrations**. Administrators assign read or read and write access to each team member independently of file uploads. Private tools stay separate. Connect a provider once in the Portal and use the assigned tools in [browser chat](portal/README.md#browser-chat), FlatCoworker or FlatCode.
+**December 22, 2026.** Search the [69 public integrations](mcp/public/README.md) by service or tool in **FlatCrates > Browse integrations**. The 30 new integrations add read-only lookups for search, finance, analytics, development and research. Administrators assign service access separately from file uploads. Use assigned tools in [browser chat](portal/README.md#browser-chat), FlatCoworker or FlatCode.
 
 | Component | Get started |
 |---|---|
-| **Portal 0.4.14 and FlatClaw Gateway** | [Upgrade the control service](portal/README.md#upgrade-and-migration), check [member permissions](portal/README.md#flatcrate-permissions) and review [service setup](portal/README.md#service-setup) and [built-in tools](portal/README.md#built-in-tools). |
+| **Portal 0.4.15 and FlatClaw Gateway** | [Upgrade the control service](portal/README.md#upgrade-and-migration), check [member permissions](portal/README.md#flatcrate-permissions) and review [service setup](portal/README.md#service-setup) and [built-in tools](portal/README.md#built-in-tools). |
 | **FlatCoworker 0.3.5** | [Build the native desktop preview from source](flatcoworker/README.md#build-from-source). Unsigned installers remain private. |
 | **FlatCode for VS Code** | 7.9.6 preview on Linux x64, 7.9.5 on other listed platforms. See the [VS Code guide](flatcode/README.md). Check the [VSIX version and SHA-256](https://flatclaw.org/flatcode/#download) before installing. Use VS Code 1.105.1 or later. |
 
@@ -237,7 +237,7 @@ It is the SGLang base plus a single `entrypoint.sh` layer, built registry-to-reg
 
 ## Verification
 
-For v0.4.14, follow the [Portal checks](portal/README.md#local-development), [FlatCode instructions](flatcode/README.md#build-it-yourself) and [native desktop guide](flatcoworker/README.md). Use disposable accounts and synthetic files. Compare a reader and a writer in one FlatCrate. Check a refused upload, a declined read, a denied service change and key revocation. Confirm a local PDF is not a team upload and check a queued task's eventual result in **Run history**. A local fixture is not evidence of live provider or cross-platform support.
+For v0.4.15, follow the [Portal checks](portal/README.md#local-development), [FlatCode instructions](flatcode/README.md#build-it-yourself) and [native desktop guide](flatcoworker/README.md). Use disposable accounts and synthetic files. Compare a reader and a writer in one FlatCrate. Check a refused upload, a declined read, a denied service change and key revocation. Confirm a local PDF is not a team upload and check a queued task's eventual result in **Run history**. A local fixture is not evidence of live provider or cross-platform support.
 
 ### Historical checks
 
@@ -313,7 +313,12 @@ These notes describe the indicated versions only, not the current release.
 - **Four model classes, and a build for each.** Small, mid, flagship and frontier, as the Managed Service Subscription has them. The builds page carries a machine to buy and a cloud node for each class, hardware prices with the date they were read, and estimates at the on-demand list prices of Azure and AWS read from the providers' own price lists.
 - **Amazon Ergo is the frontier model.** It replaces GLM-5.2. Its weights as released are 626 GB, so the frontier footprint is eight H200-class or B200-class GPUs.
 
-### v0.4.14 (this release)
+### v0.4.15 (this release)
+
+- **Browse integrations** now lists 69 public services. The 38 pinned MCP servers offer 660 reads and 188 approval-required actions. All 448 new tools are read-only. Adding a service to the catalog does not assign it to anyone.
+- **Gateway discovery** can queue a full catalog of lookups while keeping the limit of 32 active connections. Tool calls are never queued or replayed.
+
+### v0.4.14
 
 - **Browse integrations** covers 39 public services. Eight pinned kits expose 212 reads and 188 approval-required actions. Self-service and organization defaults remain read-only. Private tools never appear in the catalog.
 - **Atlassian Cloud** adds browser authorization alongside existing API tokens. The Portal checks account changes during sign-in and during approval.

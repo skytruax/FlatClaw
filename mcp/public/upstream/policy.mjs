@@ -9,6 +9,34 @@ const uuid = /^(?:[a-f\d]{32}|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/i;
 const notionQueries = new Set(["API-post-search", "API-query-data-source"]);
 const costTypes = new Map([["create_project", "project"], ["create_branch", "branch"]]);
 
+// Some providers interpolate identifiers into request paths. Limit those
+// fields independently of the (often just string) upstream schema.
+const pathFields = {
+  xero: /Id$|Ids$|ID[12]?$/,
+  ynab: /Ids?$/,
+  pipedrive: /Id$/,
+  klaviyo: /(?:^|_)ids?$/,
+  sendgrid: /(?:^|_)id$/,
+  deepl: /Id$/,
+  shadcn_ui: /^(componentName|blockName)$/,
+  ant_design: /^componentName$/,
+  tailwind_css: /^framework$/,
+  pinecone: /^name$/,
+  hacker_news: /^(username|itemId)$/,
+  hetzner_cloud: /^(id|action_id|id_or_name)$/,
+  nasa: /^(asteroid_id|project_id)$/,
+  runpod: /^(id|.*Ids?|owner|repoOwner)$/,
+  openalex: /(?:^|_)ids?$/,
+  semantic_scholar: /Ids?$/,
+  firecrawl: /^(paperId|seed_ids)$/,
+};
+const identifier = /^[a-zA-Z0-9_:@+-][a-zA-Z0-9_.:@+ -]{0,199}$/;
+const controlled = {
+  search_one_api: ['crawl_results'], pinecone: ['llm_provider', 'llm_model'],
+  klaviyo: ['fetch_all', 'max_results'], hetzner_cloud: ['auto_paginate'],
+  runpod: ['includeConfig'], nasa: ['max_images'],
+};
+
 // The provider performs the retrieval. Do not accept credentials, local names,
 // private literal addresses or non-web schemes as crawl targets.
 function webAddress(value) {
@@ -33,6 +61,18 @@ function checkFields(service, input, depth = 0) {
 
 function checkArguments(service, name, args) {
   checkFields(service, args);
+  if (Object.hasOwn(pathFields, service)) {
+    for (const [field, value] of Object.entries(args)) {
+      if (value == null || !pathFields[service].test(field)) continue;
+      for (const part of Array.isArray(value) ? value : [value]) {
+        if (typeof part === 'number' && Number.isSafeInteger(part) && part >= 0) continue;
+        if (typeof part !== 'string') reject();
+        if (service === 'xero' ? !uuid.test(part) : !identifier.test(part)) reject();
+      }
+    }
+  }
+  if (service === 'yahoo_finance' && args.ticker && !/^[\w^][\w.=-]{0,39}$/.test(args.ticker)) reject();
+  if (service === 'sendgrid' && args.email && /[\s\\/%?#]/.test(args.email)) reject();
   if (service === "gitlab") return gitlabArguments(name, args);
   if (service === "notion") {
     if (name === "API-post-search" && args.filter &&
@@ -80,6 +120,16 @@ export function definition(service, item, write) {
   if (schema.type !== "object" || item.execution?.taskSupport === "required") throw new Error("Unsupported MCP tool");
   schema.properties ??= {};
   schema.additionalProperties = false;
+  const fixed = {};
+  for (const key of controlled[service] ?? []) {
+    if (!Object.hasOwn(schema.properties, key)) continue;
+    delete schema.properties[key];
+    if (['fetch_all', 'auto_paginate', 'includeConfig'].includes(key)) fixed[key] = false;
+    if (['max_images', 'crawl_results'].includes(key)) fixed[key] = 0;
+  }
+  if (service === 'firecrawl' && name === 'firecrawl_search') {
+    schema.properties = { query: schema.properties.query, limit: schema.properties.limit };
+  }
   if (service === "brave_search") {
     for (const key of ["user-agent", "accept", "cache-control", "api-version", "goggles"]) delete schema.properties[key];
   }
@@ -106,7 +156,7 @@ export function definition(service, item, write) {
   return { tool, parse(args) {
     validate ??= validator.getValidator(inputSchema);
     if (!validate(args).valid) reject();
-    return checkArguments(service, name, args);
+    return { ...checkArguments(service, name, args), ...fixed };
   } };
 }
 

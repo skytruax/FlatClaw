@@ -1,0 +1,258 @@
+{
+  "ant_design": {
+    "sample": {},
+    "excluded": []
+  },
+  "axiom": {
+    "sample": {},
+    "excluded": ["queryApl", "getDatasetInfoAndSchema"]
+  },
+  "clarity": {
+    "sample": {"query":"Top browsers in the last 3 days"},
+    "excluded": ["list-session-recordings"]
+  },
+  "deepl": {
+    "sample": {},
+    "excluded": ["translate-document"]
+  },
+  "duckduckgo": {
+    "sample": {"query":"fixture","count":1,"safeSearch":"strict"},
+    "excluded": []
+  },
+  "exa": {
+    "sample": {"query":"fixture","numResults":1},
+    "excluded": ["web_fetch_exa", "agent_run"]
+  },
+  "firecrawl": {
+    "sample": {"query":"fixture","limit":2},
+    "excluded": [
+      "firecrawl_scrape", "firecrawl_map", "firecrawl_find_tools", "firecrawl_search_feedback", "firecrawl_feedback",
+      "firecrawl_crawl", "firecrawl_check_crawl_status", "firecrawl_agent", "firecrawl_agent_status",
+      "firecrawl_interact", "firecrawl_interact_stop", "firecrawl_parse", "firecrawl_monitor_create",
+      "firecrawl_monitor_list", "firecrawl_monitor_get", "firecrawl_monitor_update", "firecrawl_monitor_delete",
+      "firecrawl_monitor_run", "firecrawl_monitor_checks", "firecrawl_monitor_check", "firecrawl_credit_usage"
+    ]
+  },
+  "hacker_news": {
+    "sample": {"query":"typesetting","hitsPerPage":2},
+    "excluded": []
+  },
+  "hetzner_cloud": {
+    "sample": {},
+    "excluded": [
+      "hcloud_apply_firewall_to_server", "hcloud_certificate_retry_action", "hcloud_create_certificate",
+      "hcloud_create_firewall", "hcloud_create_floating_ip", "hcloud_create_load_balancer", "hcloud_create_network",
+      "hcloud_create_placement_group", "hcloud_create_primary_ip", "hcloud_create_server", "hcloud_create_ssh_key",
+      "hcloud_create_volume", "hcloud_create_zone", "hcloud_delete_certificate", "hcloud_delete_firewall",
+      "hcloud_delete_floating_ip", "hcloud_delete_image", "hcloud_delete_load_balancer", "hcloud_delete_network",
+      "hcloud_delete_placement_group", "hcloud_delete_primary_ip", "hcloud_delete_server", "hcloud_delete_ssh_key",
+      "hcloud_delete_volume", "hcloud_delete_zone", "hcloud_delete_zone_rrset",
+      "hcloud_firewall_apply_to_resources_action", "hcloud_firewall_remove_from_resources_action",
+      "hcloud_firewall_set_rules_action", "hcloud_floating_ip_assign_action",
+      "hcloud_floating_ip_change_dns_ptr_action", "hcloud_floating_ip_change_protection_action",
+      "hcloud_floating_ip_unassign_action", "hcloud_get_certificate", "hcloud_get_certificate_action",
+      "hcloud_get_certificates_actions", "hcloud_get_certificates_actions_id", "hcloud_get_firewall",
+      "hcloud_get_firewall_action", "hcloud_get_firewalls_actions", "hcloud_get_firewalls_actions_id",
+      "hcloud_get_server_metrics_raw", "hcloud_get_server_raw", "hcloud_get_ssh_key", "hcloud_get_zone_rrset",
+      "hcloud_get_zone_rrsets", "hcloud_get_zone_zonefile", "hcloud_image_change_protection_action",
+      "hcloud_list_certificate_actions", "hcloud_list_certificates", "hcloud_list_firewall_actions",
+      "hcloud_list_firewalls", "hcloud_list_servers_raw", "hcloud_list_ssh_keys",
+      "hcloud_load_balancer_add_service_action", "hcloud_load_balancer_add_target_action",
+      "hcloud_load_balancer_attach_to_network_action", "hcloud_load_balancer_change_algorithm_action",
+      "hcloud_load_balancer_change_dns_ptr_action", "hcloud_load_balancer_change_protection_action",
+      "hcloud_load_balancer_change_type_action", "hcloud_load_balancer_delete_service_action",
+      "hcloud_load_balancer_detach_from_network_action", "hcloud_load_balancer_disable_public_interface_action",
+      "hcloud_load_balancer_enable_public_interface_action", "hcloud_load_balancer_remove_target_action",
+      "hcloud_load_balancer_update_service_action", "hcloud_network_add_route_action",
+      "hcloud_network_add_subnet_action", "hcloud_network_change_ip_range_action",
+      "hcloud_network_change_protection_action", "hcloud_network_delete_route_action",
+      "hcloud_network_delete_subnet_action", "hcloud_post_zone_rrsets", "hcloud_primary_ip_assign_action",
+      "hcloud_primary_ip_change_dns_ptr_action", "hcloud_primary_ip_change_protection_action",
+      "hcloud_primary_ip_unassign_action", "hcloud_raw_request", "hcloud_server_add_to_placement_group_action",
+      "hcloud_server_attach_iso_action", "hcloud_server_attach_to_network_action", "hcloud_server_backup",
+      "hcloud_server_change_alias_ips_action", "hcloud_server_change_dns_ptr_action",
+      "hcloud_server_change_protection_action", "hcloud_server_change_type", "hcloud_server_change_type_action",
+      "hcloud_server_create_image_action", "hcloud_server_detach_from_network_action",
+      "hcloud_server_detach_iso_action", "hcloud_server_disable_backup_action", "hcloud_server_disable_rescue_action",
+      "hcloud_server_enable_backup_action", "hcloud_server_enable_rescue_action", "hcloud_server_power",
+      "hcloud_server_poweroff_action", "hcloud_server_poweron_action", "hcloud_server_reboot_action",
+      "hcloud_server_rebuild", "hcloud_server_rebuild_action", "hcloud_server_remove_from_placement_group_action",
+      "hcloud_server_request_console_action", "hcloud_server_rescue", "hcloud_server_reset_action",
+      "hcloud_server_reset_password_action", "hcloud_server_shutdown_action", "hcloud_server_snapshot",
+      "hcloud_update_certificate", "hcloud_update_firewall", "hcloud_update_floating_ip", "hcloud_update_image",
+      "hcloud_update_load_balancer", "hcloud_update_network", "hcloud_update_placement_group",
+      "hcloud_update_primary_ip", "hcloud_update_server", "hcloud_update_ssh_key", "hcloud_update_volume",
+      "hcloud_update_zone", "hcloud_update_zone_rrset", "hcloud_volume_attach_action",
+      "hcloud_volume_change_protection_action", "hcloud_volume_detach_action", "hcloud_volume_resize_action",
+      "hcloud_wait_action", "hcloud_zone_change_primary_nameservers_action", "hcloud_zone_change_protection_action",
+      "hcloud_zone_change_ttl_action", "hcloud_zone_import_zonefile_action", "hcloud_zone_rrset_add_records_action",
+      "hcloud_zone_rrset_change_protection_action", "hcloud_zone_rrset_change_ttl_action",
+      "hcloud_zone_rrset_remove_records_action", "hcloud_zone_rrset_set_records_action",
+      "hcloud_zone_rrset_update_records_action"
+    ]
+  },
+  "klaviyo": {
+    "sample": {},
+    "excluded": [
+      "klaviyo_profiles_create", "klaviyo_profiles_update", "klaviyo_profiles_upsert", "klaviyo_profiles_merge",
+      "klaviyo_profiles_subscribe", "klaviyo_profiles_unsubscribe", "klaviyo_profiles_suppress",
+      "klaviyo_profiles_unsuppress", "klaviyo_profiles_bulk_import", "klaviyo_lists_create", "klaviyo_lists_update",
+      "klaviyo_lists_delete", "klaviyo_lists_add_profiles", "klaviyo_lists_remove_profiles",
+      "klaviyo_campaigns_create", "klaviyo_campaigns_update", "klaviyo_campaigns_delete", "klaviyo_campaigns_clone",
+      "klaviyo_campaigns_send", "klaviyo_campaigns_cancel_send", "klaviyo_campaigns_estimate_recipients",
+      "klaviyo_campaigns_update_message", "klaviyo_campaigns_assign_template", "klaviyo_events_create",
+      "klaviyo_events_bulk_create", "klaviyo_segments_create", "klaviyo_segments_update", "klaviyo_segments_delete",
+      "klaviyo_templates_create", "klaviyo_templates_update", "klaviyo_templates_delete", "klaviyo_templates_clone",
+      "klaviyo_templates_render", "klaviyo_flows_update", "klaviyo_flows_delete", "klaviyo_flow_actions_update",
+      "klaviyo_tags_create", "klaviyo_tags_update", "klaviyo_tags_delete", "klaviyo_tag_groups_create",
+      "klaviyo_tag_groups_update", "klaviyo_tag_groups_delete", "klaviyo_tags_add_to_resource",
+      "klaviyo_tags_remove_from_resource"
+    ]
+  },
+  "linkup": {
+    "sample": {"query":"fixture","depth":"fast","maxResults":1},
+    "excluded": ["linkup-research", "linkup-get-research", "linkup-fetch"]
+  },
+  "nasa": {
+    "sample": {"q":"moon"},
+    "excluded": [
+      "nasa_gibs", "nasa_cmr", "nasa_firms", "nasa_exoplanet", "nasa_osdr_files", "nasa_tle", "nasa_ssc_observatories",
+      "nasa_ssc_locations", "nasa_trek_layers", "nasa_trek_tile", "nasa_mast_observations", "nasa_mast_products",
+      "nasa_tess_ffi", "jpl_sbdb", "jpl_nhats", "jpl_sentry", "jpl_horizons", "jpl_horizons_file",
+      "jpl_periodic_orbits", "jpl_scout", "jpl_mission_design"
+    ]
+  },
+  "open_meteo": {
+    "sample": {"name":"London"},
+    "excluded": []
+  },
+  "openalex": {
+    "sample": {"query":"lunar cartography"},
+    "excluded": []
+  },
+  "pinecone": {
+    "sample": {},
+    "excluded": [
+      "create-document-index", "upsert-documents", "search-document-index", "create-index-for-model", "upsert-records",
+      "search-records", "rerank-documents", "cascading-search"
+    ]
+  },
+  "pipedrive": {
+    "sample": {"limit":5},
+    "excluded": []
+  },
+  "rollbar": {
+    "sample": {"limit":5},
+    "excluded": ["get-item-details", "get-version", "update-item"]
+  },
+  "runpod": {
+    "sample": {},
+    "excluded": [
+      "list-endpoints", "list-templates", "run-endpoint", "runsync-endpoint", "get-job-status", "stream-job",
+      "cancel-job", "retry-job", "endpoint-health", "purge-endpoint-queue", "stream-pod-logs", "stream-worker-logs",
+      "deploy-hub-repo", "set-endpoint-gpus", "describe-tool", "add-organization-group-member",
+      "attach-cost-center-resource", "attach-tag-resource", "create-cluster", "create-cost-center",
+      "create-delegation", "create-endpoint", "create-external-volume", "create-global-volume",
+      "create-network-volume", "create-organization-group", "create-organization-invite", "create-organization-role",
+      "create-pod", "create-registry", "create-secret", "create-tag", "create-template", "delete-cluster",
+      "delete-cost-center", "delete-endpoint", "delete-external-volume", "delete-global-volume",
+      "delete-network-volume", "delete-organization-group", "delete-organization-invite", "delete-organization-role",
+      "delete-organization-user", "delete-pod", "delete-queued-pod", "delete-registry", "delete-secret", "delete-tag",
+      "delete-template", "detach-cost-center-resource", "detach-tag-resource", "exec-pod", "get-account",
+      "get-cluster", "get-endpoint", "get-endpoint-build", "get-external-volume", "get-organization",
+      "get-organization-group", "get-organization-invite", "get-organization-role",
+      "get-organization-role-capabilities", "get-organization-user", "get-pod", "get-queued-pod", "get-registry",
+      "get-secret", "get-ssh-keys", "get-template", "get-template-readme", "list-audit-logs", "list-cluster-pods",
+      "list-clusters", "list-delegations", "list-endpoint-builds", "list-endpoint-releases", "list-endpoint-workers",
+      "list-external-volumes", "list-organization-group-members", "list-organization-groups",
+      "list-organization-invites", "list-organization-roles", "list-organization-users", "list-pods",
+      "list-queued-pods", "list-registries", "list-secrets", "pod-action", "remove-organization-group-member",
+      "revoke-delegation", "update-cluster", "update-cost-center", "update-endpoint", "update-external-volume",
+      "update-external-volume-authentication", "update-global-volume", "update-network-volume",
+      "update-organization-group", "update-organization-role", "update-organization-user", "update-pod",
+      "update-registry", "update-secret", "update-ssh-keys", "update-tag", "update-template"
+    ]
+  },
+  "search_one_api": {
+    "sample": {"query":"fixture","max_results":1},
+    "excluded": ["crawl", "sitemap"]
+  },
+  "semantic_scholar": {
+    "sample": {"query":"lunar cartography","limit":2},
+    "excluded": []
+  },
+  "sendgrid": {
+    "sample": {"page_size":5},
+    "excluded": [
+      "get_automation", "update_automation_settings", "update_automation_step", "delete_automation",
+      "open_automation_creator", "open_automation_editor", "open_single_send_creator", "open_single_send_stats",
+      "create_email_list", "update_email_list", "delete_email_list", "open_segment_creator", "create_contact",
+      "create_contact_with_lists", "open_csv_uploader", "create_custom_field", "update_custom_field",
+      "delete_custom_field", "create_sender", "delete_contact", "remove_contact_from_lists", "get_contact",
+      "update_contact", "delete_sender", "update_segment", "delete_segment", "send_mail", "get_template",
+      "create_template", "update_template", "delete_template", "create_template_version", "get_template_version",
+      "update_template_version", "delete_template_version", "create_html_template", "open_template_editor",
+      "create_suppression_group", "update_suppression_group", "delete_suppression_group", "add_group_suppressions",
+      "remove_group_suppression", "add_global_suppression", "delete_global_suppression", "delete_bounce",
+      "delete_block", "delete_spam_report", "delete_invalid_email", "create_authenticated_domain",
+      "update_authenticated_domain", "delete_authenticated_domain", "validate_authenticated_domain",
+      "create_branded_link", "update_branded_link", "delete_branded_link", "validate_branded_link",
+      "list_event_webhooks", "get_event_webhook", "create_event_webhook", "update_event_webhook",
+      "delete_event_webhook", "test_event_webhook", "list_inbound_parse_settings", "get_inbound_parse_setting",
+      "create_inbound_parse_setting", "update_inbound_parse_setting", "delete_inbound_parse_setting",
+      "update_click_tracking_settings", "update_google_analytics_settings", "update_open_tracking_settings",
+      "update_subscription_tracking_settings", "get_address_whitelist_settings", "update_address_whitelist_settings",
+      "update_bounce_purge_settings", "update_footer_settings", "update_forward_bounce_settings",
+      "update_forward_spam_settings", "list_api_keys", "get_api_key", "list_teammates", "get_teammate",
+      "list_pending_teammates", "get_ip_address", "get_ip_pool", "get_ip_warmup_status", "list_allowed_ips",
+      "get_allowed_ip", "list_access_activity", "create_design", "get_design", "update_design", "delete_design",
+      "duplicate_design", "get_prebuilt_design", "duplicate_prebuilt_design", "validate_email", "get_message_details"
+    ]
+  },
+  "serper": {
+    "sample": {"query":"fixture","num_results":1},
+    "excluded": ["deep_research"]
+  },
+  "shadcn_ui": {
+    "sample": {},
+    "excluded": ["get_component_metadata", "get_directory_structure", "apply_theme", "list_themes", "get_theme"]
+  },
+  "tailwind_css": {
+    "sample": {"colorName":"blue"},
+    "excluded": ["install_tailwind", "convert_css_to_tailwind", "generate_color_palette", "generate_component_template"]
+  },
+  "time": {
+    "sample": {"timezone":"UTC"},
+    "excluded": []
+  },
+  "voltagent": {
+    "sample": {"query":"typescript"},
+    "excluded": [
+      "search_voltagent_docs", "get_voltagent_doc", "list_voltagent_docs", "get_voltagent_example",
+      "list_voltagent_changelogs", "get_voltagent_changelog", "search_voltagent_changelogs"
+    ]
+  },
+  "weather": {
+    "sample": {"query":"Chicago"},
+    "excluded": ["get_weather_imagery", "save_location", "list_saved_locations", "get_saved_location", "remove_saved_location"]
+  },
+  "xero": {
+    "sample": {},
+    "excluded": [
+      "delete-timesheet", "create-contact", "create-credit-note", "create-manual-journal", "create-invoice",
+      "create-quote", "create-payment", "create-item", "create-bank-transaction", "create-timesheet",
+      "create-tracking-category", "create-tracking-options", "update-contact", "update-credit-note", "update-invoice",
+      "update-manual-journal", "update-quote", "update-item", "update-bank-transaction", "approve-timesheet",
+      "add-timesheet-line", "update-timesheet-line", "revert-timesheet", "update-tracking-category",
+      "update-tracking-options"
+    ]
+  },
+  "yahoo_finance": {
+    "sample": {"ticker":"MSFT"},
+    "excluded": []
+  },
+  "ynab": {
+    "sample": {},
+    "excluded": []
+  }
+}

@@ -18,7 +18,7 @@ const writes = upstream.find(s => s.id === "gitlab").writes;
 const team = { ...reads, gitlab: [...reads.gitlab, ...writes] };
 const personal = { gitlab: reads.gitlab };
 const services = Object.keys(team);
-assert.equal(services.length, 39);
+assert.equal(services.length, 69);
 assert.equal(personal.gitlab.length, 131);
 assert.equal(writes.length, 133);
 assert.equal(new Set(team.gitlab).size, 264);
@@ -125,7 +125,7 @@ try {
   await status.click();
   await page.locator(".quick-input-widget .monaco-list-row").filter({ hasText: "Open my approvals" }).first().waitFor();
   await page.keyboard.press("Escape");
-  console.log("ok    All 39 connections, 264 GitLab tools and one pending write");
+  console.log(`ok    All ${services.length} connections, 264 GitLab tools and one pending write`);
   // An already advertised action must fail at dispatch even before the panel refreshes its cache.
   grant = reads;
   await check(team, "gitlab", "create_issue", "Denied by current policy");
