@@ -1,6 +1,7 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { catalog } from "./catalog.mjs";
+import { errorProblem, problemError, problems, statusProblem } from "../problems.mjs";
 
 const slots = /\{(\w+)\}/g;
 const identifier = /^[\w=-][\w.=-]{0,149}$/;
@@ -13,9 +14,9 @@ function schema(op) {
 
 async function request(service, op, args, token, fetcher) {
   const expected = schema(op).required;
-  if (Object.keys(args).length !== expected.length || expected.some(k => typeof args[k] !== "string")) throw new Error("Invalid arguments");
+  if (Object.keys(args).length !== expected.length || expected.some(k => typeof args[k] !== "string")) throw problemError(problems.arguments);
   const url = new URL(service.base + op.path.replace(slots, (_, key) => {
-    if (!identifier.test(args[key])) throw new Error("Invalid identifier");
+    if (!identifier.test(args[key])) throw problemError(problems.arguments);
     return encodeURIComponent(args[key]);
   }));
   const headers = new Headers({ Accept: "application/json" });
@@ -23,7 +24,7 @@ async function request(service, op, args, token, fetcher) {
   const body = op.body && { ...op.body };
   if (op.query) {
     const q = args.query.trim();
-    if (!q || q.length > 400) throw new Error("Invalid query");
+    if (!q || q.length > 400) throw problemError(problems.arguments);
     if (body) body[op.query] = q;
     else url.searchParams.set(op.query, q);
   }
@@ -32,7 +33,8 @@ async function request(service, op, args, token, fetcher) {
     method: body ? "POST" : "GET", body: JSON.stringify(body) });
   if (!result.ok || !result.body) {
     await result.body?.cancel();
-    throw new Error("Provider error");
+    // The status is a number the provider chose. Its body and headers stay here.
+    throw problemError(result.ok ? problems.empty : statusProblem(result.status));
   }
   let size = 0;
   const chunks = [];
@@ -42,7 +44,8 @@ async function request(service, op, args, token, fetcher) {
     chunks.push(chunk);
   }
   const data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  if (data?.errors || data?.success === false) throw new Error("Query failed");
+  // Cloudflare answers every success with an empty errors list.
+  if ((Array.isArray(data?.errors) ? data.errors.length : data?.errors) || data?.success === false) throw problemError(problems.rejected);
   const text = JSON.stringify(data, (key, value) => /password|passwd|token|private_key|secret|start_url|join_url|^env$|^environment$/i.test(key) ? undefined : value);
   if (text.includes(JSON.stringify(token).slice(1, -1))) throw new Error("Credential in result");
   return text.length <= 100000 ? text : `${text.slice(0, 100000)}\n[Result truncated]`;
@@ -61,9 +64,10 @@ export function createServer(id, token, fetcher = fetch) {
       if (!op) throw new Error("Unknown operation");
       const text = await request(service, op, params.arguments ?? {}, token, fetcher);
       return { content: [{ type: "text", text }] };
-    } catch {
-      // Never relay provider errors, headers or URLs to a model.
-      return { isError: true, content: [{ type: "text", text: "Could not read from this account. Check inputs and access." }] };
+    } catch (error) {
+      // Never relay provider errors, headers or URLs to a model. One fixed
+      // sentence says whether to change the arguments, reconnect or wait.
+      return { isError: true, content: [{ type: "text", text: errorProblem(error) }] };
     }
   });
   return server;

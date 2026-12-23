@@ -1,6 +1,7 @@
 import "@/lib/openclaw/services";
 import { authorize, deviceUser, refused } from "@/lib/flatcode/access";
 import { approvalInbox, isManagedApprovalId } from "@/lib/flatcode/approvals";
+import { reportFailure } from "@/lib/http/failure";
 import type { PendingApproval, ResolvedApproval } from "@/lib/openclaw/approvals";
 
 export const runtime = "nodejs";
@@ -35,7 +36,8 @@ export async function GET(req: Request) {
       pending: pending.slice(0, 50).map(summary), resolved: resolved.slice(0, 50).map(summary),
       incomplete, truncated: pending.length > 50 || resolved.length > 50,
     }, { headers: { "Cache-Control": "private, no-store" } });
-  } catch {
+  } catch (error) {
+    reportFailure("Approvals list for a device could not be loaded", error);
     return refused(502, "inbox_unavailable", "Could not load approvals.");
   }
 }

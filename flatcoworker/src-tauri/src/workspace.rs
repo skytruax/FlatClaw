@@ -181,22 +181,26 @@ impl Workspace {
     }
 
     pub async fn assignments(&mut self, window: &WebviewWindow) -> Reply {
-        let spaces = self.gateway()?.spaces().await;
-        let spaces = spaces.and_then(|list| self.project_spaces(list));
+        // A listing that failed says nothing about what is assigned. A lost
+        // connection, a timeout or a server error must leave every project,
+        // conversation, draft and folder link in place and only be reported.
+        let spaces = self
+            .gateway()?
+            .spaces()
+            .await
+            .and_then(|list| self.project_spaces(list))?;
         let destination = self
             .gateway()?
             .space()
             .and_then(|id| self.managed.write_destination(id))
             .map(str::to_owned);
-        let removed = self.managed.assign(spaces.as_ref().unwrap_or(&Value::Null));
+        let removed = self.managed.assign(&spaces);
         self.removed(window, removed)?;
         // File grants can change independently of the /session validator.
         if let Some(space) = self.gateway()?.space() {
             if destination.as_deref() != self.managed.write_destination(space) {
                 let files = spaces
-                    .as_ref()
-                    .ok()
-                    .and_then(Value::as_array)
+                    .as_array()
                     .and_then(|list| list.iter().find(|entry| entry["id"] == space))
                     .map(|entry| &entry["files"]);
                 let event = json!({"connection":self.gateway()?.view["connection"],"project":space,"files":files,"fileAccessChanged":true});
@@ -207,7 +211,7 @@ impl Workspace {
                 notify(window, event)?;
             }
         }
-        spaces
+        Ok(spaces)
     }
 
     fn project_spaces(&self, mut list: Value) -> Reply {
@@ -304,17 +308,15 @@ impl Workspace {
         let api = self.client.as_mut().ok_or("Not connected.")?;
         match api.refresh_for(Some(space)).await {
             Ok(changed) => Ok(changed),
-            Err(e) if e == "revoked" => Err(e),
-            Err(e) => {
+            // The Gateway refused this workspace: the assignment is gone.
+            Err(e) if e == "policy" => {
                 self.managed.remove(space);
                 self.removed(window, vec![space.to_owned()])?;
-                if e == "policy" {
-                    return Err(
-                        "Access to this workspace was denied. Refresh your projects.".into(),
-                    );
-                }
-                Err(e)
+                Err("Access to this workspace was denied. Refresh your projects.".into())
             }
+            // A timeout, a busy model server or a lost connection says nothing
+            // about the assignment. The project stays and the failure is reported.
+            Err(e) => Err(e),
         }
     }
 
@@ -439,8 +441,7 @@ impl Workspace {
     pub async fn check(&mut self, window: &WebviewWindow, result: Reply) -> Reply {
         match result.as_ref().err().map(String::as_str) {
             Some("revoked") => {
-                let reason =
-                    "This device was revoked or needs an update. Connect with a new device token.";
+                let reason = "This device was revoked. Connect with a new device token.";
                 self.disconnect(window, reason).await?;
                 Err(reason.into())
             }

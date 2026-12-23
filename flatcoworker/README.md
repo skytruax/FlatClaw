@@ -1,4 +1,4 @@
-# FlatCoworker 0.3.5
+# FlatCoworker 0.3.6
 
 FlatCoworker is a native desktop workspace for [FlatClaw Gateway](../flatcode/CONTRACT.md), direct provider chat and offline editing. This **source preview** has no verified public installers. [Build locally](#build-from-source) and do not distribute unsigned builds.
 
@@ -38,9 +38,17 @@ Example: *Compare the team estimate with the notes in my local project.* Each so
 
 On a compatible Gateway, ask for a private PDF, review the request and choose a new file in the native save dialog. Canceling does not create a file. To publish a reply instead, use **Save to team** and choose Markdown or PDF where enabled. PDF creation supports simple formatting and Western European text, up to 64,000 UTF-8 bytes, 40 pages and 1 MiB. It does not require Poppler.
 
-## Linux project tools
+## Project tools
 
 Open a trusted folder under **Local Projects**, save any editor changes, choose a **Tools** model and select **Auto-approve > Enable project tools > Apply**. Direct providers also require **Agent** mode. This is separate from file permissions. Quick chat, team folders, scheduled tasks and remote connectors never receive these capabilities. Managed projects require the recognized Gateway Bash policy; missing or different policies disable the feature.
+
+What a system offers depends on the sandbox it has. No system runs a command outside a sandbox.
+
+| System | Commands | Web search | Chrome | Computer use |
+|---|---|---|---|---|
+| Linux | Bash in bubblewrap | Yes | With Chrome installed | With Xvfb installed |
+| macOS | Experimental Bash in the system sandbox | Yes | No | No |
+| Windows | No | Yes | No | No |
 
 Example: *Run the project's tests, fix the failing calculation, run the tests again and check the diff.*
 
@@ -50,7 +58,13 @@ Example: *Run the project's tests, fix the failing calculation, run the tests ag
 - **Web search** sends the approved query to DuckDuckGo and returns up to ten results. Review the query and online browser actions before sending: a model can include private text in them even when the browser cannot access local files. Public sites may block automated requests.
 - **Computer use** launches a GUI command on a fresh offline 1024 x 768 virtual display. The model can request clicks, text, key chords and waits in one batch. Window information and, for vision models, a screenshot go back to the model. It cannot operate your real desktop. Browser, search and virtual display requests always ask.
 
-Use a recent Linux system with user namespaces, `close_range`, bubblewrap with descriptor mounts, Bash and Python 3 in `/usr/bin`. Install the relevant command-line tools system-wide. Chrome needs `/opt/google/chrome/chrome`; GUI automation needs Xvfb, libX11 and libXtst. The app does not fall back to an unrestricted host shell. Projects with nested mounts, hard-linked regular files, special files or unreadable directories can be refused. These tools are not available on Windows or macOS yet.
+**On Linux**, use a system with user namespaces, `close_range`, bubblewrap 0.8 or later, Bash and Python 3 in `/usr/bin`. Install the relevant command-line tools system-wide. Chrome needs `/opt/google/chrome/chrome`; GUI automation needs Xvfb, libX11 and libXtst. The app does not fall back to an unrestricted host shell. Projects with nested mounts, special files, unreadable directories or a file that is hard-linked to a place outside the project are refused. Files linked to each other inside the project are accepted. Commands that do not name Git get the project's existing `.git` folder or worktree pointer file read-only. This does not prevent creating a new repository in a folder without one. Commands that name Git ask every time except for the two automatic reads above. The automatic `git diff` leaves out environment, key and credential files.
+
+Before distributing any macOS build, run `cargo test --locked --manifest-path src-tauri/Cargo.toml` on both Apple silicon and Intel Macs. Cross-compilation does not verify sandbox confinement.
+
+**On macOS**, Bash commands run under the system sandbox (`/usr/bin/sandbox-exec`) with the system's Bash 3.2. The project keeps its real path. The sandbox rules let a command read and write the project folder and a private temporary folder that is removed afterward, and read the operating system and the tools installed for the whole computer, including Homebrew. They close your home folder, disks under `/Volumes`, the shared `/tmp` and other temporary files, the terminals of your other windows, your preferences and keychain, and the list of your running programs. Use `$TMPDIR` in place of `/tmp`. Folders that you keep outside those places, for example under `/opt`, stay readable. The rules open no network address, local ones included, so a test that connects to `localhost` fails there. For a command that does not name Git they also close every `.git` folder, in the project or below it, to changes and to being created, and no command may move or remove the project folder itself. The same project checks apply as on Linux. When a command returns, times out or is stopped, the app ends everything it started, including programs that left its process group. A program that also cleared its environment stays inside the sandbox but is not ended. Before the first command of a session the app runs a test command inside the same rules, and it keeps commands off if that test could read, write or reach anything it should not. Git comes from Xcode Command Line Tools or Homebrew. Web search runs in the app and needs no Python.
+
+**On Windows**, web search is available. Bash commands, Chrome and computer use are not offered.
 
 ## Chat controls
 
@@ -61,7 +75,7 @@ Use a recent Linux system with user namespaces, `close_range`, bubblewrap with d
 ## Direct or offline
 
 - **Use another provider**: choose Synthetic or OpenAI and enter that provider's API key. Check the chat model ID under **Advanced settings**. For an OpenAI-compatible endpoint, enter the API base including its version (for example, `https://provider.example/v1`), not `/chat/completions`, the exact model ID and a key if required. HTTP is allowed only on loopback. Select **Start chatting**. Messages, attachments and approved tool results go directly to the provider, outside Gateway policy and budgets.
-- **Work offline**: create or open a local project folder to edit text files and review changes against Git HEAD. Save edits before leaving the project. Sending a message requires a connection. With a compatible direct provider and an open folder, **Chat** and **Plan** can request read-only listing, text search and file reads. **Agent** can also propose text file creation or edits and use [Linux project tools](#linux-project-tools) when enabled. There is no interactive terminal.
+- **Work offline**: create or open a local project folder to edit text files and review changes against Git HEAD. Save edits before leaving the project. Sending a message requires a connection. With a compatible direct provider and an open folder, **Chat** and **Plan** can request read-only listing, text search and file reads. **Agent** can also propose text file creation or edits and use [project tools](#project-tools) when enabled. There is no interactive terminal.
 
 ## Models and privacy
 
@@ -91,12 +105,12 @@ Run `npm start` for development. The release executable is `src-tauri/target/rel
 Linux smoke tests use disposable profiles and loopback fixtures. Install `webkit2gtk-driver`, `xvfb`, `xauth` and `xdotool` (plus ImageMagick's `import` for screenshots), then run:
 
 ```sh
-xvfb-run -a -s '-screen 0 1440x960x24' npm run test:desktop  # all six suites
+xvfb-run -a -s '-screen 0 1440x960x24' npm run test:desktop  # all seven suites
 npm run test:project       # project tests only
 npm run test:screenshots   # synthetic WebP images in out/screenshots/ for local review
 ```
 
-On Linux, run `python3 -I -B -m unittest discover -s test -p '*_test.py'` for offline helper checks. After building the UI, run `cargo test --locked --manifest-path src-tauri/Cargo.toml live_project_sandbox -- --ignored` on a host with the sandbox dependencies, Node, Git and `xmessage` to test the actual native launcher. This fixture needs user namespaces and is excluded from the standard container suite.
+On Linux, run `python3 -I -B -m unittest discover -s test -p '*_test.py'` for offline helper checks. After building the UI, run `cargo test --locked --manifest-path src-tauri/Cargo.toml live_project_sandbox -- --ignored` on a host with the sandbox dependencies, Node, Git and `xmessage` to test the actual native launcher. This fixture needs user namespaces and is excluded from the standard container suite. On macOS the Rust tests include a live test of the sandbox launcher, which needs Git from Xcode Command Line Tools. The web search has one live test for any system: `cargo test --locked --manifest-path src-tauri/Cargo.toml live_search -- --ignored`.
 
 The private preview workflow also runs a native approval smoke test on macOS and Windows. It builds a disposable copy with a unique application ID and a loopback Gateway. The test checks automatic transcript lookup, opt-out, review of a mislabeled write and isolation of the Portal sign-in. The test script is not part of the installer.
 

@@ -4,7 +4,7 @@
   "tag": "v7.9.0",
   "commit": "d472b22d96acf6fd51994ada3ed94f80d788eb48",
   "released": "2026-12-15",
-  "layer": 6,
+  "layer": 7,
   "publish": [
     "linux-x64",
     "linux-arm64",

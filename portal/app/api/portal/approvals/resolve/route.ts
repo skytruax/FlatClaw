@@ -45,6 +45,8 @@ export async function POST(req: Request) {
       if (!result) return missing();
       if (result.decision === "expired")
         return NextResponse.json({ ...result, ok: false, error: "This request expired." }, { status: 410 });
+      if (result.decision === "busy")
+        return NextResponse.json({ ...result, ok: false, error: "This service is busy with another request. Nothing was sent. Decide again in a moment." }, { status: 409 });
       if (result.decision === "failed")
         return NextResponse.json({ ...result, ok: false, error: "Execution could not be confirmed. Check the service before sending another request." }, { status: 502 });
       return NextResponse.json({ ok: true, ...result });

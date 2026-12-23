@@ -2,7 +2,13 @@
 (vscode) => {
   "use strict";
   const post = (action, data) => vscode.postMessage({ type: "flatcodeTimer", action, ...data });
+  // Agent Manager nests a second session provider for its sub-agent inspector.
+  // Only the first provider reports the open chat. The inspector would report
+  // "no chat", which ends the to-do check and hides the chat from the timer.
+  let bound = false;
   globalThis.flatcodeSessionTimer = (session, effect, cleanup) => {
+    if (bound) return;
+    bound = true;
     let previous;
     effect(() => {
       const chat = session.currentSession();
@@ -25,7 +31,7 @@
       session.setSessionModel(data.id, data.providerID, data.modelID);
     };
     addEventListener("message", pick);
-    cleanup(() => { removeEventListener("message", pick); post("focus"); });
+    cleanup(() => { bound = false; removeEventListener("message", pick); post("focus"); });
   };
 
   let section;

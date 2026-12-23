@@ -77,8 +77,15 @@ async function buildPinned(target, dir, checkout, { repository, version, tag, co
     for (const name of ['typeahead', 'ime-enter']) {
       helpers.set(name, git('show', `${commit}:packages/kilo-vscode/webview-ui/src/utils/${name}.ts`));
     }
-    const sources = 'packages/llm, packages/schema and packages/kilo-vscode webview helpers';
-    return { licenses, helpers, manifest: { repository, version, tag, commit, sha256 },
+    // The macOS launcher of project commands starts from Kilo's own Seatbelt rules
+    // and adds what a command may read and write. Only the rule text is taken.
+    const policy = /^export const base = `([^`\\]+)`\n$/.exec(
+      git('show', `${commit}:packages/kilo-sandbox/src/seatbelt-base.ts`).toString());
+    if (!policy || policy[1].includes('${') || !policy[1].startsWith('(version 1)\n\n(deny default)\n')) {
+      throw new Error('Kilo Code Seatbelt rules changed shape. Review them before building.');
+    }
+    const sources = 'packages/llm, packages/schema, packages/kilo-vscode webview helpers and the packages/kilo-sandbox Seatbelt base rules';
+    return { licenses, helpers, seatbelt: policy[1], manifest: { repository, version, tag, commit, sha256 },
       notice: `Kilo Code ${version} (${sources})\n${url}/tree/${commit}\n${license}` };
   }
 }

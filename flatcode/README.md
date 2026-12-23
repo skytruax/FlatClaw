@@ -4,7 +4,7 @@ The coding agent of FlatClaw, as an extension for VS Code. It reads and changes 
 and shows every step.
 
 **[Download FlatCode and verify its checksum](https://flatclaw.org/flatcode/#download)**. Use VS Code 1.105.1 or later.
-FlatClaw v0.4.13 includes the [7.9.6 Linux x64 preview](https://github.com/skytruax/FlatClaw/releases/tag/v0.4.13).
+FlatClaw v0.4.16 includes the [7.9.7 Linux x64 preview](https://github.com/skytruax/FlatClaw/releases/tag/v0.4.16).
 Windows, Apple silicon and Linux ARM64 remain on [7.9.5](https://github.com/skytruax/FlatClaw/releases/tag/v0.4.11). See
 [checksums](../web/data/flatcode.json). Install the matching VSIX over your current extension and reload the window.
 
@@ -14,7 +14,7 @@ Windows, Apple silicon and Linux ARM64 remain on [7.9.5](https://github.com/skyt
 
 **With a provider of your own.** Choose a supported provider or a compatible endpoint, including one on your own hardware.
 
-**With [FlatClaw Gateway](#flatclaw-gateway-setup) (preview).** Use the v0.4.13 Portal for the current tools and per-member permissions.
+**With [FlatClaw Gateway](#flatclaw-gateway-setup) (preview).** Use the v0.4.16 Portal for the current tools and per-member permissions.
 Your administrator assigns models, service permissions and limits. Open **Your apps and teams** in the Portal,
 connect your accounts and [create a key for this installation](#connect-an-app).
 
@@ -53,7 +53,7 @@ one follow-up if the session is busy. It does not interrupt a request, start wor
 active goal's loop. This can send conversation history to the selected provider and use credits. The timer does
 not queue automatic continuations for the local Claude Code integration.
 
-**Continue unfinished to-dos** is a separate option in the same section, new in 7.9.6.
+**Continue unfinished to-dos** is a separate option in the same section. In 7.9.7 the watch stays active across follow-ups and manual compaction.
 Select the open chat and check the box. You do not need to set a timer or switch models.
 If you just reopened an old chat, send a message such as "Continue the unfinished work" so the watch has a new
 turn to check. The option requires a connected model with tools and excludes the local Claude Code integration.
@@ -166,7 +166,7 @@ instead of trying another provider. Unassign an alias before changing its model 
 
 ## Desktop preview
 
-[FlatCoworker 0.3.5](../flatcoworker/README.md) is a separate native source preview, not part of the VSIX.
+[FlatCoworker 0.3.6](../flatcoworker/README.md) is a separate native source preview, not part of the VSIX.
 It can open a local project alongside a team and request [file listings and reads in normal chat](../flatcoworker/README.md#work-with-files).
 Review each request. PDF text extraction needs Poppler installed on the workstation. See [build instructions](../flatcoworker/README.md#build-from-source),
 [upgrading the shared core](UPSTREAM.md#4-taking-over-a-release-of-kilo) and [desktop signing](PUBLISHING.md#7-flatcoworker-desktop).

@@ -10,6 +10,7 @@ import { figmaTools } from "./figma-tools";
 import { cratesFor, serviceModeFor } from "@/lib/flatcode/crates";
 import { isServiceEnabled } from "../managed-mcp";
 import { figma, fireflies, slack, type ReadService } from "./provider-api";
+import { argumentsProblem, errorProblem, problemError, problems, schemaDetail } from "@/lib/flatcode/tool-problems";
 
 function read<T extends z.ZodRawShape>(
   name: string, description: string, shape: T,
@@ -20,7 +21,11 @@ function read<T extends z.ZodRawShape>(
     name, description, annotations: { readOnlyHint: true },
     inputSchema: z.toJSONSchema(schema, { target: "draft-7", io: "input" }) as Tool["inputSchema"],
   };
-  return { tool, call: (secret: string, args: unknown) => run(secret, schema.parse(args)) };
+  return { tool, call: (secret: string, args: unknown) => {
+    const input = schema.safeParse(args);
+    if (!input.success) throw problemError(argumentsProblem(schemaDetail(input.error)));
+    return run(secret, input.data);
+  } };
 }
 
 const transcriptId = z.string().regex(/^[\w-]{1,100}$/);
@@ -121,7 +126,7 @@ export async function figmaCredential(userId: string) {
     return { token: accessToken, oauth: true };
   }
   const token = (await readServiceCredential(userId, "figma"))?.secret;
-  if (!token) throw new Error("Disconnected");
+  if (!token) throw problemError(problems.credential);
   return { token, oauth: false };
 }
 
@@ -159,14 +164,16 @@ export async function crateTransport(userId: string, service: string, crateId: s
       } else {
         if (!adapter) throw new Error("Unknown tool");
         const credential = await readServiceCredential(userId, service);
-        if (!credential?.secret || !await assigned()) throw new Error("Disconnected");
+        if (!credential?.secret) throw problemError(problems.credential);
+        if (!await assigned()) throw new Error("Disconnected");
         result = await adapter.call(credential.secret, args);
       }
       if (!await assigned()) throw new Error("Disconnected");
       return { content: [{ type: "text", text: JSON.stringify(result) }] };
-    } catch {
-      // Do not let the SDK serialize a fetch, vault, or provider exception.
-      return { isError: true, content: [{ type: "text", text: "Unable to complete this read." }] };
+    } catch (error) {
+      // Do not let the SDK serialize a fetch, vault, or provider exception. One
+      // fixed sentence says whether to change the arguments, reconnect or wait.
+      return { isError: true, content: [{ type: "text", text: errorProblem(error) }] };
     }
   });
   const [client, upstream] = InMemoryTransport.createLinkedPair();

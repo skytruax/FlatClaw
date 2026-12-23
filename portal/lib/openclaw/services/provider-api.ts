@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { problemError, textProblem } from "@/lib/flatcode/tool-problems";
 
 export type ReadService = "fireflies" | "figma" | "slack";
 
@@ -11,7 +12,8 @@ export async function providerJson(url: URL, init: RequestInit, secret: string) 
   });
   if (!response.ok || !response.body) {
     await response.body?.cancel();
-    throw new Error("Provider request rejected");
+    // The status is a number the provider chose. Its body and headers stay here.
+    throw Object.assign(new Error("Provider request rejected"), { status: response.status });
   }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -39,7 +41,8 @@ export async function fireflies(key: string, query: string, variables: object = 
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({ query, variables }),
   }, key);
-  if (result.errors) throw new Error("Fireflies query rejected");
+  // The error codes choose the sentence the model gets. The messages stay here.
+  if (result.errors) throw problemError(textProblem(JSON.stringify(result.errors).slice(0, 2000)));
   return z.record(z.string(), z.unknown()).parse(result.data);
 }
 
@@ -55,7 +58,8 @@ export async function slack(token: string, method: SlackMethod, params: Record<s
   const result = await providerJson(new URL(`https://slack.com/api/${method}`), {
     method: "POST", headers: { Authorization: `Bearer ${token}` }, body: new URLSearchParams(params),
   }, token);
-  if (result.ok !== true) throw new Error("Slack request rejected");
+  // Slack answers 200 with a short code such as invalid_auth, ratelimited or channel_not_found.
+  if (result.ok !== true) throw problemError(textProblem(typeof result.error === "string" ? result.error : ""));
   return result;
 }
 

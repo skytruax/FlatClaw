@@ -1,16 +1,16 @@
 {
-  "version": "7.9.6",
-  "released": "December 21, 2026",
-  "release": "v0.4.13",
+  "version": "7.9.7",
+  "released": "December 22, 2026",
+  "release": "v0.4.16",
   "vscode": "1.105.1",
   "files": [
     {
       "system": "linux",
       "label": "Intel or AMD (x64)",
       "main": true,
-      "file": "flatcode-7.9.6-linux-x64.vsix",
-      "bytes": 124456603,
-      "sha256": "4ac5f1aff483f31312ca1b3576a18f6cc6228cd95a9aca847bc336a2ca363935"
+      "file": "flatcode-7.9.7-linux-x64.vsix",
+      "bytes": 124586715,
+      "sha256": "72072800ca770f6b25dbb174b4d525551721eb7b29a9fef718a7449aba0b081e"
     }
   ],
   "previous": {

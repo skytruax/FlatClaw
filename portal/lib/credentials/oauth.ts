@@ -45,7 +45,11 @@ export interface OauthTokenStatus {
   identity: string | null;
   scope: string | null;
   expiresAt: Date | null;
+  /** When the row last changed, which includes every refresh of the access token. */
   updatedAt: Date | null;
+  /** When the member last gave consent. A refresh of the access token does not move it.
+   * Use this, not updatedAt, to tell whether a connection is still the same one. */
+  grantedAt: Date | null;
 }
 
 export async function setServiceOauthToken(
@@ -103,8 +107,11 @@ export async function setServiceOauthToken(
         record.refreshIv = previous.refreshIv;
         record.refreshAuthTag = previous.refreshAuthTag;
       }
-      const result = tx.update(oauth).set(record).where(and(eq(oauth.id, previous.id),
-        eq(oauth.updatedAt, previous.updatedAt))).run();
+      // createdAt holds the time of the member's consent. A refresh keeps it, so
+      // that the hourly rotation of an access token is not taken for a changed
+      // connection by open chats, pending approvals and connected devices.
+      const result = tx.update(oauth).set(refreshing ? record : { ...record, createdAt: now })
+        .where(and(eq(oauth.id, previous.id), eq(oauth.updatedAt, previous.updatedAt))).run();
       if (!result.changes) throw new Error("Authorization changed during update");
     } else {
       tx.insert(oauth).values({ id: randomUUID(), userId, service, ...record, createdAt: now }).run();
@@ -177,6 +184,7 @@ export async function readServiceOauthStatus(
       scope: schema.serviceOauthTokens.scope,
       expiresAt: schema.serviceOauthTokens.expiresAt,
       updatedAt: schema.serviceOauthTokens.updatedAt,
+      grantedAt: schema.serviceOauthTokens.createdAt,
     })
     .from(schema.serviceOauthTokens)
     .where(
@@ -193,6 +201,7 @@ export async function readServiceOauthStatus(
       scope: null,
       expiresAt: null,
       updatedAt: null,
+      grantedAt: null,
     };
   }
   return { connected: true, ...rows[0] };

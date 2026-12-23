@@ -45,7 +45,8 @@ for (const { service, label, name, field, help, description } of providers) {
     },
     async readStatus(userId) {
       const oauth = await readServiceOauthStatus(userId, service);
-      if (oauth.connected) return { connected: true, identity: oauth.identity, updatedAt: oauth.updatedAt?.getTime(), meta: { auth: "oauth" } };
+      // The time of consent identifies this connection. A token refresh must not look like a new one.
+      if (oauth.connected) return { connected: true, identity: oauth.identity, updatedAt: oauth.grantedAt?.getTime(), meta: { auth: "oauth" } };
       const status = await readServiceStatus(userId, service, true);
       const identity = typeof status.data?.identity === "string" ? status.data.identity : null;
       return {

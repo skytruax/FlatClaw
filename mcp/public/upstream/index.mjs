@@ -8,6 +8,7 @@ import catalog from "./catalog.json" with { type: "json" };
 import pkg from "./package.json" with { type: "json" };
 import { confirmCost, definition } from "./policy.mjs";
 import { scheduleMetadata } from "./gitlab.mjs";
+import { argumentsProblem, errorProblem, problems, textProblem } from "../problems.mjs";
 
 const addon = catalog.find(({ id }) => id === process.env.FLATCLAW_ADDON);
 if (!addon) {
@@ -49,6 +50,10 @@ if (addon.id === "supabase") {
 const upstream = new Client({ name: "flatclaw", version: pkg.version });
 const server = new Server({ name: addon.id, version: pkg.version }, { capabilities: { tools: {} } });
 const failure = text => ({ isError: true, content: [{ type: "text", text }] });
+// A kit without an account has no connection for the member to check.
+const provider = sentence => sentence === problems.credential && !addon.secretEnv ? problems.rejected : sentence;
+// What one result may carry to a model. A long thread or list would otherwise fill its context.
+const MAX_TEXT = 100_000;
 
 // Only expose the reviewed tool definitions and text results. List and
 // dispatch use the same closed set for the current member's grant.
@@ -87,23 +92,32 @@ async function start() {
     let fields;
     try {
       fields = input.parse(params.arguments ?? {});
-    } catch {
-      return failure("Invalid tool arguments");
+    } catch (error) {
+      // What the schema check found goes back to the model that sent the arguments.
+      return failure(argumentsProblem(error?.detail));
     }
     try {
       if (addon.id === "supabase" && write) fields = await confirmCost(upstream, params.name, fields);
       signal.throwIfAborted();
       const result = await upstream.callTool({ name: params.name, arguments: fields }, undefined, { signal, timeout: 45_000 });
-      if (result.isError) return failure("Provider rejected the request");
+      // The kit's own account of the failure stays here. Its kind decides the sentence.
+      if (result.isError) {
+        return failure(provider(textProblem(result.content?.filter(item => item.type === "text").map(item => item.text).join("\n"))));
+      }
       if (!addon.tools.includes(params.name)) return { content: [{ type: "text", text: "Action completed." }] };
+      let room = MAX_TEXT;
       const content = result.content.filter(item => item.type === "text").map(({ text }) => {
         if (addon.id === "gitlab" && params.name === "list_pipeline_schedules") text = scheduleMetadata(text);
-        return { type: "text", text: token ? text.replaceAll(token, "[redacted]") : text };
+        if (token) text = text.replaceAll(token, "[redacted]");
+        if (text.length > room) text = `${text.slice(0, room)}\n[Result truncated]`;
+        room = Math.max(0, room - text.length);
+        return { type: "text", text };
       });
-      return content.length ? { content } : failure("No text available for this result.");
-    } catch {
+      return content.length ? { content } : failure(problems.empty);
+    } catch (error) {
       // Provider errors can contain headers, full request bodies and API keys.
-      return failure("Upstream request failed");
+      // Only the status, code and type of the error choose the sentence.
+      return failure(provider(errorProblem(error)));
     }
   });
   await server.connect(new StdioServerTransport(process.stdin, process.stdout, { maxBufferSize: 272 * 1024 }));

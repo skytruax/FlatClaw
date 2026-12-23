@@ -12,6 +12,9 @@ const validId = /^[a-zA-Z0-9_-]{1,80}$/;
 const maxBytes = 8 * 1024 * 1024;
 export const maxAttachmentBytes = 4 * 1024 * 1024;
 
+// Refusals that concern one request and leave the tab's access as it was.
+const ONE_REQUEST = new Set(["tool_not_allowed", "model_not_allowed", "file_exists", "reasoning_unavailable"]);
+
 export async function connect(account: string, agent: string, project: string, lifetime: AbortSignal, invalidate: () => void) {
   function stale(): never {
     if (!lifetime.aborted) invalidate();
@@ -32,9 +35,13 @@ export async function connect(account: string, agent: string, project: string, l
     });
     abort.throwIfAborted();
     if (!response.ok) {
-      if (response.status === 401 || response.status === 403) stale();
       const error = response.headers.get("content-type")?.includes("application/json") ? (await response.json()).error : null;
-      if (response.status === 409 && error?.code !== "file_exists") stale();
+      // The tab cannot continue once the session, the account or its access is
+      // gone. A refusal for one service, one model or one file is an ordinary
+      // error: the member reads its message and the chats stay.
+      const { status } = response;
+      if (status === 401 || (status === 403 && !ONE_REQUEST.has(error?.code)) ||
+          (status === 409 && !ONE_REQUEST.has(error?.code))) stale();
       throw new Error(typeof error?.message === "string" ? error.message : `Gateway request failed (HTTP ${response.status}).`);
     }
     if (revision && response.headers.has(REVISION) && response.headers.get(REVISION) !== revision) stale();

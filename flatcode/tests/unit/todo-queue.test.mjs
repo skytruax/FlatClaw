@@ -93,13 +93,82 @@ test("opt-in before the first checklist waits without prompting, then retires on
   assert.equal(watching(), false);
 });
 
-test("completed or cancelled boards retire without prompting, even on the first read", async t => {
-  const { watch, watching, tick, prompts, state } = await fixture(t);
-  state.board = [done, { ...open, status: "cancelled" }];
+test("a finished list at opt-in keeps the watch for the next list, which retires it when it is done", async t => {
+  const { watch, watching, tick, prompts, state, last, focus, notices } = await fixture(t);
+  const finished = [done, { ...open, status: "cancelled" }];
+  state.board = finished;
   await watch();
   await tick();
-  assert.equal(watching(), false);
+  const reads = state.reads;
+  await tick();
+  assert.equal(watching(), true);
+  assert.equal(state.reads, reads, "the same reply is not read again");
   assert.deepEqual(prompts, []);
+  state.board = [...finished, open];
+  last.id = "msg_next_list";
+  await focus();
+  await tick();
+  assert.equal(prompts.length, 1);
+  state.board = [...finished, { ...open, status: "completed" }];
+  last.id = "msg_done";
+  await focus();
+  await tick();
+  assert.equal(watching(), false);
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(notices, []);
+});
+
+test("the member's own message between reminders is not counted as no progress", async t => {
+  const { watch, watching, chat, tick, prompts, last, focus, notices } = await fixture(t);
+  await watch();
+  await tick();
+  assert.equal(prompts.length, 1);
+  // The member sends a follow-up. The agent answers it and stops with the same item open.
+  await chat.send(null, { type: "sendMessage", sessionID: id });
+  last.id = "msg_after_follow_up";
+  await focus();
+  await tick();
+  assert.equal(watching(), true);
+  assert.equal(prompts.length, 2);
+  assert.deepEqual(notices, []);
+  // A reminder that changes nothing still ends the watch.
+  last.id = "msg_stalled";
+  await focus();
+  await tick();
+  assert.equal(watching(), false);
+  assert.match(notices[0], /paused/);
+  assert.equal(prompts.length, 2);
+});
+
+test("a follow-up typed while a question is open keeps the watch", async t => {
+  const { watch, watching, chat, tick, prompts, last, focus } = await fixture(t);
+  await watch();
+  // Kilo's page dismisses the open question itself when the member sends a message.
+  await chat.send(null, { type: "questionReject" });
+  await chat.send(null, { type: "sendMessage", sessionID: id });
+  assert.equal(watching(), true);
+  last.id = "msg_answered";
+  await focus();
+  await tick();
+  assert.equal(watching(), true);
+  assert.equal(prompts.length, 1);
+});
+
+test("a manual compaction waits for the next reply instead of ending the watch", async t => {
+  const { watch, watching, tick, prompts, last, focus, state } = await fixture(t);
+  last.summary = true;
+  await watch();
+  await tick();
+  const reads = state.reads;
+  await tick();
+  assert.equal(watching(), true);
+  assert.equal(state.reads, reads, "the summary is not read again");
+  assert.deepEqual(prompts, []);
+  delete last.summary;
+  last.id = "msg_after_compaction";
+  await focus();
+  await tick();
+  assert.equal(prompts.length, 1);
 });
 
 test("during a check, a newer user message wins and the next reply uses the new board", async t => {
@@ -125,7 +194,7 @@ test("during a check, a newer user message wins and the next reply uses the new 
   assert.doesNotMatch(prompts[0].parts[0].text, /Review the change/);
 });
 
-for (const action of ["abort", "reject", "questionReject", "disable", "close", "switch", "expiry"]) {
+for (const action of ["abort", "reject", "disable", "close", "switch", "expiry"]) {
   test(`${action} cancels even an outstanding board read`, async t => {
     const { chat, sdk, tick, watch, watching, focus, prompts } = await fixture(t);
     const reading = Promise.withResolvers();
@@ -135,7 +204,6 @@ for (const action of ["abort", "reject", "questionReject", "disable", "close", "
     assert.equal(watching(), true);
     if (action === "abort") await chat.send(null, { type: "abort", sessionID: id });
     if (action === "reject") await chat.send(null, { type: "permissionResponse", sessionID: id, response: "reject" });
-    if (action === "questionReject") await chat.send(null, { type: "questionReject" });
     if (action === "disable") await watch(false);
     if (action === "close") chat.close();
     if (action === "switch") await focus({ modelID: "different" });

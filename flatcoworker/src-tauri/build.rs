@@ -8,10 +8,16 @@ fn main() {
     const MANIFEST: &str = "../out/native/core.json";
     const ENGINE: &str = "../out/native/engine.js";
     const UI: &str = "../out/native/ui.js";
+    const SEATBELT: &str = "../out/native/seatbelt-base.sb";
     const REBUILD: &str = "Run npm run build:ui in flatcoworker to rebuild the shared engine";
-    for file in [PIN, MANIFEST, ENGINE, UI] {
+    for file in [PIN, MANIFEST, ENGINE, UI, SEATBELT] {
         println!("cargo:rerun-if-changed={file}");
     }
+    // The macOS launcher includes these rules. An older UI build does not have them.
+    assert!(
+        fs::metadata(SEATBELT).is_ok_and(|m| m.is_file()),
+        "{REBUILD}"
+    );
     let load =
         |path| serde_json::from_slice::<Value>(&fs::read(path).expect(REBUILD)).expect(REBUILD);
     let pin = load(PIN);

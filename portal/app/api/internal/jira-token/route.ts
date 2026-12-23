@@ -3,6 +3,7 @@ import "@/lib/openclaw/services/jira.plugin";
 import { isServiceEnabled } from "@/lib/openclaw/managed-mcp";
 import { resolveCapabilityToken } from "@/lib/oauth/capability-tokens";
 import { jiraBinding, readJiraCredential } from "@/lib/credentials/jira";
+import { reportFailure } from "@/lib/http/failure";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -47,7 +48,8 @@ export async function GET(req: Request) {
       ...(creds.auth === "oauth" ? { cloud_id: creds.cloudId, access_token: creds.accessToken }
         : { email: creds.email, api_token: creds.apiToken }),
     }, { headers });
-  } catch {
+  } catch (error) {
+    reportFailure("Atlassian credential could not be issued to its connector", error);
     return NextResponse.json({ ok: false, error: "Unable to authorize Atlassian" }, { status: 502, headers });
   }
 }

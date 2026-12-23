@@ -18,6 +18,7 @@ type Handlers = {
 type Schema = { type: string; properties?: Record<string, unknown>; required?: string[]; additionalProperties?: boolean };
 type Tool = { name: string; alias: string; description: string; parameters: Schema; service?: string; automatic?: boolean };
 const MAX_ACTIONS = 16;
+const MAX_FAILURES = 2;
 const MAX_RESULT = 64_000;
 const MAX_TEXT = 256 * 1024;
 const encoder = new TextEncoder();
@@ -104,10 +105,21 @@ const routineReads = new Map([
   ["essentials", new Set(["count_text", "summarize_numbers"])],
 ]);
 
-async function catalog(gateway: Gateway, signal: AbortSignal, services = gateway.services) {
+// With `unavailable`, a service that cannot list its tools is left out of this
+// turn and named there, so one broken connection does not stop every other tool.
+async function catalog(gateway: Gateway, signal: AbortSignal, services = gateway.services, unavailable?: string[]) {
   const tools: Tool[] = [];
   for (const service of services) {
-    const result = await gateway.rpc(service, "tools/list", {}, signal);
+    let result;
+    try {
+      result = await gateway.rpc(service, "tools/list", {}, signal);
+    } catch (error) {
+      // An expired tab or a stopped turn ends here. So does a recheck of one service before a call.
+      if (!unavailable || signal.aborted) throw error;
+      console.warn(`Could not list the tools of ${service}. It is left out of this turn.`, error);
+      unavailable.push(service);
+      continue;
+    }
     if (!Array.isArray(result.tools)) throw new Error(`Invalid tool list for ${service}.`);
     const names = new Set<string>();
     for (const { name, description, inputSchema, _meta } of result.tools) {
@@ -274,7 +286,13 @@ export async function runTurn(gateway: Gateway, model: Model, history: Exchange[
     { role: "user", content: await userContent(question, files, model) },
   ];
   if (toolsEnabled) ui.status("Checking available tools...");
-  const remote = toolsEnabled ? await catalog(gateway, signal) : [];
+  const unavailable: string[] = [];
+  const remote = toolsEnabled ? await catalog(gateway, signal, gateway.services, unavailable) : [];
+  signal.throwIfAborted();
+  if (unavailable.length) {
+    (messages[0] as { content: string }).content += `\nThese connected services could not be reached and have no tools in this turn: ${unavailable.join(", ")}. Say so if the request needs one of them.`;
+    exchange.actions.push(...unavailable.map(service => `${service}: unavailable`));
+  }
   let enabled = page(remote);
   const fixed = toolsEnabled ? [...fileTools] : [];
   if (enabled.length < remote.length) fixed.push(tool("find_company_tools",
@@ -282,6 +300,7 @@ export async function runTurn(gateway: Gateway, model: Model, history: Exchange[
     { query: { type: "string" } }));
   const used = new Set<string>();
   const snapshots = new Map<string, File>();
+  let failures = 0;
   for (let step = 0; step <= MAX_ACTIONS; step++) {
     signal.throwIfAborted();
     const allowed = used.size === MAX_ACTIONS ? [] : [...fixed, ...enabled];
@@ -322,6 +341,7 @@ export async function runTurn(gateway: Gateway, model: Model, history: Exchange[
       await gateway.revalidate(signal);
       signal.throwIfAborted();
       let result: string;
+      let failed = false;
       if (service) {
         // A provider can change a catalog without rotating the session revision.
         // Rebind by service and original name, not the model's positional alias.
@@ -333,8 +353,18 @@ export async function runTurn(gateway: Gateway, model: Model, history: Exchange[
         }
         const response = await gateway.rpc(service, "tools/call", { name, arguments: args }, signal);
         signal.throwIfAborted();
-        if (response.isError) throw new Error(`${service} could not complete ${name}.`);
-        if (service === "essentials" && name === "create_pdf") {
+        const said = (parts: unknown) => Array.isArray(parts)
+          ? parts.filter((part: { type: string }) => part.type === "text").map((part: { text: string }) => part.text).join("\n") : "";
+        if (response.isError) {
+          // The Gateway describes a failed call in its own fixed words, never the
+          // provider's (lib/flatcode/tool-problems.ts). The model receives them,
+          // so it can correct its arguments or tell the member what to do. A
+          // third failure in one turn ends the turn with the reason.
+          const reason = said(response.content).slice(0, 600) || "No reason was given.";
+          if (++failures > MAX_FAILURES) throw new Error(`${service}: ${name} failed. ${reason}`);
+          failed = true;
+          result = `${name} failed. ${reason}`;
+        } else if (service === "essentials" && name === "create_pdf") {
           const file = pdfFile(response.content);
           await gateway.revalidate(signal);
           signal.throwIfAborted();
@@ -342,20 +372,29 @@ export async function runTurn(gateway: Gateway, model: Model, history: Exchange[
           changed();
           result = `Saved ${file.name} to Local files in this browser only. No server copy was uploaded.`;
         } else {
-          const body = response.content.filter((part: { type: string }) => part.type === "text").map((part: { text: string }) => part.text).join("\n");
-          result = body || JSON.stringify(response.structuredContent ?? "No text result.");
+          result = said(response.content) || JSON.stringify(response.structuredContent ?? "No text result.");
           const approval = /^Not done yet\. This action needs approval \((FC-[0-9A-F]{20})\)/.exec(result)?.[1];
           if (approval) return { ...exchange, approval, answer: `${service}: ${name} was proposed, not performed. Review request ${approval} in the approval queue.` };
         }
       } else if (search) {
-        const query = args.query.trim().toLowerCase();
-        enabled = page(remote.filter(t => t.description.toLowerCase().includes(query)));
-        result = JSON.stringify({ enabled: enabled.map(t => t.alias) });
+        // Every word must appear in the service, the tool name or its description.
+        const words = args.query.trim().toLowerCase().split(/\s+/);
+        const found = remote.filter(t => {
+          const text = `${t.service} ${t.name} ${t.description}`.toLowerCase();
+          return words.every((word: string) => text.includes(word));
+        });
+        if (found.length) {
+          enabled = page(found);
+          result = JSON.stringify({ enabled: enabled.map(t => t.alias) });
+        } else {
+          result = JSON.stringify({ enabled: enabled.map(t => t.alias),
+            note: "No tool matches all of these words. The selection is unchanged. Search again with one word, such as a service name." });
+        }
       } else {
         result = await fileAction(gateway, name, args, signal, snapshots, ui);
         if (name === "create_file" || name === "edit_file") changed();
       }
-      exchange.actions.push(label);
+      exchange.actions.push(failed ? `${label} (failed)` : label);
       const bytes = encoder.encode(result);
       if (bytes.length > MAX_RESULT) result = new TextDecoder().decode(bytes.subarray(0, MAX_RESULT)) + "\n[Result truncated]";
       messages.push({ role: "tool", tool_call_id: call.id, content: result });

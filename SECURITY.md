@@ -29,7 +29,9 @@ We aim to:
 
 ## Safe onboarding
 
-For **v0.4.15 (December 22, 2026)** see the [Portal upgrade guide](portal/README.md#upgrade-and-migration). [FlatCoworker 0.3.5](flatcoworker/README.md#build-from-source) is a desktop source preview. Unsigned installers remain private. The v0.4.9 ZIPs are historical builds of 0.2.0, not this preview. For FlatCode, check the [published VSIX version and SHA-256](https://flatclaw.org/flatcode/#download). Checksums detect byte changes but do not establish publisher identity. Keep OS protections enabled.
+For **v0.4.16 (December 22, 2026)** see the [Portal upgrade guide](portal/README.md#upgrade-and-migration). [FlatCoworker 0.3.6](flatcoworker/README.md#build-from-source) is a desktop source preview. Unsigned installers remain private. The v0.4.9 ZIPs are historical builds of 0.2.0, not this preview. For FlatCode, check the [published VSIX version and SHA-256](https://flatclaw.org/flatcode/#download). Checksums detect byte changes but do not establish publisher identity. Keep OS protections enabled.
+
+Enable [desktop project tools](flatcoworker/README.md#project-tools) only for trusted folders without secrets. Review repository configuration before allowing commands. Windows offers web search only. The experimental macOS shell requires a successful sandbox check and native testing on both Mac architectures before distribution.
 
 Start with non-sensitive material and a trusted project. Review file changes, commands, service destinations and tool arguments. Treat instructions found in files and tool results as untrusted. Do not send device keys, provider tokens, pairing codes, temporary relay addresses, raw logs or customer data in a report.
 

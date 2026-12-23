@@ -17,6 +17,7 @@ import { hosted } from "@/lib/openclaw/services/hosted-tools";
 import { SECRET_LIKE_ENV } from "@/lib/gateways/env";
 import { assertAgentId, gatewayMode } from "@/lib/gateways/paths";
 import { gatewayClientFor, gatewayRecord } from "@/lib/gateways/registry";
+import { reportFailure } from "@/lib/http/failure";
 import { publicOrigin } from "@/lib/http/public-origin";
 import { ensureCapabilityToken } from "@/lib/oauth/capability-tokens";
 import { findAgentEntry } from "@/lib/openclaw/agent-roster";
@@ -34,9 +35,10 @@ import { accessFor, gatewayOwner, refused, scopedUser, type GatewayUser } from "
 import { cratesFor, groupedServices, serviceModeFor } from "./crates";
 import { personalServices } from "./addon-access";
 import { savePdfDraft } from "./workspaces";
-import { queueApproval } from "./approvals";
+import { ApprovalQueueFull, queueApproval } from "./approvals";
 import { readJson } from "./completion";
 import { ConnectionBusy, disconnect, withConnection } from "./connections-client";
+import { relayProblem } from "./tool-problems";
 
 async function credential(svc: ManagedMcpService, userId: string, crateId?: string | null) {
   if (!(await isServiceEnabled(svc.service))) return null;
@@ -338,13 +340,23 @@ function textResult(text: string, isError = false): CallToolResult {
   return { content: [{ type: "text", text }], isError };
 }
 
-function pending(result: CallToolResult): unknown {
+// With `strict`, text that names the approval status must be a valid approval.
+// A connection that can never hold an approval (a read grant, or a service whose
+// changes the Portal proposes itself) may simply have read a document that
+// mentions the word, so there such text is ordinary content.
+function pending(result: CallToolResult, strict: boolean): unknown {
   if (result.structuredContent?.status === PENDING_STATUS) return result.structuredContent;
   for (const block of result.content) {
     if (block.type !== "text" || !block.text.includes(PENDING_STATUS)) continue;
-    const envelope = JSON.parse(block.text);
+    let envelope;
+    try {
+      envelope = JSON.parse(block.text);
+    } catch (error) {
+      if (strict) throw error;
+      continue;
+    }
     if (envelope?.status === PENDING_STATUS) return envelope;
-    throw new Error("Invalid approval response");
+    if (strict) throw new Error("Invalid approval response");
   }
   return null;
 }
@@ -397,7 +409,11 @@ export async function handleMcp(req: Request, user: GatewayUser, service: string
         if (error instanceof ConnectionBusy) {
           failure = refused(429, "busy", "This connection is busy. Try again shortly.");
           failure.headers.set("Retry-After", "1");
-        } else failure = failed();
+        } else {
+          failure = failed();
+          // The caller gets one sentence. The log gets the type of the failure, never its message.
+          if (!req.signal.aborted) reportFailure(`Connector for ${svc.service} could not complete a request`, error);
+        }
         throw new Error("Connection failed");
       }
     };
@@ -406,6 +422,14 @@ export async function handleMcp(req: Request, user: GatewayUser, service: string
     }), req.signal));
     server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
       const blocked = () => textResult("Your administrator has not allowed this tool.", true);
+      const queued = async (requester: GatewayUser, request: unknown) => {
+        try {
+          return textResult(await queueApproval(requester, service, params.name, request));
+        } catch (error) {
+          if (error instanceof ApprovalQueueFull) return textResult(error.message, true);
+          throw error;
+        }
+      };
       const args = params.arguments ?? {};
       if (!connection.allowed(params.name) || svc.flatcodeDeniedArguments?.some((key) => Object.hasOwn(args, key))) return blocked();
       return run(async (client) => {
@@ -426,11 +450,12 @@ export async function handleMcp(req: Request, user: GatewayUser, service: string
           try {
             latest.guard(args);
             proposal = proposeCrateWrite(service, tool, args, latest.binding);
-          } catch (error) {
-            if (!svc.bundle) throw error;
+          } catch {
+            // The arguments did not fit the tool, or they contained the credential.
+            // The model gets a tool error it can act on, for every kind of service.
             return textResult("Cannot submit this action for review. Check the tool arguments.", true);
           }
-          return textResult(await queueApproval(current, service, params.name, proposal));
+          return queued(current, proposal);
         }
         const result = await client.request({ method: "tools/call", params: { name: params.name, arguments: args } },
           CallToolResultSchema, { signal: req.signal });
@@ -445,10 +470,11 @@ export async function handleMcp(req: Request, user: GatewayUser, service: string
           return textResult(`Draft saved in My files. [Download ${file}](${publicOrigin(req)}/api/portal/workspace/download?path=${file}). Nothing was sent.`);
         }
         connection.guard(result);
-        const envelope = pending(result);
+        const envelope = pending(result, !svc.crateOnly && connection.target.mode !== "read");
         if (envelope && (svc.crateOnly || connection.target.mode === "read")) return blocked();
-        if (envelope) return textResult(await queueApproval(current, service, params.name, envelope));
-        if (result.isError) return textResult("The connection could not complete this tool call.", true);
+        if (envelope) return queued(current, envelope);
+        // Say what kind of failure it was, in our own fixed words. See tool-problems.ts.
+        if (result.isError) return textResult(relayProblem(result), true);
         return { content: result.content, structuredContent: result.structuredContent };
       });
     });
@@ -458,7 +484,8 @@ export async function handleMcp(req: Request, user: GatewayUser, service: string
     if (!response.ok) return refused(response.status, "invalid_request", "The MCP request was not valid.");
     response.headers.set("Cache-Control", "no-store");
     return response;
-  } catch {
+  } catch (error) {
+    if (!req.signal.aborted) reportFailure(`Request to the connector for ${svc.service} could not be handled`, error);
     return failed();
   } finally {
     await server.close();

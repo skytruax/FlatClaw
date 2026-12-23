@@ -1,6 +1,6 @@
 [package]
 name = "flatcoworker"
-version = "0.3.5"
+version = "0.3.6"
 edition = "2021"
 license = "Apache-2.0"
 publish = false
@@ -28,11 +28,18 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"
 uuid = { version = "1", features = ["v4"] }
 zeroize = "1"
 
+# The web search of macOS and Windows reads result pages with the tokenizer that
+# Tauri already links. Linux searches in its Python helper and only tests this one.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+html5ever = "0.40"
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+html5ever = "0.40"
 [target.'cfg(target_os = "linux")'.dependencies]
 gio = "0.18"
 tokio = { version = "1", features = ["process", "io-util"] }
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 [target.'cfg(target_os = "macos")'.dependencies]
+tokio = { version = "1", features = ["process", "io-util"] }
 keyring = { version = "3", features = ["apple-native"] }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSWorkspace"] }

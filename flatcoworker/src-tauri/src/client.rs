@@ -34,6 +34,8 @@ const MODEL_LIMIT: usize = 200;
 const ASSIGNMENT_LIMIT: usize = 128; // Gateway access policy limit per list.
 const DEVICE_PREFIX: &str = "flatcode_";
 const PANEL: &str = "7.9.3"; // Gateway v1 wire version, not the desktop version.
+const UPDATE_NEEDED: &str =
+    "This Gateway needs a newer FlatCoworker. Update the app, then reopen it.";
 const MCP_VERSION: &str = "2025-06-18";
 const BAD_REPLY: &str = "Unexpected server response. Check the address and try again.";
 const BAD_MODEL: &str = "Enter a valid chat model ID.";
@@ -289,7 +291,8 @@ impl Client {
             "provider": provider, "address": address, "remembered": false, "direct": !managed,
             "company": company, "user": if managed { "You" } else { "Personal chat" },
             "model": model, "models": models, "services": [], "notice": "",
-            "projectTools": !managed && crate::turn::runtime::available()
+            "projectTools": !managed && crate::turn::runtime::available(),
+            "projectToolNames": crate::turn::runtime::names()
         });
         let http = reqwest::Client::builder()
             .redirect(redirect::Policy::none())
@@ -1067,8 +1070,13 @@ impl Client {
             if response.status().is_success() || (route == "/session" && status == 304) {
                 return Ok(response);
             }
-            if self.managed() && matches!(status, 401 | 426) {
+            if self.managed() && status == 401 {
                 return Err("revoked".into());
+            }
+            // The key is still valid. Treating this as a revocation would erase a
+            // saved key that only an administrator can issue again.
+            if self.managed() && status == 426 {
+                return Err(UPDATE_NEEDED.into());
             }
             if self.managed() && account_list && status == 404 {
                 return Err("member_page".into());
@@ -1131,9 +1139,12 @@ impl Client {
                 404 if route.starts_with("/scheduled-tasks/") => "Task no longer available. Refresh the list.".into(),
                 400 if route.starts_with("/scheduled-tasks") => "Check the task name, instruction, time and schedule.".into(),
                 409 if route.starts_with("/scheduled-tasks") => "The task changed. Refresh before trying again.".into(),
-                409 if self.managed() => {
+                409 if self.managed() && route.starts_with("/workspaces/") => {
                     "That file already exists. Rename your copy and upload it again.".into()
                 }
+                409 if self.managed() => "Your access or this model's settings changed. Refresh this project and try again.".into(),
+                400 if self.managed() && route.starts_with("/workspaces/") => "The team folder does not accept this file or folder name. Rename it and try again.".into(),
+                404 if self.managed() && route.starts_with("/workspaces/") => "That file or folder is no longer available. Refresh the folder.".into(),
                 413 => "This request is too large. Try a smaller file or a new chat.".into(),
                 429 => "The rate limit or quota was reached. Please try again later.".into(),
                 _ => format!("The server returned HTTP {status}. Check the address or try again."),
@@ -2033,7 +2044,8 @@ mod tests {
         ]);
         let mut client = Client::new(&gateway(&address)).unwrap();
         assert!(client.refresh().await.is_err());
-        for expected in ["policy", "revoked", "revoked", "revoked"] {
+        // A Gateway that needs a newer app is not a revocation: the saved key stays valid.
+        for expected in ["policy", "revoked", UPDATE_NEEDED, "revoked"] {
             assert_eq!(client.refresh().await.unwrap_err(), expected);
         }
         server.join().unwrap();

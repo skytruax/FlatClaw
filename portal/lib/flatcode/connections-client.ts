@@ -7,6 +7,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { FetchLike, Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { gatewayChildEnv } from "@/lib/gateways/env";
+import { reportFailure } from "@/lib/http/failure";
 import type { GatewayRecord } from "@/lib/gateways/registry";
 import type { ManagedMcpEntry } from "@/lib/openclaw/managed-mcp";
 
@@ -54,12 +55,22 @@ function transportFor(entry: ManagedMcpEntry, account: Account | null): Transpor
   const env = gatewayChildEnv({ PATH: "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8", HOME: "/" }, account);
   const child = spawn(process.execPath, [file], {
     ...asUser(account), cwd: dirname(file), env: { ...env, ...entry.env }, stdio: ["pipe", "pipe", "ignore"],
+    // A connector may start a provider process of its own. Both are in this
+    // new process group, so that closing the connection stops them together.
+    detached: true,
   });
   const transport = new StdioServerTransport(child.stdout, child.stdin);
   let closed = false;
   transport.onclose = () => {
     closed = true;
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    // Stop the group even when the connector itself has exited. A provider
+    // process that stays behind keeps the member's credential in its memory.
+    if (child.pid === undefined) return;
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") reportFailure("Connector processes could not be stopped", error);
+    }
   };
   const close = () => { if (!closed) void transport.close(); };
   child.once("close", close);

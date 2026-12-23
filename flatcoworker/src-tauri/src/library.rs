@@ -464,7 +464,18 @@ impl Library {
         for step in activity {
             if !matches!(
                 step["name"].as_str(),
-                Some("read_file" | "list_files" | "search_files" | "edit_file" | "create_file")
+                Some(
+                    "read_file"
+                        | "list_files"
+                        | "search_files"
+                        | "edit_file"
+                        | "create_file"
+                        // Project tools. Without these a turn that ran one is never saved.
+                        | "bash"
+                        | "web_search"
+                        | "chrome"
+                        | "computer_use"
+                )
             ) || !matches!(
                 step["outcome"].as_str(),
                 Some("Completed" | "Declined" | "Failed")

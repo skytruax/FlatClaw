@@ -15,6 +15,7 @@
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/lib/db/client";
 import { getValidServiceAccessToken } from "@/lib/credentials/oauth-token-bridge";
+import { isServiceEnabled } from "@/lib/openclaw/managed-mcp";
 import { googleMutation, replayGoogleMutation } from "./replay";
 
 export async function executeGoogleApproval(input: {
@@ -24,6 +25,8 @@ export async function executeGoogleApproval(input: {
   targetUserId?: string;
 }): Promise<{ summary: string } | null> {
   const action = googleMutation(input.kind, input.composedRequest);
+  // An administrator who switched Google off also stops what was composed before.
+  if (!await isServiceEnabled("google")) throw new Error("google approval: service is off");
   if (!input.requestedByAgentId) {
     throw new Error("google approval: missing requesting agent");
   }

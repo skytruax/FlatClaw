@@ -1,3 +1,4 @@
+import { writeSync } from "node:fs";
 import { text } from "node:stream/consumers";
 import { CollectString, Monty, MontyComplete, MontyCrashedError, MontyRuntimeError } from "@pydantic/monty/wasm";
 
@@ -37,6 +38,8 @@ function append(value, depth = 0) {
   } else throw new TypeError();
 }
 
+// Until the interpreter is loaded, a failure is ours and not the caller's code.
+let loaded = false;
 try {
   const code = await text(process.stdin);
   const pool = await Monty.create({ maxProcesses: 1, requestTimeout: 1, feedDurationLimitGrace: 0.25 });
@@ -50,6 +53,10 @@ try {
       },
     });
     try {
+      // Loading is the slow part and has its own allowance in the parent. One
+      // byte on descriptor 3 starts the parent's clock for the calculation.
+      writeSync(3, "\n");
+      loaded = true;
       // Never answer a lookup, non-bundled import, OS request or callback.
       // The capped collector replaces Monty's default stdout/stderr logging.
       const result = await session.feedStart(code, { printCallback: output });
@@ -63,8 +70,10 @@ try {
   }
   process.stdout.write(output.output);
 } catch (error) {
+  // The parent reports each status in fixed words; nothing of the error leaves this process.
   const type = error instanceof MontyRuntimeError ? error.exception.typeName : null;
-  if (type === "TimeoutError" || (error instanceof MontyCrashedError && error.timedOut)) process.exitCode = 12;
+  if (!loaded) process.exitCode = 13;
+  else if (type === "TimeoutError" || (error instanceof MontyCrashedError && error.timedOut)) process.exitCode = 12;
   else if (type === "MemoryError" || type === "RecursionError" || error instanceof RangeError) process.exitCode = 11;
   else process.exitCode = 10;
 }

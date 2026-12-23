@@ -33,11 +33,18 @@ const internal = /^(?:node_modules|skills|memory|sessions|openclaw|gateway-devic
 const config = /^(?:agents?|config|device|kilo|mcp|models|opencode)\.(?:json[5c]?|ya?ml|toml)(?:$|[.~-])/i;
 const sensitive = /(?:^|[._-])(?:auth|oauth|vault|credentials?|secrets?|tokens?|passwords?|api[-_]?keys?|id_(?:rsa|ed25519|ecdsa)|env|key|pem|pfx|p12|sqlite3?|db)(?:$|[._~-])/i;
 
-function safeName(name: string) {
+// A team folder holds a team's documents and no agent files. There only names
+// that are a credential store, a key file, an environment file or a database
+// are refused, so that "Key_Findings.pdf", "token-budget.xlsx" and
+// "skills-matrix.xlsx" are ordinary files.
+const secretFile = /^(?:credentials?|secrets?|tokens?|passwords?|api[-_]?keys?|auth|oauth|vault)(?:\.[a-z0-9]{1,5})?$|^id_(?:rsa|ed25519|ecdsa|dsa)(?:\.pub)?$|(?:^|\.)env(?:\.[\w-]+)?$|\.(?:pem|key|pfx|p12|p8|ppk|kdbx|jks|keystore|sqlite3?|db)$/i;
+
+function safeName(name: string, team: boolean) {
   return name.length > 0 && Buffer.byteLength(name) <= 255 && name.trim() === name &&
     !name.startsWith(".") && !name.endsWith(".") && !/[\\/:*?"<>|\p{Cc}\p{Cf}\uFFFD]/u.test(name) &&
     !/%[0-9a-f]{2}/i.test(name) && !/^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name) &&
-    !managed.test(name) && !internal.test(name) && !config.test(name) && !sensitive.test(name);
+    (team ? !secretFile.test(name)
+      : !managed.test(name) && !internal.test(name) && !config.test(name) && !sensitive.test(name));
 }
 
 function rootFor(user: GatewayUser, id: string) {
@@ -94,7 +101,7 @@ function regular(file: Stats, uid: number) {
   return file.uid === uid && file.isFile() && file.nlink === 1;
 }
 
-async function list(dir: FileHandle, uid: number, folders: string[]) {
+async function list(dir: FileHandle, uid: number, folders: string[], team: boolean) {
   const files = [];
   let scanned = 0;
   for await (const entry of await opendir(fdPath(dir))) {
@@ -103,7 +110,7 @@ async function list(dir: FileHandle, uid: number, folders: string[]) {
     }
     const name = entry.name;
     const path = [...folders, name].join("/");
-    if (!safeName(name) || folders.length >= MAX_PARTS || Buffer.byteLength(path) > MAX_PATH_BYTES) continue;
+    if (!safeName(name, team) || folders.length >= MAX_PARTS || Buffer.byteLength(path) > MAX_PATH_BYTES) continue;
     let info;
     try {
       info = await lstat(join(fdPath(dir), name));
@@ -244,8 +251,12 @@ export async function workspaceFiles(req: Request, user: GatewayUser, id?: strin
     const parts = path ? path.split("/") : [];
     const reading = query.get("download") === "1";
     if (query.getAll("path").length > 1 || query.getAll("download").length > 1 || (writing && reading) ||
-        ((writing || reading) && !path) || parts.length > MAX_PARTS || Buffer.byteLength(path) > MAX_PATH_BYTES || !parts.every(safeName)) {
+        ((writing || reading) && !path) || parts.length > MAX_PARTS || Buffer.byteLength(path) > MAX_PATH_BYTES) {
       return refused(400, "invalid_path", "Choose a valid file or folder name inside this workspace.");
+    }
+    const team = crateId.test(id);
+    if (!parts.every(part => safeName(part, team))) {
+      return refused(400, "invalid_path", "That file or folder name is not accepted here. Names of credential, key, database and agent settings files are reserved. Rename it and try again.");
     }
     if (writing) return await upload(req, user, id, parts, browserCheck ?? (() => user.keyId === "portal" ? user : authorize(req)));
     const name = reading ? parts.pop() : undefined;
@@ -256,7 +267,7 @@ export async function workspaceFiles(req: Request, user: GatewayUser, id?: strin
     if (!location) return Response.json({ files: [] }, { headers: noStore });
     const { dir, uid } = location;
     try {
-      if (!name) return await list(dir, uid, parts);
+      if (!name) return await list(dir, uid, parts, team);
       return await download(dir, uid, name, req.method === "HEAD");
     } finally {
       await dir.close();

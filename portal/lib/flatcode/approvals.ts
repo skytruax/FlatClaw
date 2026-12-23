@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, eq, gt, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, isNotNull, lte, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { decrypt, encrypt } from "@/lib/crypto/aes-gcm";
 import { db, schema } from "@/lib/db/client";
@@ -8,13 +8,30 @@ import {
   listApprovals, makeConfirmationRef, roleAgents, routeFor,
   type ApprovalDecision, type PendingApproval, type ResolvedApproval,
 } from "@/lib/openclaw/approvals";
+import { reportFailure } from "@/lib/http/failure";
 import { audit, gatewayOwner, scopedUser, type GatewayUser } from "./access";
+import { ConnectionBusy } from "./connections-client";
 import { groupedServices, serviceModeFor } from "./crates";
 
 const approvals = schema.flatcodeApprovals;
 type Row = typeof approvals.$inferSelect;
 type Identity = Pick<Row, "id" | "userId" | "keyId" | "agentId" | "service" | "tool" | "crateId">;
 const DAY = 86_400_000;
+// One member's requests that still wait for a decision. A model that loops, or
+// one write grant used carelessly, must not fill the queue: each request can
+// hold 256 KiB, and the inbox decrypts what it lists on every poll.
+const MAX_PENDING = 25;
+const MAX_LISTED_PENDING = 200;
+const MAX_LISTED_RESOLVED = 50;
+// No dispatch runs this long. A row still "approved" after it lost its process.
+const STALLED_MS = 15 * 60_000;
+
+/** The member already has as many requests waiting as the queue holds for one person. */
+export class ApprovalQueueFull extends Error {
+  constructor() {
+    super(`Not submitted. ${MAX_PENDING} actions already wait for review. Ask the user to decide them in the Portal under Approvals, then try again.`);
+  }
+}
 
 // Keep only the fields needed for review and execution. The authenticated
 // client and the bridge supply the identity, service and raw MCP tool name.
@@ -57,6 +74,10 @@ function maintainQueue(now: Date) {
     .where(and(eq(approvals.status, "pending"), lte(approvals.expiresAt, now))).run();
   db.update(approvals).set({ sealed: null })
     .where(and(isNotNull(approvals.sealed), lte(approvals.decidedAt, new Date(now.getTime() - 30 * DAY)))).run();
+  // A restart between the claim and its outcome leaves a request "approved"
+  // with nobody working on it. Whether it was sent is unknown: never retry it.
+  db.update(approvals).set({ status: "failed" })
+    .where(and(eq(approvals.status, "approved"), lte(approvals.decidedAt, new Date(now.getTime() - STALLED_MS)))).run();
 }
 
 export async function queueApproval(
@@ -87,6 +108,9 @@ export async function queueApproval(
   const sealed = JSON.stringify(encrypt(payload, aad(identity)));
   const createdAt = new Date();
   maintainQueue(createdAt);
+  const waiting = db.select({ n: count() }).from(approvals)
+    .where(and(eq(approvals.userId, user.userId), eq(approvals.status, "pending"))).get();
+  if ((waiting?.n ?? 0) >= MAX_PENDING) throw new ApprovalQueueFull();
   db.insert(approvals).values({
     ...identity, sealed, status: "pending", createdAt, expiresAt: new Date(createdAt.getTime() + 7 * DAY),
   }).run();
@@ -146,11 +170,17 @@ export function listManagedApprovals(userId: string) {
   maintainQueue(new Date());
   const me = viewer(userId);
   const { users } = schema;
-  const rows = db.select({ row: approvals, name: users.identityName, email: users.email })
-    .from(approvals).innerJoin(users, eq(users.id, approvals.userId))
-    .where(and(isNotNull(approvals.sealed), or(
-      eq(approvals.userId, userId), inArray(approvals.service, [...me.roles.keys()]),
-    ))).all();
+  const mine = and(isNotNull(approvals.sealed), or(
+    eq(approvals.userId, userId), inArray(approvals.service, [...me.roles.keys()]),
+  ));
+  const select = () => db.select({ row: approvals, name: users.identityName, email: users.email })
+    .from(approvals).innerJoin(users, eq(users.id, approvals.userId));
+  // Everything that still needs a decision and only the latest outcomes. The
+  // inbox is polled every few seconds and decrypts each row it returns.
+  const rows = [
+    ...select().where(and(mine, eq(approvals.status, "pending"))).orderBy(desc(approvals.createdAt)).limit(MAX_LISTED_PENDING).all(),
+    ...select().where(and(mine, ne(approvals.status, "pending"))).orderBy(desc(approvals.decidedAt)).limit(MAX_LISTED_RESOLVED).all(),
+  ];
   const pending: PendingApproval[] = [];
   const resolved: ResolvedApproval[] = [];
   let incomplete = false;
@@ -223,9 +253,18 @@ export async function decideApproval(userId: string, id: string, decision: Appro
         done = !!(await executeApprovedRequest(pending, userId, row.userId));
       }
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof ConnectionBusy) {
+      // The connector was serving another request of this member and refused
+      // before this one started. Nothing was sent, so the request goes back to
+      // the queue and the reviewer can decide again in a moment.
+      db.update(approvals).set({ status: "pending", decidedAt: null, decidedBy: null })
+        .where(and(eq(approvals.id, id), eq(approvals.status, "approved"))).run();
+      return { decision: "busy" as const, alreadyResolved: false };
+    }
     // Service errors and summaries can contain request text or credentials.
     // Record a terminal failure and show only its safe status to the user.
+    reportFailure("Approved action could not be confirmed", error);
     done = false;
   }
 

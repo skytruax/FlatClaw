@@ -1581,6 +1581,9 @@ function ToolRow({ tool }: { tool: ToolEvent }) {
               <p className="text-[hsl(var(--fc-fg-secondary))] leading-relaxed">
                 <ReactMarkdown
                   remarkPlugins={[remarkGfm]}
+                  // Tool arguments come from a model. Show their text, never load an image or offer a link from them.
+                  disallowedElements={["img", "a"]}
+                  unwrapDisallowed
                   components={{
                     p: ({ children }) => <span>{children}</span>,
                     code: ({ children }) => (

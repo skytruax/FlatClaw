@@ -81,6 +81,7 @@ async function fixture(t: TestContext, replies: Response[], service: false | str
   let catalog: (() => object[]) | undefined;
   let allow = true, revoked = false;
   let document: unknown;
+  const failing: string[] = [];
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     assert.ok(url.startsWith(api));
     const route = url.slice(api.length);
@@ -135,6 +136,8 @@ async function fixture(t: TestContext, replies: Response[], service: false | str
       if (method === "tools/list") return Response.json({ jsonrpc, id, result: { tools: catalog() } });
       assert.equal(method, "tools/call");
       calls.push(params);
+      const problem = failing.shift();
+      if (problem !== undefined) return Response.json({ jsonrpc, id, result: { isError: true, content: [{ type: "text", text: problem }] } });
       return Response.json({ jsonrpc, id, result: { content: [{ type: "text", text: "Example read result" }] } });
     }
     if (document) {
@@ -161,7 +164,7 @@ async function fixture(t: TestContext, replies: Response[], service: false | str
     progress() {}, status() {}, changed() { ui.changes++; }, isDirty: () => ui.dirty, automaticReads: ui.automaticReads,
   }, tools);
   return { gateway, requests, reviews, prompts, send, lifetime, ui, calls, setCatalog(list: () => object[]) { catalog = list; },
-    setDocument(content: unknown) { document = content; },
+    setDocument(content: unknown) { document = content; }, fail(...problems: string[]) { failing.push(...problems); },
     deny() { allow = false; }, revoke() { revoked = true; } };
 }
 
@@ -249,6 +252,31 @@ test("a tagged transcript read skips the prompt only with member opt-in and reco
   assert.deepEqual(result.actions, ["fireflies: fireflies_get_transcript (auto-approved)"]);
   assert.doesNotMatch(ctx.prompts[0], /flatclaw\/automatic/);
   assert.match(ctx.prompts.at(-1)!, /Example read result/);
+});
+
+test("a failed call tells the model why, so it can correct itself, and the third failure ends the turn", async t => {
+  const refused = "The tool did not accept these arguments. Check them against the tool's input and try again. Details: unknown argument endpoint";
+  const again = () => call("mcp_0_fireflies_fireflies_get_transcript", '{"transcriptId":"sample"}', `call${Math.random()}`);
+  const ctx = await fixture(t, [again(), again(), stream([{ content: "Summary" }]), again(), again(), again()], "fireflies");
+  ctx.setCatalog(() => [tagged("fireflies_get_transcript")]);
+  ctx.fail(refused);
+  const result = await ctx.send();
+  assert.equal(result.answer, "Summary");
+  assert.equal(ctx.calls.length, 2);
+  assert.deepEqual(result.actions, ["fireflies: fireflies_get_transcript (failed)", "fireflies: fireflies_get_transcript"]);
+  const [, second, third] = ctx.prompts.map(body => JSON.parse(body).messages.at(-1));
+  assert.deepEqual([second.role, second.content], ["tool", `fireflies_get_transcript failed. ${refused}`]);
+  assert.deepEqual([third.role, third.content], ["tool", "Example read result"]);
+
+  const down = "The provider is unavailable or did not answer in time. Try again later.";
+  ctx.fail(down, "", "x".repeat(2000));
+  await assert.rejects(ctx.send(), (error: Error) => {
+    assert.equal(error.message, `fireflies: fireflies_get_transcript failed. ${"x".repeat(600)}`);
+    return true;
+  });
+  assert.equal(ctx.calls.length, 5);
+  const told = ctx.prompts.slice(-2).map(body => JSON.parse(body).messages.at(-1).content);
+  assert.deepEqual(told, [`fireflies_get_transcript failed. ${down}`, "fireflies_get_transcript failed. No reason was given."]);
 });
 
 test("names, descriptions, provider hints and non-boolean tags cannot grant automatic consent", async t => {

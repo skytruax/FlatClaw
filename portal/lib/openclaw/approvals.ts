@@ -80,7 +80,10 @@ export interface ResolvedApproval extends PendingApproval {
  */
 /** Role-bearing services come from the plugin registry — no hardcoded list. */
 function approvalServices(): string[] {
-  return listManagedMcpServices().map((s) => s.service);
+  // A FlatCrate-only service never runs on an OpenClaw agent, so no transcript
+  // can hold an approval for it. Leaving those out keeps the inbox from scanning
+  // the sessions of every member who saved a key for a Marketplace integration.
+  return listManagedMcpServices().filter((s) => !s.crateOnly).map((s) => s.service);
 }
 
 interface RoleAgent {

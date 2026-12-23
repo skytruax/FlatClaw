@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { FolderOpen, History, MessageSquarePlus, Paperclip, Send, ShieldCheck, Square, X } from "lucide-react";
 import { SidebarTabs } from "../sidebar/SidebarTabs";
 import { ErrorMessage, GatewayDialog } from "../flatcode/GatewayUI";
@@ -36,7 +36,7 @@ export default function GatewayChat(member: Member) {
     setExpired(true);
   }
 
-  return <div className="mx-auto flex h-[calc(100dvh-6rem)] min-h-[540px] w-full max-w-[1500px] flex-col gap-3 p-3 sm:p-4">
+  return <div className="mx-auto flex h-[calc(100dvh-6rem)] min-h-[720px] w-full max-w-[1500px] flex-col gap-3 p-3 sm:min-h-[540px] sm:p-4">
     <header className="flex flex-wrap items-center gap-2">
       <h1 className="fc-title mr-auto text-lg">{member.history ? "OpenClaw history" : "Browser chat"}</h1>
       <Link href={member.history ? "/me/chat" : `/me/chat?session=${encodeURIComponent(main)}`} prefetch={false}
@@ -62,6 +62,7 @@ export default function GatewayChat(member: Member) {
       <p>Built-in tools can create PDFs, run isolated Python calculations, summarize numbers and count text when enabled by your administrator. PDFs start in Local files. Upload one only when you want to share it.</p>
       <label className="flex items-center gap-2"><input type="checkbox" checked={automaticReads} onChange={e => setAutomaticReads(e.target.checked)} />Auto-approve service lookups</label>
       <p className={`text-xs ${muted}`}>Applies to new messages in this tab. Gateway-approved reads and calculations can run without asking. File access and changes still require review.</p>
+      <div className="flex justify-end"><button type="button" className="fc-btn fc-btn-secondary" onClick={() => setSetup(false)}>Close</button></div>
       {member.admin && <div className="flex flex-wrap gap-3 border-t pt-3 text-sm">
         <Link target="_blank" rel="noopener noreferrer" className="underline" href="/admin/settings#built-in-tools">Manage built-ins</Link>
         <Link target="_blank" rel="noopener noreferrer" className="underline" href="/admin/settings">Installed services</Link>
@@ -102,8 +103,12 @@ function Workspace({ account, agent, identity, project, memory, save, changeProj
       checking = true;
       try {
         await current.revalidate();
-      } catch {
-        expire();
+      } catch (error) {
+        // A lost connection or one bad answer from the server is not a change of
+        // access: the chats stay and the next check tries again. A real change
+        // (sign-out, revoked access, new assignments) already expired the tab,
+        // because the Gateway client calls expire() for those answers itself.
+        if (!signal.aborted) console.warn("Could not recheck Gateway access. Trying again at the next check.", error);
       } finally {
         checking = false;
       }
@@ -250,7 +255,7 @@ function Conversation({ gateway, chats, account, agent, identity, changeProject,
       <SidebarTabs agentId={agent} targetUserId={account} activeSessionKey={`agent:${agent}:main`} className={`min-h-0 min-w-0 ${showFiles ? "flex" : "hidden lg:flex"}`}
         gatewayFiles={<BrowserFiles key={gateway.scopeKey} scopeKey={gateway.scopeKey} roots={gateway.roots} busy={busy}
           requestFiles={gateway.files} revision={revision} editor={editor} onAttach={(file, source) => attach([{ file, source }])} />} />
-      <section aria-label="Gateway chat" className={`fc-card min-h-0 min-w-0 flex-col overflow-hidden ${showFiles ? "hidden lg:flex" : "flex"}`}>
+      <section aria-label="Gateway chat" className={`fc-card min-h-0 min-w-0 flex-col overflow-y-auto ${showFiles ? "hidden lg:flex" : "flex"}`}>
         <div className={`flex items-center gap-2 border-b border-[hsl(var(--fc-bg-tertiary))] px-4 py-2 text-xs wrap-anywhere ${muted}`}>
           <span className="mr-auto min-w-0"><strong>{provider}</strong> / {model.tools ? `Services: ${services.join(", ") || "none connected"}` : "This model cannot use tools. Attach files directly."}</span>
           {model.tools && <label className="flex shrink-0 items-center gap-1.5">
@@ -316,10 +321,12 @@ function Conversation({ gateway, chats, account, agent, identity, changeProject,
   </>;
 }
 
-function TurnMessage({ identity, text, files, streaming }: { identity: string; text: string; files?: string[]; streaming?: boolean }) {
+// Saved exchanges keep the same props, so typing or a streamed chunk does not
+// parse the markdown of the whole thread again.
+const TurnMessage = memo(function TurnMessage({ identity, text, files, streaming }: { identity: string; text: string; files?: string[]; streaming?: boolean }) {
   return <Bubble restricted identityName={identity} bubble={{ id: "", timestamp: 0, role: files ? "user" : "assistant", text, tools: [], streaming,
     attachments: files?.map(fileName => ({ fileName, mimeType: "", dataUrl: "" })) }} />;
-}
+});
 
 type Session = { sessionKey: string; title: string | null; description: string | null; isMain: boolean };
 

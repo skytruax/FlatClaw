@@ -246,6 +246,11 @@ def perform(x, test, display, root, action):
                 for code in sequence:
                     if not test.XTestFakeKeyEvent(display, code, pressed, 0):
                         raise Failure("Virtual keyboard input failed.")
+                if pressed:
+                    # Hold the keys for a few frames, so that a program which
+                    # polls the keyboard sees them down.
+                    x.XSync(display, False)
+                    time.sleep(0.08)
     x.XSync(display, False)
     time.sleep(0.04)
 

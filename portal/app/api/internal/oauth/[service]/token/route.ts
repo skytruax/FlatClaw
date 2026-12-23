@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import "@/lib/openclaw/services"; // register plugins
 import { resolveCapabilityToken } from "@/lib/oauth/capability-tokens";
 import { getValidServiceAccessToken } from "@/lib/credentials/oauth-token-bridge";
-import { getManagedMcpService } from "@/lib/openclaw/managed-mcp";
+import { getManagedMcpService, isServiceEnabled } from "@/lib/openclaw/managed-mcp";
+import { reportFailure } from "@/lib/http/failure";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -54,7 +55,9 @@ export async function GET(
     return NextResponse.json({ error: "invalid capability" }, { status: 401 });
   }
   const plugin = getManagedMcpService(service);
-  if (cap.scope !== `${service}.token` || !plugin || plugin.crateOnly || plugin.auth.kind !== "oauth") {
+  // A service that the administrator switched off releases no token, whatever capability is presented.
+  if (cap.scope !== `${service}.token` || !plugin || plugin.crateOnly || plugin.auth.kind !== "oauth" ||
+      !await isServiceEnabled(service)) {
     return NextResponse.json({ error: "Invalid service capability" }, { status: 403 });
   }
 
@@ -67,7 +70,9 @@ export async function GET(
       identity: t.identity,
       scope: t.scope,
     }, { headers: { "Cache-Control": "private, no-store" } });
-  } catch {
+  } catch (error) {
+    // The service id passed the plugin lookup above, so it is one of our own names.
+    reportFailure(`Access token for ${service} could not be issued to its connector`, error);
     return NextResponse.json(
       { ok: false, error: "Unable to authorize the service" },
       { status: 502 },

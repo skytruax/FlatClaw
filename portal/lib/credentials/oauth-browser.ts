@@ -49,7 +49,9 @@ export function consentRevision(userId: string, service: string) {
   const { serviceOauthApps: apps, serviceOauthTokens: tokens, serviceCredentials: forms, jiraCredentials: jira } = schema;
   const app = db.select({ client: apps.clientId, uri: apps.redirectUri, revision: apps.clientSecretIv })
     .from(apps).where(eq(apps.service, service)).get();
-  const grant = db.select({ id: tokens.id, revision: tokens.updatedAt }).from(tokens)
+  // The time of consent, not of the last token refresh: a refresh that lands
+  // while the member is on the provider's consent page changes nothing here.
+  const grant = db.select({ id: tokens.id, revision: tokens.createdAt }).from(tokens)
     .where(and(eq(tokens.service, service), eq(tokens.userId, userId))).get();
   const form = service === "jira"
     ? db.select({ id: jira.id, revision: jira.iv }).from(jira).where(eq(jira.userId, userId)).get()

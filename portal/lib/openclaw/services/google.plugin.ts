@@ -189,7 +189,8 @@ registerManagedMcpService({
     return {
       connected: s.connected,
       identity: s.identity,
-      updatedAt: s.updatedAt ? s.updatedAt.getTime() : null,
+      // The time of consent identifies this connection. A token refresh must not look like a new one.
+      updatedAt: s.grantedAt ? s.grantedAt.getTime() : null,
       lastUsedAt: null,
       meta: {
         scope: complete ? GOOGLE_SCOPES.join(" ") : null,

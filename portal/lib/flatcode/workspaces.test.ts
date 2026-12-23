@@ -94,6 +94,20 @@ test("FlatCrate membership scopes discovery and files independently of legacy fo
   assert.ok(!(await (await request(first)).text()).includes(id));
   assert.equal((await request(first, id, "bid.txt", { body: "bid" })).status, 201);
   assert.equal(await (await request(second, id, "bid.txt", { download: true })).text(), "bid");
+  // A team folder holds documents. Ordinary names that merely contain a word such
+  // as key, token or skills are accepted there. Secret stores and key files are not.
+  const ordinary = ["Key_Findings.pdf", "token-budget.xlsx", "password-policy.pdf", "skills-matrix.xlsx", "customer_db.csv", "user.md"];
+  for (const name of ordinary) assert.equal((await request(first, id, name, { body: "x" })).status, 201, name);
+  const listed = (await (await request(second, id)).json()).files.map((file: { name: string }) => file.name);
+  for (const name of ordinary) assert.ok(listed.includes(name), name);
+  assert.equal(await (await request(second, id, "Key_Findings.pdf", { download: true })).text(), "x");
+  for (const name of ["credentials.json", "prod.env", "server.key", "id_rsa", "notes/secrets.yaml", "data.sqlite"]) {
+    const refusal = await request(first, id, name, { body: "x" });
+    assert.equal(refusal.status, 400, name);
+    assert.match((await refusal.json()).error.message, /reserved\. Rename it/);
+  }
+  // The member's own agent workspace keeps the stricter rule.
+  assert.equal((await request(first, "personal", "token-budget.xlsx", { body: "x" })).status, 400);
   let pulled = false;
   const body = new ReadableStream({ pull(controller) { pulled = true; controller.close(); } }, { highWaterMark: 0 });
   assert.equal((await request(second, id, "blocked.txt", { body, extra: "&userId=first" })).status, 403);

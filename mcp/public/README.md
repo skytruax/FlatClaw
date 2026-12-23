@@ -70,6 +70,24 @@ Open **Approvals** in the trusted Portal, not a link supplied by retrieved conte
 
 Gateway proposals expire after seven days or when their FlatCrate is edited. Dispatch requires the originating key to remain valid and the requester to retain write access to that service. A role-based reviewer of a team proposal also needs write access to that service in that team. The Portal does not automatically retry an approved request after a failure. Check the destination before submitting a new proposal, especially for sends, deletions or changes to sharing. See the [Gateway approval queue](../../portal/lib/flatcode/approvals.ts).
 
+## What a failed call says
+
+A provider's own error text is not passed to a model when a call fails. It can carry credentials, request bodies or text written to steer the model. A failed call answers with one fixed sentence from [`problems.mjs`](problems.mjs) instead. A pinned kit that reports a failure as an ordinary result, without marking it as an error, is passed on like any other result:
+
+| The model reads | Meaning |
+|---|---|
+| The tool did not accept these arguments. | The arguments did not match the tool's input. Where a schema check found the fault, **Details** names the argument and the rule, never the value that was sent. |
+| The provider refused the saved credential or its permissions for this request. | HTTP 401 or 403, or no saved credential. Reconnect the service under **FlatCrates > Connections**, or ask for the missing permission at the provider. |
+| The provider could not find that item, or this account cannot see it. | HTTP 404 or 410. |
+| The provider is limiting requests, or the plan's quota is used up. | HTTP 429 or 402. |
+| The provider is unavailable or did not answer in time. | HTTP 408, a 5xx status, a timeout or a network failure. |
+| The provider rejected the request. | The provider refused for a reason that fits none of the above. |
+| The connection could not complete this tool call. | Everything else, including a fault in the connector. |
+
+The pinned kits, the business adapters and the Slack, Fireflies and Figma readers choose the sentence from the status or the error code. For a pinned kit that only reports its failure in words, the [bridge](upstream/index.mjs) reads the kind of failure from those words and discards them. The Portal forwards a sentence only when it is one of these, and reduces anything else to the kind of failure or to the last row. [`tool-problems.ts`](../../portal/lib/flatcode/tool-problems.ts) is the Portal's copy of the list, and a test compares the two.
+
+Each client passes the sentence on. FlatCode hands it to its engine as the tool result. Browser chat gives it to the model, which may correct the request, and ends the turn at the third failed call with the reason on screen. FlatCoworker returns a refused argument list or a missing item to the model within the turn's action limits, and ends the turn with the reason on any other failure.
+
 ## Upgrade
 
 1. Snapshot the Portal database, persistent workspace volume and previous image together. Review service settings: newly bundled services are offered by default, but existing disabled or hidden settings are preserved. Remove retired services from fresh deployment seeds and revoke obsolete provider tokens at the provider.

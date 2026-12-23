@@ -6,7 +6,7 @@ const systems: Record<string, string> = { windows: "Windows", macos: "macOS", li
 export function VsixDownloads() {
   return (
     <>
-      {vsixReleases.length > 1 && <p className="mt-3 text-sm leading-relaxed">The {extension.version} preview adds to-do recovery on Linux x64. Other systems retain their previous verified packages pending native testing.</p>}
+      {vsixReleases.length > 1 && <p className="mt-3 text-sm leading-relaxed">The {extension.version} preview on Linux x64 keeps the optional to-do watch active across follow-ups and chat compaction. Other systems retain their previous verified packages.</p>}
       <div className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-2.5">
         {vsixReleases.flatMap(({ files, assets, version }) => files.map(({ file, system, label, bytes }) => (
           <a key={file} href={`${assets}/${file}`}

@@ -98,7 +98,7 @@ tab or changes the 120 px reasoning rule, rather than silently losing these addi
 ### Upgrade checklist
 
 Use one record per candidate, even for a decision to skip it. Review weekly and immediately for security fixes.
-The source of truth is [upstream.json](upstream.json). The baseline for FlatCode 7.9.6 and FlatCoworker 0.3.5
+The source of truth is [upstream.json](upstream.json). The baseline for FlatCode 7.9.7 and FlatCoworker 0.3.6
 is Kilo Code 7.9.0, commit `d472b22d96acf6fd51994ada3ed94f80d788eb48`, FlatCode layer 6.
 
 **1. Decide what to take**

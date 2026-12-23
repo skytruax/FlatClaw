@@ -7,6 +7,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth/config";
 import { listGatewayHandles } from "@/lib/gateways/registry";
+import { reportFailure } from "@/lib/http/failure";
 import { schedulerUser } from "@/lib/scheduler/server";
 
 export const dynamic = "force-dynamic";
@@ -27,7 +28,8 @@ export async function GET() {
     );
     if (schedulerUser(user.id)?.role !== "admin") return NextResponse.json({ error: "forbidden" }, { status: 403 });
     return NextResponse.json({ status: gateways[0]?.status ?? null, gateways }, { headers: { "Cache-Control": "no-store" } });
-  } catch {
+  } catch (error) {
+    reportFailure("Scheduler status could not be read from the gateway", error);
     return NextResponse.json(
       { error: "Unable to retrieve scheduler status." },
       { status: 502 },

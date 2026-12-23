@@ -18,6 +18,8 @@ export async function bundle(target, entry) {
     : !/^(renderer|node_modules)\//.test(path) || /electron|kilo-desktop/i.test(path))) {
     throw new Error('Unexpected native UI dependency.');
   }
+  // Read by the Rust build for the macOS launcher. It is rule text, not a page.
+  await writeFile(`${target}/seatbelt-base.sb`, core.seatbelt);
   for (const file of ['index.html', 'style.css', 'editor.css', 'workbench.css', 'appearance.css']) {
     await copyFile(`renderer/${file}`, `${target}/${file}`);
   }

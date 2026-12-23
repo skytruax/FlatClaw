@@ -11,6 +11,7 @@ import pkg from "./package.json" with { type: "json" };
 import lock from "./package-lock.json" with { type: "json" };
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { confirmCost } from "./policy.mjs";
+import { isProblem, problems } from "../problems.mjs";
 import additions from "./test/inventory.json" with { type: "json" };
 
 const root = import.meta.dirname;
@@ -186,11 +187,16 @@ for (const addon of catalog) for (const write of addon.writes ? [false, true] : 
       assert.doesNotThrow(() => validator.getValidator(inputSchema), name);
       for (const field of Object.keys(inputSchema.properties)) assert.doesNotMatch(field, /^(path|local_path|file_path|api_key|token|endpoint|headers|proxy|goggles|jmespath)$/i);
       const rejected = await client.callTool({ name, arguments: { endpoint: "https://example.invalid" } });
-      assert.equal(rejected.content[0].text, "Invalid tool arguments", name);
+      // The model learns which argument the tool does not take, never the value it sent.
+      const said = rejected.content[0].text;
+      assert.ok(rejected.isError && isProblem(said) && said.startsWith(`${problems.arguments} Details: unknown argument endpoint`), name);
+      assert.doesNotMatch(said, /example\.invalid/, name);
     }
     for (const [name, input] of invalid[addon.id] ?? []) {
       const rejected = await client.callTool({ name, arguments: input });
-      assert.equal(rejected.content[0].text, "Invalid tool arguments", name);
+      const said = rejected.content[0].text;
+      assert.ok(rejected.isError && isProblem(said) && said.startsWith(problems.arguments), name);
+      assert.doesNotMatch(said, /example\.invalid/, name);
     }
     for (const name of [forbidden[addon.id] ?? 'raw_request', ...excluded[addon.id] ?? [], "constructor", "__proto__", ...(write ? [] : addon.writes ?? [])]) {
       const rejected = await client.callTool({ name, arguments: {} });
@@ -209,6 +215,7 @@ for (const addon of catalog) for (const write of addon.writes ? [false, true] : 
     if (addon.id === "perplexity") {
       const failed = await client.callTool({ name: "perplexity_search", arguments: { query: "fail" } });
       assert.equal(failed.isError, true);
+      assert.ok(isProblem(failed.content[0].text));
       assert.doesNotMatch(JSON.stringify(failed), /Private failure|dummy-perplexity/);
     }
   });

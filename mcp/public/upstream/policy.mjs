@@ -4,6 +4,19 @@ import { gitlabSchema, gitlabArguments } from "./gitlab.mjs";
 
 const validator = new AjvJsonSchemaValidator();
 const reject = () => { throw new Error("Invalid integration arguments"); };
+
+// What the schema check found, for the model that sent the arguments: the names
+// of arguments the tool does not take, and the validator's account of the rest.
+// The validator describes the schema and the path of an argument, never a value.
+function describe(schema, args, message) {
+  const parts = [];
+  if (args && typeof args === "object" && !Array.isArray(args)) {
+    const unknown = Object.keys(args).filter(key => !Object.hasOwn(schema.properties ?? {}, key)).slice(0, 5);
+    if (unknown.length) parts.push(`unknown argument ${unknown.join(", ")}`);
+  }
+  if (typeof message === "string") parts.push(message.replaceAll(/\bdata\b/g, "arguments"));
+  return parts.join("; ");
+}
 const id = /^[a-zA-Z0-9_-]{1,128}$/;
 const uuid = /^(?:[a-f\d]{32}|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/i;
 const notionQueries = new Set(["API-post-search", "API-query-data-source"]);
@@ -33,7 +46,8 @@ const pathFields = {
 const identifier = /^[a-zA-Z0-9_:@+-][a-zA-Z0-9_.:@+ -]{0,199}$/;
 const controlled = {
   search_one_api: ['crawl_results'], pinecone: ['llm_provider', 'llm_model'],
-  klaviyo: ['fetch_all', 'max_results'], hetzner_cloud: ['auto_paginate'],
+  // Hetzner's action getters would otherwise poll for as long as the bridge waits.
+  klaviyo: ['fetch_all', 'max_results'], hetzner_cloud: ['auto_paginate', 'wait'],
   runpod: ['includeConfig'], nasa: ['max_images'],
 };
 
@@ -72,7 +86,7 @@ function checkArguments(service, name, args) {
     }
   }
   if (service === 'yahoo_finance' && args.ticker && !/^[\w^][\w.=-]{0,39}$/.test(args.ticker)) reject();
-  if (service === 'sendgrid' && args.email && /[\s\\/%?#]/.test(args.email)) reject();
+  if (service === 'sendgrid' && args.email && (/[\s\\/%?#]/.test(args.email) || !String(args.email).includes('@'))) reject();
   if (service === "gitlab") return gitlabArguments(name, args);
   if (service === "notion") {
     if (name === "API-post-search" && args.filter &&
@@ -124,7 +138,7 @@ export function definition(service, item, write) {
   for (const key of controlled[service] ?? []) {
     if (!Object.hasOwn(schema.properties, key)) continue;
     delete schema.properties[key];
-    if (['fetch_all', 'auto_paginate', 'includeConfig'].includes(key)) fixed[key] = false;
+    if (['fetch_all', 'auto_paginate', 'includeConfig', 'wait'].includes(key)) fixed[key] = false;
     if (['max_images', 'crawl_results'].includes(key)) fixed[key] = 0;
   }
   if (service === 'firecrawl' && name === 'firecrawl_search') {
@@ -155,7 +169,10 @@ export function definition(service, item, write) {
   let validate;
   return { tool, parse(args) {
     validate ??= validator.getValidator(inputSchema);
-    if (!validate(args).valid) reject();
+    const checked = validate(args);
+    if (!checked.valid) {
+      throw Object.assign(new Error("Invalid integration arguments"), { detail: describe(inputSchema, args, checked.errorMessage) });
+    }
     return { ...checkArguments(service, name, args), ...fixed };
   } };
 }

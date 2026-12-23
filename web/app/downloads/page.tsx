@@ -23,9 +23,9 @@ const panel = "min-w-0 scroll-mt-24 rounded-2xl bg-white p-5 shadow-sm ring-1 ri
 export default function DownloadsPage() {
   return (
     <div className="mx-auto max-w-6xl px-5 py-8 md:py-10">
-      <p className="text-xs font-semibold uppercase tracking-widest text-sky-800">FlatClaw source release {SITE_VERSION} · {SITE_RELEASE_DATE}</p>
+      <p className="text-xs font-semibold uppercase tracking-widest text-sky-800">FlatClaw preview {SITE_VERSION} · {SITE_RELEASE_DATE}</p>
       <h1 className="mt-3 text-4xl font-bold tracking-tight md:text-5xl">Downloads and source</h1>
-      <p className="mt-3 max-w-3xl leading-relaxed text-slate-600">The FlatClaw source ZIP includes <Link className={textLink} href="/gateway/#services">69 public Marketplace integrations</Link>. This release does not replace the VSIX packages or include desktop installers.</p>
+      <p className="mt-3 max-w-3xl leading-relaxed text-slate-600">Download FlatCode {extension.version} for Linux x64 or choose a verified package for another system. The source ZIP includes FlatCoworker {nativeDesktop.version} and <Link className={textLink} href="/gateway/#services">69 public Marketplace integrations</Link>. Desktop installers are not included.</p>
       <nav aria-label="Downloads" className="mt-5 flex flex-wrap gap-x-6 gap-y-3 text-sm">
         <a className={textLink} href="#flatcode">VS Code packages</a>
         <a className={textLink} href="#flatcoworker">FlatClaw source ZIP</a>

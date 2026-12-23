@@ -104,7 +104,7 @@ def sandbox_flags(online):
     if not required.issubset(args) or online != (b'--share-net' in args):
         raise SystemExit(ISOLATION)
     private = {'/': 'tmpfs', '/tmp': 'tmpfs', '/dev': 'tmpfs', '/proc': 'proc'}
-    readonly = {'/usr', '/opt/google/chrome', '/etc/fonts', '/etc/ld.so.cache'}
+    readonly = {'/usr', '/opt/google/chrome', '/etc/fonts', '/etc/ld.so.cache', '/etc/alternatives', '/etc/localtime'}
     if online:
         readonly.update(('/etc/resolv.conf', '/etc/nsswitch.conf', '/etc/ssl/certs', '/etc/pki/tls/certs'))
         if os.path.lexists('/project'):

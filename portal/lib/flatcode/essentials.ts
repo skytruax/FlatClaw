@@ -8,6 +8,7 @@ import {
 import { z } from "zod";
 import { assertAgentId, gatewayMode } from "@/lib/gateways/paths";
 import { clientForRecord, gatewayRecord } from "@/lib/gateways/registry";
+import { reportFailure } from "@/lib/http/failure";
 import { publicOrigin } from "@/lib/http/public-origin";
 import { getGatewayClient } from "@/lib/openclaw/adapter";
 import { findAgentEntry } from "@/lib/openclaw/agent-roster";
@@ -30,6 +31,7 @@ const publicErrors = new Set([
   "PDF exceeds 40 pages.", "PDF exceeds 1 MiB.", "Could not render PDF.",
   "Use simple math, statistics or decimal imports only. Dynamic code is disabled.",
   "Python is busy. Try again shortly.", "The Python worker is unavailable.",
+  "Python took too long to start. Try again shortly.",
   "Python failed. Check syntax and supported operations.",
   "Python exceeded a memory, recursion or output limit.", "Python calculation timed out.",
 ]);
@@ -48,7 +50,10 @@ function tool<T extends z.ZodObject>(schema: T, description: string, invalid: st
         return await run(input.data, signal);
       } catch (error) {
         if (signal.aborted) return result("The tool request was canceled.", true);
-        return result(error instanceof Error && publicErrors.has(error.message) ? error.message : "The built-in tool could not finish.", true);
+        if (error instanceof Error && publicErrors.has(error.message)) return result(error.message, true);
+        // Anything else is a fault of ours or of a library, not of the request.
+        reportFailure("Built-in tool failed unexpectedly", error);
+        return result("The built-in tool could not finish.", true);
       }
     },
   };
@@ -172,7 +177,8 @@ export async function handleEssentials(req: Request, user: GatewayUser, browser?
     if (!response.ok) return refused(response.status, "invalid_request", "The MCP request was not valid.");
     response.headers.set("Cache-Control", "no-store");
     return response;
-  } catch {
+  } catch (error) {
+    if (!req.signal.aborted) reportFailure("Built-in tool request could not be completed", error);
     return refused(502, "upstream_error", "The Gateway could not complete the built-in tool request.");
   } finally {
     await server.close();

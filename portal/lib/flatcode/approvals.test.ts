@@ -19,7 +19,8 @@ test("managed approvals", async (t) => {
   migrate(db, { migrationsFolder: "./lib/db/migrations" });
   const { flatcodeApprovals: table, users, serviceCredentials, auditLog } = schema;
   const { deviceUser, scopedUser } = await import("./access");
-  const { queueApproval, listManagedApprovals, decideApproval, isManagedApprovalId } = await import("./approvals");
+  const { ApprovalQueueFull, queueApproval, listManagedApprovals, decideApproval, isManagedApprovalId } = await import("./approvals");
+  const { ConnectionBusy } = await import("./connections-client");
   const { registerManagedMcpService, managedMcpServerName } = await import("@/lib/openclaw/managed-mcp");
   const { gatewayToolName } = await import("@/lib/openclaw/agent-tool-policy");
   const { getGatewayClient } = await import("@/lib/openclaw/adapter");
@@ -27,7 +28,7 @@ test("managed approvals", async (t) => {
   const tool = "hold_send";
   const marker = "private-composed-content";
   const calls: Parameters<NonNullable<ManagedMcpService["executeApproval"]>>[0][] = [];
-  let fail = false;
+  let fail = false, busy = false;
   const plugin: ManagedMcpService = {
     service, prefix: "approval-test-", label: "Test", description: "Approval test",
     auth: { kind: "form", fields: [] }, capabilityScope: "approval-test.token",
@@ -35,6 +36,7 @@ test("managed approvals", async (t) => {
     readStatus: async (id) => ({ connected: id === "owner" }),
     deleteCredential: async () => {},
     executeApproval: async (input) => {
+      if (busy) throw new ConnectionBusy();
       calls.push(input);
       if (fail) throw new Error(marker);
       return { summary: marker };
@@ -266,6 +268,50 @@ test("managed approvals", async (t) => {
     assert.equal(list.resolved[0].confirmationRef, result.confirmationRef);
   });
 
+  await t.test("the queue holds 25 requests per member and recovers busy and stalled approvals", async () => {
+    const waiting = () => db.select().from(table).all().filter(r => r.userId === "owner" && r.status === "pending");
+    const ids: string[] = [];
+    while (waiting().length < 25) ids.push(await queue());
+    await assert.rejects(queueApproval(user, service, tool, envelope), ApprovalQueueFull);
+    await assert.rejects(queueApproval(user, service, tool, envelope), /25 actions already wait for review/);
+    assert.equal(waiting().length, 25);
+
+    // The connector was busy: nothing was sent, the request returns to the queue and can be decided again.
+    const [kept, stalled, recent] = ids;
+    const before = calls.length;
+    busy = true;
+    assert.deepEqual(await decideApproval("owner", kept, "approved"), { decision: "busy", alreadyResolved: false });
+    busy = false;
+    assert.deepEqual([row(kept).status, row(kept).decidedAt, row(kept).decidedBy, calls.length], ["pending", null, null, before]);
+    assert.equal((await decideApproval("owner", kept, "approved"))?.decision, "done");
+    assert.equal(calls.length, before + 1);
+    // A decision frees a place.
+    ids.push(await queue());
+
+    // A restart between the claim and its outcome: the row is closed as failed, never retried.
+    db.update(table).set({ status: "approved", decidedAt: new Date(Date.now() - 16 * 60_000), decidedBy: "owner" }).where(eq(table.id, stalled)).run();
+    db.update(table).set({ status: "approved", decidedAt: new Date(), decidedBy: "owner" }).where(eq(table.id, recent)).run();
+    listManagedApprovals("owner");
+    assert.deepEqual([row(stalled).status, row(recent).status], ["failed", "approved"]);
+    assert.equal((await decideApproval("owner", stalled, "approved"))?.alreadyResolved, true);
+    assert.equal(calls.length, before + 1);
+
+    // The inbox returns everything that waits and only the 50 latest outcomes.
+    // Rows left by earlier cases, one with a damaged seal, are closed directly.
+    for (const { id } of waiting()) {
+      if (ids.includes(id)) await decideApproval("owner", id, "denied");
+      else db.update(table).set({ status: "denied", decidedAt: new Date() }).where(eq(table.id, id)).run();
+    }
+    for (let i = 0; i < 30; i++) await decideApproval("owner", await queue(), "denied");
+    const inbox = listManagedApprovals("owner");
+    assert.equal(inbox.pending.length, 0);
+    assert.equal(inbox.resolved.length, 50);
+    const all = db.select().from(table).all().filter(r => r.userId === "owner" && r.status !== "pending" && r.sealed && r.decidedAt);
+    assert.ok(all.length > 50);
+    const newest = all.sort((a, b) => b.decidedAt!.getTime() - a.decidedAt!.getTime()).slice(0, 50).map(r => r.decidedAt!.getTime());
+    assert.equal(Math.min(...inbox.resolved.map(r => r.decidedAt)), Math.min(...newest));
+  });
+
   await t.test("FlatCrate actions require a write grant for requester and reviewer and expire on edits", async () => {
     const { saveCrate } = await import("./crates");
     const id = `crate-${"f".repeat(32)}`;
@@ -285,9 +331,14 @@ test("managed approvals", async (t) => {
     saveCrate("owner", { name: "Finance", members: [
       { ...owner, services: [] }, { ...reviewer, services: owner.services },
     ] }, { id, revision: 2 });
-    assert.equal(row(pending).sealed, null);
+    // The edit expires the request. It stays in the requester's inbox as expired,
+    // without its contents, and can never be decided or run.
     assert.equal(row(pending).status, "expired");
-    assert.equal(await decideApproval("reviewer", pending, "approved"), null);
+    assert.ok(row(pending).sealed);
+    for (const who of ["reviewer", "owner"]) {
+      const late = await decideApproval(who, pending, "approved");
+      assert.ok(late === null || (late.decision === "expired" && late.alreadyResolved), who);
+    }
     await assert.rejects(queueApproval(scoped, service, tool, envelope), /no longer available/);
     saveCrate("owner", { name: "Finance", members: [owner] }, { id, revision: 3 });
     await assert.rejects(queueApproval(scoped, service, tool, envelope), /no longer available/);

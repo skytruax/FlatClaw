@@ -13,6 +13,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { gatewayToolName, managedServerName } from "@/lib/openclaw/agent-tool-policy";
 import type { ConfigBlob } from "@/lib/openclaw/agent-roster";
 import { asUser, disconnect } from "./connections-client";
+import { problems } from "./tool-problems";
 import type { CrateInput } from "./crates";
 import { googleAdditionalReadFixtures } from "@/lib/openclaw/services/google/additional-read-fixtures";
 import { atlassianAdditionalReadFixtures } from "@/lib/openclaw/services/jira/additional-read-fixtures";
@@ -42,7 +43,7 @@ for await (const line of createInterface({input: process.stdin})) {
       approval:{service:'sample',kind:'compose',approverPolicy:{mode:'self'}},
       composedRequest:{tool:'compose',args:params.arguments}})
       : params.name === 'bad' ? 'PENDING_HUMAN_APPROVAL malformed private-marker'
-      : params.name === 'leak' ? cap : params.name === 'failure' ? 'private-marker'
+      : params.name === 'leak' ? cap : params.name === 'failure' ? (params.arguments.value ?? 'private-marker')
       : JSON.stringify({agent, pid:process.pid, value:params.arguments.value});
     result = {content:[{type:'text', text}], isError:params.name === 'failure'};
   }
@@ -253,12 +254,18 @@ test("managed MCP over the actual stateless route", async (t) => {
     assert.equal(row?.status, "pending");
     const failure = await call("failure");
     assert.equal(failure.isError, true);
+    assert.equal(failure.content[0].text, problems.failed);
+    // A connector's fixed sentence reaches the model. A provider's words only choose the kind of failure.
+    const refused = await call("failure", { value: problems.credential });
+    assert.deepEqual([refused.isError, refused.content[0].text], [true, problems.credential]);
+    const worded = await call("failure", { value: "HTTP 404: no file for private-marker" });
+    assert.deepEqual([worded.isError, worded.content[0].text], [true, problems.missing]);
     for (const name of ["bad", "leak"]) {
       const response = await send("tools/call", { name });
       assert.equal(response.status, 502);
       assert.equal((await response.json()).error.code, "upstream_error");
     }
-    assert.doesNotMatch(JSON.stringify([held, failure, row, logs.map((log) => log.mock.calls)]), /private-marker|composedRequest/);
+    assert.doesNotMatch(JSON.stringify([held, failure, refused, worded, row, logs.map((log) => log.mock.calls)]), /private-marker|composedRequest/);
   });
 
   await t.test("uses only the registered remote endpoint, rotated user bearer and approved inventory", async (t) => {
@@ -559,7 +566,8 @@ test("managed MCP over the actual stateless route", async (t) => {
     team.save([{ id: "figma", mode: "read" }]);
     assert.equal(await decideApproval("one", revoked, "approved"), null);
     team.save([{ id: "figma", mode: "write" }]);
-    assert.equal(await decideApproval("one", revoked, "approved"), null);
+    // The grant is back, and the request that the edit expired stays expired: it is shown, never run.
+    assert.deepEqual(await decideApproval("one", revoked, "approved"), { decision: "expired", alreadyResolved: true, confirmationRef: undefined });
     assert.equal(writes.mock.callCount(), 1);
   });
 
@@ -605,6 +613,12 @@ test("managed MCP over the actual stateless route", async (t) => {
       await execute(read[0]);
       const id = approvalId(await execute(effect));
       assert.deepEqual(actions, [read[0]]);
+      // The access token is refreshed between the proposal and the decision, as it is
+      // every hour. Same account, same consent: the approval must still be carried out.
+      const { readServiceOauthToken } = await import("@/lib/credentials/oauth");
+      const saved = await readServiceOauthToken("one", service);
+      await setServiceOauthToken("one", service, { accessToken: token, refreshToken: undefined,
+        expiresAt: new Date(Date.now() + 7200_000), scope: saved!.scope, identity: saved!.identity }, saved!.revision);
       assert.equal((await decideApproval("one", id, "approved"))?.decision, "done");
       assert.equal((await decideApproval("one", id, "approved"))?.alreadyResolved, true);
       const changed = approvalId(await execute(effect));
@@ -778,7 +792,7 @@ test("managed MCP over the actual stateless route", async (t) => {
     team.save(grant("read"));
     await readOnly("one", team.id);
     team.save(grant("write"));
-    assert.equal(await approve(revoked), null);
+    assert.deepEqual(await approve(revoked), { decision: "expired", alreadyResolved: true, confirmationRef: undefined });
     team.save([]);
     assert.equal((await send("tools/call", { name: add, arguments: args }, "one", service, team.id)).status, 403);
     assert.deepEqual(writes(), [{ name: add, arguments: args }]);

@@ -1,7 +1,7 @@
 # Trying, sharing and publishing FlatCode
 
-**FlatClaw v0.4.13:** FlatCode 7.9.6 uses the [download manifest](../web/data/flatcode.json).
-FlatCoworker 0.3.5 is a separate source preview. Use the [Kilo upgrade checklist](UPSTREAM.md#upgrade-checklist)
+**FlatClaw v0.4.16:** FlatCode 7.9.7 for Linux x64 uses the [download manifest](../web/data/flatcode.json).
+FlatCoworker 0.3.6 is a separate source preview. Use the [Kilo upgrade checklist](UPSTREAM.md#upgrade-checklist)
 to record the reviewed changes, test runs and hashes for each client.
 
 ## 1. On your own computer, beside Kilo Code

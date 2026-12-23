@@ -49,7 +49,12 @@ exports.create = ({ client, catalog, managed, notify, refresh }) => {
     if (!views.length || views.some(view => !same(view, job))) return cancel(id);
     if (views.some(view => view.stop)) return cancel(id);
     job.revision++;
-    if (sending) job.before = views[0].reply ?? job.ready ?? job.before;
+    if (sending) {
+      job.before = views[0].reply ?? job.ready ?? job.before;
+      // The member's own message may add work or redirect it. Only a reminder
+      // that left the open items as they were counts as no progress.
+      job.remaining = Infinity;
+    }
     const reply = views[0].reply;
     job.ready = !sending && reply !== job.before && views.every(view => view.ready && view.reply === reply) ? reply : null;
     job.quiet = Date.now() + interval;
@@ -85,13 +90,14 @@ exports.create = ({ client, catalog, managed, notify, refresh }) => {
     if (!Array.isArray(board) || board.some(row => typeof row?.content !== "string" || !["pending", "in_progress", "completed", "cancelled"].includes(row.status))) {
       return cancel(id, "Unrecognized board. Review the session.");
     }
-    // No list yet: stay armed for a later turn without polling the same empty reply.
-    if (!board.length && !job.seen) {
+    // No open item yet, because there is no list or an earlier one is finished:
+    // stay armed for a later turn without polling the same reply again.
+    const rows = board.filter(row => row.status === "pending" || row.status === "in_progress");
+    if (!rows.length && !job.seen) {
       job.empty = job.ready;
       return;
     }
     job.seen = true;
-    const rows = board.filter(row => row.status === "pending" || row.status === "in_progress");
     if (!rows.length) return cancel(id);
     if (job.last === job.ready) return; // Never resend on an ambiguous or delayed acknowledgement.
     if (rows.length >= job.remaining || job.sent >= limit) {
@@ -113,7 +119,13 @@ exports.create = ({ client, catalog, managed, notify, refresh }) => {
     const { data: tail } = await sdk.session.messages({ ...scope, limit: 1 }, strict);
     const last = tail[0]?.info;
     if (!current() || tail.length !== 1 || last?.role !== "assistant" || last.id !== job.ready || last.sessionID !== id) return;
-    if (last.error || last.summary || !last.time?.completed || last.finish !== "stop" || !same(job, last)) return cancel(id);
+    // A manual compaction leaves its summary at the tail and the list survives
+    // it. Wait for the next normal reply without polling this one again.
+    if (last.summary) {
+      job.empty = job.ready;
+      return;
+    }
+    if (last.error || !last.time?.completed || last.finish !== "stop" || !same(job, last)) return cancel(id);
     const [{ data: status }, { data: latest }, { data: fresh }] = await Promise.all([
       sdk.session.status(route, strict), sdk.session.todo(scope, strict), sdk.session.get(scope, strict),
     ]);

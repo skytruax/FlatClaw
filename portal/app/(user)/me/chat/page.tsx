@@ -57,7 +57,7 @@ export default async function ChatPage({
   }
 
   return (
-    <div className="mx-auto grid h-full min-h-[560px] w-full max-w-[1500px] grid-cols-1 gap-4 p-4 lg:grid-cols-[340px_1fr]">
+    <div className="mx-auto grid h-[calc(100dvh-6rem)] min-h-[560px] w-full max-w-[1500px] grid-cols-1 gap-4 p-4 lg:grid-cols-[340px_1fr]">
       <SidebarTabs
         agentId={user.agentId}
         targetUserId={user.id}

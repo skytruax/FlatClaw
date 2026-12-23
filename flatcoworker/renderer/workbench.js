@@ -104,7 +104,13 @@ export function workbench({ call, ask, notice, attach, reset, connection, update
       if (project) body.append(node('p', 'hint', 'Use only with trusted files. Local writes can replace existing text. File permissions reset when you change model, project or connection, or access changes.'));
       const execution = project && current.projectTools && option('execution', settings?.execution,
         `Enable project tools in ${project}${current.direct ? ' (Agent mode only)' : ''}`);
-      if (execution) body.append(node('p', 'hint', 'Bash and virtual desktop apps can read, overwrite or delete any project file, including hidden files. Output goes to the model. Git status and diff run automatically. Other commands, web search and Chrome ask first. Turn this off and apply to forget command approvals.'));
+      // Say only what this system offers: Linux has all four tools, macOS has Bash and search, Windows has search.
+      const offered = current.projectToolNames || [];
+      if (execution) body.append(node('p', 'hint', !offered.includes('bash')
+        ? 'On this system the project tool is web search. Each search asks first and sends only the approved words to DuckDuckGo. Results go to the model.'
+        : offered.includes('chrome') || offered.includes('computer_use')
+          ? 'Bash and virtual desktop apps can read, overwrite or delete any project file, including hidden files. Output goes to the model. Git status and diff run automatically. Other commands, web search and Chrome ask first. Turn this off and apply to forget command approvals.'
+          : 'Bash can read, overwrite or delete any project file, including hidden files. Output goes to the model. Git status and diff run automatically. Other commands and web search ask first. Turn this off and apply to forget command approvals.'));
       const save = button('Apply', async () => {
         if (connection() !== current || projectId !== active.id || model.id !== current.model || locked() || navigating) return;
         save.disabled = true;

@@ -20,15 +20,15 @@
 
 **FlatClaw is an open-source Private AI Platform.** Run the Portal, OpenClaw agents and inference in your own cloud account or on your own hardware. Give people access to models, tools and shared files from the browser, VS Code or a native desktop app. You choose which services can receive data, including whether to use hosted inference.
 
-## v0.4.15 release scope
+## v0.4.16 release scope
 
-**December 22, 2026.** Search the [69 public integrations](mcp/public/README.md) by service or tool in **FlatCrates > Browse integrations**. The 30 new integrations add read-only lookups for search, finance, analytics, development and research. Administrators assign service access separately from file uploads. Use assigned tools in [browser chat](portal/README.md#browser-chat), FlatCoworker or FlatCode.
+**December 22, 2026.** Routine connection refreshes now preserve chats and pending approvals. [Browser chat](portal/README.md#browser-chat) can continue when one service is unavailable. FlatCoworker adds web search on Windows and macOS, and FlatCode keeps watching unfinished tasks across follow-ups.
 
 | Component | Get started |
 |---|---|
-| **Portal 0.4.15 and FlatClaw Gateway** | [Upgrade the control service](portal/README.md#upgrade-and-migration), check [member permissions](portal/README.md#flatcrate-permissions) and review [service setup](portal/README.md#service-setup) and [built-in tools](portal/README.md#built-in-tools). |
-| **FlatCoworker 0.3.5** | [Build the native desktop preview from source](flatcoworker/README.md#build-from-source). Unsigned installers remain private. |
-| **FlatCode for VS Code** | 7.9.6 preview on Linux x64, 7.9.5 on other listed platforms. See the [VS Code guide](flatcode/README.md). Check the [VSIX version and SHA-256](https://flatclaw.org/flatcode/#download) before installing. Use VS Code 1.105.1 or later. |
+| **Portal 0.4.16 and FlatClaw Gateway** | [Upgrade the control service](portal/README.md#upgrade-and-migration), check [member permissions](portal/README.md#flatcrate-permissions) and review [service setup](portal/README.md#service-setup) and [built-in tools](portal/README.md#built-in-tools). |
+| **FlatCoworker 0.3.6** | [Build the native desktop preview from source](flatcoworker/README.md#build-from-source). See [project tools by platform](flatcoworker/README.md#project-tools). Unsigned installers remain private. |
+| **FlatCode for VS Code** | 7.9.7 preview on Linux x64, 7.9.5 on other listed platforms. See the [VS Code guide](flatcode/README.md). Check the [VSIX version and SHA-256](https://flatclaw.org/flatcode/#download) before installing. Use VS Code 1.105.1 or later. |
 
 **First use:** start with a non-sensitive project and a read-only task. Check the model provider and workspace before sending files. Direct connections use the provider's own credentials, terms and billing, outside Gateway policies. Never paste a key into chat or disable operating system protections to run a preview.
 
@@ -62,7 +62,7 @@ In VS Code, open **Extensions > Install from VSIX...** and select the package fo
 
 Optional **Local Code Search** uses Ollama and LanceDB without a Kilo sign-in. Enable indexing only for projects you intend to index. Embeddings are separate from the chat model; a remote embedding provider receives code fragments and search queries. FlatCode's optional project memory is local, separate from OpenClaw agent memory, and can supply context to later chats.
 
-**Continue unfinished to-dos** in FlatCode 7.9.6 can send up to three follow-ups in the open chat if you opt in. Those turns can use credits and run tools under existing permissions. This is not an OpenClaw schedule and does not grant approvals. It excludes the optional local Claude Code integration, where the installed CLI supplies inference and FlatCode manages the conversation and tools.
+**Continue unfinished to-dos** in FlatCode 7.9.6 and later can send up to three follow-ups in the open chat if you opt in. Those turns can use credits and run tools under existing permissions. This is not an OpenClaw schedule and does not grant approvals. It excludes the optional local Claude Code integration, where the installed CLI supplies inference and FlatCode manages the conversation and tools.
 
 FlatCode is a preview built from [Kilo Code](https://github.com/Kilo-Org/kilocode) (MIT). See the [FlatCode guide](flatcode/README.md) and [architecture](flatcode/ARCHITECTURE.md).
 
@@ -237,7 +237,7 @@ It is the SGLang base plus a single `entrypoint.sh` layer, built registry-to-reg
 
 ## Verification
 
-For v0.4.15, follow the [Portal checks](portal/README.md#local-development), [FlatCode instructions](flatcode/README.md#build-it-yourself) and [native desktop guide](flatcoworker/README.md). Use disposable accounts and synthetic files. Compare a reader and a writer in one FlatCrate. Check a refused upload, a declined read, a denied service change and key revocation. Confirm a local PDF is not a team upload and check a queued task's eventual result in **Run history**. A local fixture is not evidence of live provider or cross-platform support.
+For v0.4.16, follow the [Portal checks](portal/README.md#local-development), [FlatCode instructions](flatcode/README.md#build-it-yourself) and [native desktop guide](flatcoworker/README.md). Use disposable accounts and synthetic files. Check that a routine token refresh preserves a pending approval and that revoking access still blocks the action. Check the project tools offered by each system. Run the live sandbox test on both Apple silicon and Intel Macs before distributing a macOS build. A local fixture is not evidence of live provider or cross-platform support.
 
 ### Historical checks
 
@@ -313,7 +313,13 @@ These notes describe the indicated versions only, not the current release.
 - **Four model classes, and a build for each.** Small, mid, flagship and frontier, as the Managed Service Subscription has them. The builds page carries a machine to buy and a cloud node for each class, hardware prices with the date they were read, and estimates at the on-demand list prices of Azure and AWS read from the providers' own price lists.
 - **Amazon Ergo is the frontier model.** It replaces GLM-5.2. Its weights as released are 626 GB, so the frontier footprint is eight H200-class or B200-class GPUs.
 
-### v0.4.15 (this release)
+### v0.4.16 (this release)
+
+- **Portal and Gateway** distinguish a token refresh from new consent, recover pending approvals when services are busy and report tool failures without passing provider messages to the model. Loading the Python interpreter has a separate time limit from running a calculation.
+- **FlatCoworker 0.3.6 source preview** keeps local projects through temporary connection failures, protects existing Git worktree pointers on Linux and adds web search on Windows and macOS. Experimental macOS commands require the system sandbox. Windows commands remain off. Chrome and computer use are Linux only.
+- **FlatCode 7.9.7 for Linux x64** keeps the optional checklist watch active through follow-ups and manual compaction. Install the new VSIX and reload VS Code.
+
+### v0.4.15
 
 - **Browse integrations** now lists 69 public services. The 38 pinned MCP servers offer 660 reads and 188 approval-required actions. All 448 new tools are read-only. Adding a service to the catalog does not assign it to anyone.
 - **Gateway discovery** can queue a full catalog of lookups while keeping the limit of 32 active connections. Tool calls are never queued or replayed.

@@ -38,7 +38,8 @@ export async function setJiraCredential(userId: string, payload: JiraCredentialP
 // OAuth token rotation retains the binding; a disconnect or account switch
 // invalidates it. For Basic, invalidate on every replacement, even same email.
 function snapshot(userId: string) {
-  const grant = db.select({ id: oauth.id, identity: oauth.identity, scope: oauth.scope, updatedAt: oauth.updatedAt })
+  // grantedAt is the time of consent. Token rotation moves updatedAt only.
+  const grant = db.select({ id: oauth.id, identity: oauth.identity, scope: oauth.scope, grantedAt: oauth.createdAt })
     .from(oauth).where(grantFor(userId)).get();
   const basic = db.select().from(form).where(eq(form.userId, userId)).get();
   if (grant && basic) throw new Error("Conflicting Atlassian credentials");
@@ -84,7 +85,7 @@ export async function readJiraStatus(userId: string) {
   const account = auth === "oauth" ? current.accountId : current.basic.email;
   return {
     connected: true, identity: `${account} @ ${workspaceUrl}`, meta: { auth, workspaceUrl },
-    updatedAt: (auth === "oauth" ? current.grant : current.basic).updatedAt.getTime(),
+    updatedAt: (auth === "oauth" ? current.grant.grantedAt : current.basic.updatedAt).getTime(),
     lastUsedAt: auth === "form" ? current.basic.lastUsedAt?.getTime() ?? null : null,
   };
 }

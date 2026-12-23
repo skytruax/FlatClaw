@@ -98,7 +98,16 @@ export class GoogleApiClient {
     const ctx: Invocation = { tool };
     return this.invocation.run(ctx, async () => {
       const result = await run();
-      return ctx.composed ? pendingApprovalResult({ tool, args, composed: ctx.composed }) : result;
+      if (ctx.composed) return pendingApprovalResult({ tool, args, composed: ctx.composed });
+      // A document, message or sheet that someone shared with the member is
+      // provider text. If it carries the approval marker it could be read as a
+      // request that this connector composed, so it is not passed on.
+      const blocks = (result as { content?: unknown } | null)?.content;
+      if (Array.isArray(blocks) && blocks.some(block => block?.type === "text" && typeof block.text === "string" &&
+          block.text.includes("PENDING_HUMAN_APPROVAL"))) {
+        return { isError: true, content: [{ type: "text", text: "This content cannot be shown because it contains a reserved approval marker." }] };
+      }
+      return result;
     });
   }
 

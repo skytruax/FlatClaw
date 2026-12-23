@@ -1126,12 +1126,13 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "flatcoworker"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
  "gio",
  "hkdf",
+ "html5ever 0.40.1",
  "keyring",
  "libc",
  "objc2",

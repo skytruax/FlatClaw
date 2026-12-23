@@ -534,6 +534,43 @@ impl Folder {
         Ok(&self.anchor)
     }
 
+    /// The same check for the launcher of macOS, which names the folder by
+    /// its path. `validate` has just compared that path with the pinned folder.
+    #[cfg(target_os = "macos")]
+    pub fn execution_path(&self) -> Result<&Path, String> {
+        self.validate()?;
+        let home = std::env::var_os("HOME").ok_or("Choose a project directory.")?;
+        let home = fs::canonicalize(home).map_err(|_| "Choose a project directory.")?;
+        let above = self.root.parent();
+        if home.starts_with(&self.root)
+            || self.root.starts_with(home.join("Library"))
+            || [
+                "/System",
+                "/Library",
+                "/Applications",
+                "/usr",
+                "/bin",
+                "/sbin",
+                "/dev",
+                "/opt",
+                "/cores",
+                "/private/etc",
+                "/private/var/db",
+                "/private/var/log",
+                "/private/var/root",
+                "/private/var/run",
+            ]
+            .iter()
+            .any(|dir| self.root.starts_with(dir))
+            || ["/", "/private", "/private/var"]
+                .iter()
+                .any(|dir| above == Some(Path::new(dir)))
+        {
+            return Err("Choose a project directory, not your home or a system folder.".into());
+        }
+        Ok(&self.root)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         self.directory("")?;
         Ok(())

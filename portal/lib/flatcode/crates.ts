@@ -123,7 +123,10 @@ export function saveCrate(actor: string, value: CrateInput, edit?: { id: string;
       // A remove/re-add must not revive an old connector or queued write.
       tx.delete(schema.agentCapabilities).where(like(schema.agentCapabilities.scope, `flatcrate:${id}:%`)).run();
       const approvals = schema.flatcodeApprovals;
-      tx.update(approvals).set({ status: "expired", decidedAt: new Date(), sealed: null })
+      // The request stays readable as expired for its requester, who was told to
+      // look for it under Approvals. An expired row can never run, and the queue
+      // clears its contents 30 days after this date like any other outcome.
+      tx.update(approvals).set({ status: "expired", decidedAt: new Date() })
         .where(and(eq(approvals.crateId, id), eq(approvals.status, "pending"))).run();
       tx.delete(members).where(eq(members.crateId, id)).run(); // Cascades to member services.
     } else {

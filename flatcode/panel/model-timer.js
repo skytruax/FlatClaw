@@ -119,7 +119,10 @@ exports.create = ({ client, managed, notify }) => {
     const listener = page.onDidReceiveMessage(async (m) => {
       if (!pages.has(page)) return;
       const scope = m?.sessionID ?? view.chat?.id;
-      if (["abort", "revertSession", "deleteSession", "questionReject"].includes(m?.type) ||
+      // Kilo's page posts questionReject whenever the member sends a message while
+      // a question is open, so it is not a refusal. A question that the member
+      // really dismisses ends the turn on its tool call, and the check stops there.
+      if (["abort", "revertSession", "deleteSession"].includes(m?.type) ||
           (m?.type === "permissionResponse" && m.response === "reject")) todos.cancel(scope);
       if (m?.type === "sendMessage" && scope) todos.changed(scope, views(scope), true);
       if (m?.type !== "flatcodeTimer") return;

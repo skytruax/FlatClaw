@@ -1,6 +1,7 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { providerJson } from "./provider-api";
+import { argumentsProblem, errorProblem, problemError, schemaDetail } from "@/lib/flatcode/tool-problems";
 
 type FigmaTool = {
   tool: Tool;
@@ -44,7 +45,7 @@ function define<T extends z.ZodObject>(
             signal: AbortSignal.timeout(15_000),
           });
           await response.body?.cancel();
-          if (!response.ok) throw new Error("Delete rejected");
+          if (!response.ok) throw Object.assign(new Error("Delete rejected"), { status: response.status });
           return { status: response.status };
         }
         const result = await providerJson(url, { method, headers, body: JSON.stringify(body) }, secret);
@@ -56,7 +57,12 @@ function define<T extends z.ZodObject>(
         return result;
       };
       try {
-        const parsed = validate(args);
+        let parsed;
+        try {
+          parsed = validate(args);
+        } catch (error) {
+          throw problemError(argumentsProblem(schemaDetail(error)));
+        }
         if (typeof secret !== "string" || !/^[\x21-\x7e]{1,4096}$/.test(secret)) throw new Error("Invalid credential");
         const escaped = JSON.stringify(secret).slice(1, -1);
         if (JSON.stringify(parsed).includes(escaped)) throw new Error("Credential in arguments");
@@ -67,9 +73,10 @@ function define<T extends z.ZodObject>(
           throw new Error("Unsafe Figma result");
         }
         return result;
-      } catch {
+      } catch (error) {
         // Transport and JSON parsing errors may contain credentials or provider data.
-        throw new Error("Unable to complete Figma request");
+        // The caller gets the kind of failure, from the status or the type alone.
+        throw Object.assign(new Error("Unable to complete Figma request"), { problem: errorProblem(error) });
       }
     },
   };
@@ -186,7 +193,8 @@ async function imageLinks(request: FigmaRequest, { fileKey, nodes, pngScale }: z
   return { images: nodes.map(({ nodeId, fileName, imageRef, gifRef }) => {
     const ref = imageRef ?? gifRef;
     const url = ref ? fills[ref] : renders[fileName.slice(-3).toLowerCase()][nodeId];
-    return { nodeId, fileName, url: httpsUrl.nullable().parse(url) };
+    // Figma leaves out a reference it does not know. That node has no image; the others still do.
+    return { nodeId, fileName, url: httpsUrl.nullable().parse(url ?? null) };
   }) };
 }
 

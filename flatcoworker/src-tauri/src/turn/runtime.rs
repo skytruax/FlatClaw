@@ -7,11 +7,35 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+// On Linux every project tool runs in bubblewrap. On the other systems the web
+// search runs in the app itself and needs nothing installed, so the tools are
+// always on offer there, and `definitions` leaves out what this system cannot run.
 pub(crate) fn available() -> bool {
-    cfg!(target_os = "linux")
-        && ["/usr/bin/bwrap", "/usr/bin/bash", "/usr/bin/python3"]
+    !cfg!(target_os = "linux")
+        || ["/usr/bin/bwrap", "/usr/bin/bash", "/usr/bin/python3"]
             .iter()
             .all(|p| Path::new(p).is_file())
+}
+
+// What `definitions` offers outside Linux. A shell is offered only where a
+// sandbox for it exists: Seatbelt on macOS. Windows has none yet, so the shell
+// is not offered there at all. No system runs a command without one.
+#[cfg(not(target_os = "linux"))]
+fn adapt(tools: &mut Vec<Tool>) {
+    #[cfg(target_os = "macos")]
+    let shell = super::seatbelt::available();
+    #[cfg(not(target_os = "macos"))]
+    let shell = false;
+    tools.retain(|tool| tool.name == "web_search" || (tool.name == "bash" && shell));
+    for tool in tools.iter_mut().filter(|tool| tool.name == "bash") {
+        tool.description = "Run a Bash command, code or tests in this local project. Fresh offline shell with the system's Bash 3.2; system and Homebrew commands, then project node_modules/.bin. No sudo, home folder, /tmp (use $TMPDIR), network, local addresses or background services. Returns stdout, stderr and exitCode. Prefer file tools for edits.".into();
+    }
+}
+
+/// The names of the project tools this system offers, for the wording of the
+/// consent: a system without a shell must not be told about one.
+pub(crate) fn names() -> Vec<String> {
+    definitions().into_iter().map(|tool| tool.name).collect()
 }
 
 pub(super) fn enabled(api: &Client, input: &Value, project: Option<&str>) -> bool {
@@ -50,6 +74,8 @@ pub(super) fn definitions() -> Vec<Tool> {
     if Path::new("/usr/bin/Xvfb").is_file() {
         add("computer_use", "Launch a project GUI command on a fresh private 1024x768 desktop. Actions: {type:'click',x,y}, {type:'type',text} (ASCII), {type:'key',key:'ctrl+s'} or {type:'wait',ms}. Wait for startup before input. Returns window info and a screenshot to vision models.", "command", json!({"command":command,"actions":actions}));
     }
+    #[cfg(not(target_os = "linux"))]
+    adapt(&mut tools);
     tools
 }
 
@@ -227,9 +253,19 @@ impl Turn {
 #[cfg(target_os = "linux")]
 use super::sandbox::run;
 
+// The search asks DuckDuckGo from the app. It touches no file and starts no
+// program, so it needs no sandbox. A command is another matter.
 #[cfg(not(target_os = "linux"))]
-async fn run(_: &super::Folder, _: &str, _: &Value, _: bool) -> Reply {
-    Err("Project execution is unavailable on this platform.".into())
+async fn run(folder: &super::Folder, name: &str, args: &Value, _images: bool) -> Reply {
+    match name {
+        "web_search" => Ok(super::websearch::run(args).await),
+        #[cfg(target_os = "macos")]
+        "bash" => super::seatbelt::run(folder, args).await,
+        _ => {
+            let _ = folder;
+            Err("Project commands are not available on this system.".into())
+        }
+    }
 }
 
 #[cfg(test)]

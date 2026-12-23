@@ -1,12 +1,57 @@
 use super::{Folder, Reply, INVALID};
 use serde_json::{json, Value};
-use std::{io, os::fd::AsRawFd, process::Stdio, time::Duration};
+use std::{
+    io,
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
+    process::Stdio,
+    time::Duration,
+};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::Command,
 };
 
 const FAILURE: &str = "Could not run the Linux sandbox. Check bubblewrap, user namespaces and Python 3. No host fallback is allowed.";
+const UNSAFE_TREE: &str = "Project contains a mount, hard link, socket, special file or unreadable directory. Use a separate working copy.";
+const OLD_BWRAP: &str = "Project tools need bubblewrap 0.8 or later. Update the bubblewrap package. No host fallback is allowed.";
+const NO_NAMESPACES: &str = "This system does not let bubblewrap create user namespaces, which the sandbox needs. Ask your administrator to allow them for /usr/bin/bwrap. No host fallback is allowed.";
+
+// Git runs the programs named in .git/config and .git/hooks. A command that may
+// write there can plant one for the member's next git command, which runs on
+// the host with full rights and outside any review. Commands that do not ask
+// for git get the repository's own folder read-only.
+//
+// The repository is a folder, or in a worktree or submodule a small file that
+// points to the real one. Either is guarded. A project without one has nothing
+// to guard here, and a command can still create one there.
+fn git_folder(root: &impl AsRawFd) -> Result<Option<OwnedFd>, String> {
+    // Not blocking, so that a pipe by that name is refused below and not waited for.
+    let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+    let fd = unsafe { libc::openat(root.as_raw_fd(), c".git".as_ptr(), flags) };
+    if fd < 0 {
+        return match io::Error::last_os_error().raw_os_error() {
+            // No repository at this level.
+            Some(libc::ENOENT) => Ok(None),
+            // A link in that place, or an entry that cannot be read, is not a repository we can guard.
+            _ => Err(UNSAFE_TREE.into()),
+        };
+    }
+    let git = unsafe { OwnedFd::from_raw_fd(fd) };
+    // A mount at .git would bring files from another place into the project.
+    let mut project: libc::stat = unsafe { std::mem::zeroed() };
+    let mut repository: libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstat(root.as_raw_fd(), &mut project) } != 0
+        || unsafe { libc::fstat(git.as_raw_fd(), &mut repository) } != 0
+        || project.st_dev != repository.st_dev
+        || !matches!(
+            repository.st_mode & libc::S_IFMT,
+            libc::S_IFDIR | libc::S_IFREG
+        )
+    {
+        return Err(UNSAFE_TREE.into());
+    }
+    Ok(Some(git))
+}
 
 // Drain both pipes concurrently, even when returning a truncated result. Closing
 // early can break a build or prevent its last steps from running.
@@ -87,6 +132,14 @@ pub(super) async fn run(folder: &Folder, name: &str, args: &Value, images: bool)
         "--ro-bind-try",
         "/etc/fonts",
         "/etc/fonts",
+        // The commands that Debian and Ubuntu link through alternatives (awk, cc,
+        // java, which) and the member's time zone.
+        "--ro-bind-try",
+        "/etc/alternatives",
+        "/etc/alternatives",
+        "--ro-bind-try",
+        "/etc/localtime",
+        "/etc/localtime",
         "--proc",
         "/proc",
         "--dev",
@@ -115,9 +168,16 @@ pub(super) async fn run(folder: &Folder, name: &str, args: &Value, images: bool)
             {
                 return Err(io::Error::last_os_error());
             }
+            // Leave the desktop session's keyring (Kerberos tickets, disk and
+            // share secrets) behind. Where keyrings are not available there is
+            // nothing to leave, so a refusal changes nothing.
+            libc::syscall(libc::SYS_keyctl, 1, 0);
             Ok(())
         });
     }
+    let mut git = None;
+    // The handles of the project and of its repository folder, for the launcher inside.
+    let mut handles = [String::new(), String::new()];
     if super::runtime::online(name, args) {
         // Only built-in network helpers, never a project script or shell.
         // This branch deliberately has no project mount or project descriptor.
@@ -133,11 +193,36 @@ pub(super) async fn run(folder: &Folder, name: &str, args: &Value, images: bool)
     } else {
         let fd = root.as_raw_fd();
         let bind = if name == "chrome" || super::runtime::git_read(name, args) {
-            "--ro-bind-fd"
+            "--ro-bind"
         } else {
-            "--bind-fd"
+            "--bind"
         };
-        cmd.args([bind, &fd.to_string(), "/project", "--chdir", "/project"]);
+        // The handle is named through /proc, which every bubblewrap since 0.8
+        // accepts. Debian 12 and Ubuntu 24.04 ship versions without --bind-fd.
+        // Bubblewrap mounts the folder that the handle resolves to, and the
+        // launcher inside then confirms that this is the folder behind the
+        // handle and closes it, as --bind-fd does in bubblewrap 0.10.
+        let handle = |fd: i32| format!("/proc/self/fd/{fd}");
+        cmd.args([bind, &handle(fd), "/project", "--chdir", "/project"]);
+        handles[0] = fd.to_string();
+        let asks_for_git =
+            name == "bash" && args["command"].as_str().is_some_and(|c| c.contains("git"));
+        if bind == "--bind" && !asks_for_git {
+            git = git_folder(root)?;
+        }
+        if let Some(git) = &git {
+            let git = git.as_raw_fd();
+            cmd.args(["--ro-bind", &handle(git), "/project/.git"]);
+            handles[1] = git.to_string();
+            unsafe {
+                cmd.pre_exec(move || {
+                    if libc::fcntl(git, libc::F_SETFD, 0) == -1 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
         // Pass the pinned picker handle, not a path that can be replaced after
         // approval. Only change the child fd table, never the parent's flags.
         unsafe {
@@ -157,8 +242,12 @@ pub(super) async fn run(folder: &Folder, name: &str, args: &Value, images: bool)
         include_str!("sandbox.py"),
         name,
         helper,
+        &handles[0],
+        &handles[1],
     ]);
     let mut child = cmd.spawn().map_err(|_| FAILURE)?;
+    // The child holds its own copy of the repository handle now.
+    drop(git);
     let mut stdin = child.stdin.take().ok_or(FAILURE)?;
     let stdout = child.stdout.take().ok_or(FAILURE)?;
     let stderr = child.stderr.take().ok_or(FAILURE)?;
@@ -186,10 +275,19 @@ pub(super) async fn run(folder: &Folder, name: &str, args: &Value, images: bool)
     };
     let (_, out, err, status) = result.map_err(|_| FAILURE)?;
     if err.starts_with(b"bwrap:") {
-        return Err(FAILURE.into());
+        // Bubblewrap's own words say which of the three it is. They hold no project content.
+        let said = String::from_utf8_lossy(&err);
+        return Err(if said.contains("Unknown option") {
+            OLD_BWRAP
+        } else if said.contains("uid map") || said.contains("ew namespace") {
+            NO_NAMESPACES
+        } else {
+            FAILURE
+        }
+        .into());
     }
     if err.starts_with(b"Unsafe project tree") {
-        return Err("Project contains a mount, hard link, socket, special file or unreadable directory. Use a separate working copy.".into());
+        return Err(UNSAFE_TREE.into());
     }
     if status.success() && name == "computer_use" {
         let data: Value = serde_json::from_slice(&out).map_err(|_| INVALID)?;
@@ -247,6 +345,44 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r["failed"], false, "{r}");
+        // A command that does not ask for git cannot change what git will run later.
+        // Such a command reaches the folder without naming it, as a script it runs would.
+        let args = json!({"command":"d=.g''it\necho planted 2>/dev/null >> $d/config || echo refused\nmkdir $d/hooks/x 2>/dev/null || echo no-hook\nmv $d .moved 2>/dev/null || echo kept\ncat $d/HEAD"});
+        let r = run(&folder, "bash", &args, false).await.unwrap();
+        let output = r["output"].as_str().unwrap();
+        for expected in ["refused", "no-hook", "kept", "ref:"] {
+            assert!(output.contains(expected), "{r}");
+        }
+        assert!(!fs::read_to_string(root.join(".git/config"))
+            .unwrap()
+            .contains("planted"));
+        // In a worktree the repository is a file that points to the real one. A
+        // command that does not ask for git can neither rewrite nor replace it.
+        let tree = temp.path().join("worktree");
+        fs::create_dir(&tree).unwrap();
+        fs::write(tree.join(".git"), "gitdir: /nowhere\n").unwrap();
+        let args = json!({"command":"p=.g''it\necho x 2>/dev/null >> $p || echo refused\nrm -f $p 2>/dev/null || echo kept\nmv $p moved 2>/dev/null || echo unmoved\ncat $p"});
+        let r = run(&Folder::open(&tree).unwrap(), "bash", &args, false)
+            .await
+            .unwrap();
+        let output = r["output"].as_str().unwrap();
+        for expected in ["refused", "kept", "unmoved", "gitdir: /nowhere"] {
+            assert!(output.contains(expected), "{r}");
+        }
+        assert_eq!(
+            fs::read_to_string(tree.join(".git")).unwrap(),
+            "gitdir: /nowhere\n"
+        );
+        // Build tools link files to each other inside a project. That is not a way out of it.
+        fs::hard_link(root.join("src/result"), root.join("src/result-link")).unwrap();
+        // The sandbox knows its user, localhost and the linked system commands, and a
+        // program that reads its input does not consume the rest of the command.
+        let args = json!({"command":"whoami\nawk 'BEGIN{print 6*7}'\npython3 -c 'import socket; print(socket.gethostbyname(\"localhost\"))'\nread line\necho after-read"});
+        let r = run(&folder, "bash", &args, false).await.unwrap();
+        let output = r["output"].as_str().unwrap();
+        for expected in ["user", "42", "127.0.0.1", "after-read"] {
+            assert!(output.contains(expected), "{r}");
+        }
         fs::write(
             root.join("index.html"),
             r#"<button onclick="this.textContent='Tried'">Try</button>"#,

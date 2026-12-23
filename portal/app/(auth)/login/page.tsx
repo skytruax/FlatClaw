@@ -22,8 +22,10 @@ export default async function LoginPage({
     try {
       await signIn("credentials", { email, password, redirectTo: destination });
     } catch (cause) {
-      if (review && cause instanceof AuthError && cause.type === "CredentialsSignin") {
-        redirect(`/login?approvals=1&error=CredentialsSignin${id ? `&request=${id}` : ""}`);
+      // A wrong email or password returns to this form with its message, for
+      // the ordinary sign-in as well as for the approvals window.
+      if (cause instanceof AuthError && cause.type === "CredentialsSignin") {
+        redirect(`/login?${review ? "approvals=1&" : ""}error=CredentialsSignin${id ? `&request=${id}` : ""}`);
       }
       throw cause;
     }

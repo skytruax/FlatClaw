@@ -1,12 +1,12 @@
 # FlatClaw Portal
 
-**Portal 0.4.15 | FlatClaw v0.4.15 | December 22, 2026**
+**Portal 0.4.16 | FlatClaw v0.4.16 | December 22, 2026**
 
 The Portal runs the browser interface and FlatClaw Gateway. It stores users, settings, credentials, assignments, usage, Gateway approvals and audit data in SQLite. OpenClaw owns its agent sessions and transcripts, schedules, agent settings and per-agent memory. Gateway chat does not create an OpenClaw session.
 
 ## FlatClaw Gateway
 
-There is no separate Gateway installer. [Upgrade the control service](#upgrade-and-migration) for the browser and server changes. [FlatCoworker 0.3.5](../flatcoworker/README.md#build-from-source) is a desktop source preview. Unsigned installers remain private. [FlatCode 7.9.6](../flatcode/README.md) is the VS Code extension. Updating a client alone does not change an older server's permissions.
+There is no separate Gateway installer. [Upgrade the control service](#upgrade-and-migration) for the browser and server changes. [FlatCoworker 0.3.6](../flatcoworker/README.md#build-from-source) is a desktop source preview. Unsigned installers remain private. [FlatCode 7.9.7](../flatcode/README.md) is the Linux x64 VS Code preview. Updating a client alone does not change an older server's permissions.
 
 The Gateway checks the member's assignments against live OpenClaw policy and forwards chat to the selected model's Chat Completions endpoint. Browser and device clients share model access, the weekly token limit, workspace permissions and the approval queue. A direct provider connection bypasses these controls.
 
@@ -47,7 +47,7 @@ File tools ask before listing, searching, reading or changing files. A search ca
 2. **Pending means not performed.** Open **Review proposed action** in browser chat, **Review request** in FlatCoworker or **Approvals** (`/me/approvals`) in the trusted Portal. FlatCoworker opens a separate private Portal window (`/desktop/approvals`) for human sign-in. Check the signed-in account. The reviewer's own permissions determine which requests they can decide, not a device key, a request link or **Chat As**.
 3. **Deny** sends nothing. **Approve** permits one dispatch using the requester's credentials after current access checks. For team proposals, both requester and reviewer need write access to that service in that team. Check **Recent decisions**. An approval awaiting confirmation is not a completed action. If the outcome is unclear or failed, check the service before proposing again. The Gateway does not automatically retry a consumed approval.
 
-Pending Gateway proposals expire after seven days or when the FlatCrate is edited. Closing a window does not cancel a request. See [Security](../SECURITY.md) for retention and revocation.
+Pending Gateway proposals expire after seven days or when the FlatCrate is edited. An expired proposal stays in the requester's Approvals list as expired. Each member can have 25 proposals waiting. A further one is refused until some are decided. If the service is busy with another request of the same member at the moment of approval, nothing is sent and the proposal stays pending to be decided again. Closing a window does not cancel a request. See [Security](../SECURITY.md) for retention and revocation.
 
 ### Scheduled tasks
 
@@ -91,6 +91,8 @@ Under **Admin > Settings > Built-in tools** (`/admin/settings#built-in-tools`), 
 The browser and FlatCoworker ask before creating a private PDF. The Gateway renders the supplied text. The browser saves the result in **Local files**; FlatCoworker offers a native save dialog. The client does not send the PDF bytes back to the model or upload them automatically. **Upload** in the browser or **Save to team** on a desktop reply is a separate sharing action. Poppler is only for [desktop PDF reading](../flatcoworker/README.md#build-from-source).
 
 Text counts and number summaries can run automatically in both clients. Python asks first in the browser and can run automatically in FlatCoworker under its lookup setting. The [calculation worker](lib/flatcode/python-worker.mjs) uses Monty WebAssembly in a disposable process, not system Python or the Google Workspace reader. The [essentials service](lib/flatcode/essentials.ts) is separate from OpenClaw's own tools.
+
+Each calculation loads the interpreter in a new process, which takes about two seconds of processor time on a fast host and longer on a small or busy one. Loading has its own allowance of 30 seconds and does not count against the 0.5 seconds of execution. Two calculations run at a time. Up to eight more wait as long as 20 seconds for a free worker before the tool answers that Python is busy. A host that cannot load the interpreter in time answers "Python took too long to start", which points to processor capacity and not to the code.
 
 ### FlatCrate permissions
 
@@ -153,13 +155,15 @@ The [device API](../flatcode/CONTRACT.md) lives at `/api/flatcode/v1`. The [mini
 | 401 / 403 / 426 | Check key expiry or revocation / current permissions / client update respectively. Never send a key to support. |
 | 409 `access_changed` | Reload and confirm the account, model, workspace and permissions. Do not retry in another workspace. |
 | 429 | Distinguish `busy` from `limit_reached`. Check the weekly balance before retrying. |
+| A tool call fails | Read the sentence the model received. It says whether the arguments were refused, the provider refused the credential or its permissions, the item was not found, the provider is limiting requests, or the provider is unavailable. See [what a failed call says](../mcp/public/README.md#what-a-failed-call-says). |
+| 502 with one generic sentence | Read the Portal log. Lines that start with `[portal]` name the request that failed and the type, system code or HTTP status of the error. They never contain a message, a credential or chat text. |
 
 ## Upgrade and migration
 
 **From v0.4.13:** [Migration 0015](lib/db/migrations/0015_bundled_addons.sql) adds public integration choices and retires the old mailbox, hosting and Canvas connectors. Review public reads, existing provider scopes and any team self-service settings before reopening access. Device keys can read approval summaries but cannot decide human approvals. No OpenClaw pin change.
 
 1. Schedule downtime. Finish or stop active work, check scheduled runs and review pending approvals. With writers stopped, back up the **whole control volume**, including SQLite, OpenClaw state, schedules, device identity, workspaces and `flatcode-workspaces/crates/` under the Portal data directory. Preserve matching secrets separately, especially the vault key. Test restoration in isolation.
-2. Rebuild the [control image](../infra/control/README.md#build) from v0.4.15 with the matching Portal lockfile, Node connectors and Google reader. Keep [OpenClaw 2026.12.1](lib/openclaw/version-pin.ts) and Node 24. For custom standalone builds, include the [traced Python worker and Monty dependencies](next.config.ts). If upgrading older OpenClaw state, `doctor --fix` is one-way. Roll back with the previous image **and** matching backup, not an older image against migrated data.
+2. Rebuild the [control image](../infra/control/README.md#build) from v0.4.16 with the matching Portal lockfile, Node connectors and Google reader. Keep [OpenClaw 2026.12.1](lib/openclaw/version-pin.ts) and Node 24. For custom standalone builds, include the [traced Python worker and Monty dependencies](next.config.ts). If upgrading older OpenClaw state, `doctor --fix` is one-way. Roll back with the previous image **and** matching backup, not an older image against migrated data.
 3. Start one instance. [Portal boot](instrumentation.ts) applies pending [SQLite migrations](lib/db/migrations/) in order. **From earlier releases**, include `0011` through `0013` for Gateway access, teams and policy, then [0014_flatcrate_member_grants](lib/db/migrations/0014_flatcrate_member_grants.sql). It preserves upload rights for existing members, even in files-only teams, copies previous service modes to each member and reserves managed services even for empty teams. Do not reapply SQL by hand.
 4. Review device keys, default models, [built-in switches](#built-in-tools), agent schedules and member grants before admitting traffic. The [new-member defaults](#flatcrate-permissions) are not retroactive. Legacy `FLATCLAW_CRATES` deployment seeds still assign file write and the seed's services to each listed member on first creation only. Check old personal grants and replace any legacy `default` model assignment that should have a fixed destination.
 5. Check startup logs, callback registrations and existing grants. Reconnect Google accounts if verified identity or scopes are missing. With synthetic data, compare a reader and writer in one team, deny a proposal, revoke a device key and check that browser access remains independent. Check PDF saving, a short calculation and a one-time task's history before normal use.

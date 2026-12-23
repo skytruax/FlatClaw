@@ -261,12 +261,10 @@ test("Google Workspace browser authorization and refresh through Portal (offline
     assert.equal((await stored())?.refreshToken, grant.refresh_token);
   });
 
-  await t.test("refresh preserves omitted fields, rejects narrowed grants, revoked tokens and changed accounts", async () => {
+  await t.test("refresh preserves omitted fields, rejects revoked tokens and changed accounts, and keeps an older grant working", async () => {
     const fresh = { access_token: random(), expires_in: 45, token_type: "Bearer" };
     issue = async () => Response.json({ error: "invalid_grant", error_description: grant.refresh_token }, { status: 400 });
     await assert.rejects(get(), { message: "Google authorization failed: expired" });
-    issue = async () => Response.json({ ...fresh, scope: "openid email" });
-    await assert.rejects(get(), /permissions/);
     profile = { ...approved, email: "second@example.org" };
     issue = async () => Response.json(fresh);
     await assert.rejects(get(), /Account changed/);
@@ -285,6 +283,20 @@ test("Google Workspace browser authorization and refresh through Portal (offline
     await get();
     assert.equal((await stored())?.refreshToken, rotated);
     assert.equal((await stored("two"))?.identity, "second@example.org");
+
+    // A member who consented before this version asked for more scopes gets the
+    // scopes of that consent back on every refresh. The grant keeps working for
+    // what it covers, and the status asks for a reconnect instead of every tool failing.
+    const status = async () => (await (await list(new Request(`${userEndpoint("one")}?member=1`), ctx())).json()).services[0].status;
+    const older = required.slice(0, 4).join(" ");
+    issue = async () => Response.json({ ...fresh, scope: older });
+    assert.equal((await get()).accessToken, fresh.access_token);
+    assert.equal((await stored())?.scope, older);
+    assert.deepEqual([(await status()).connected, (await status()).meta.reconnectRequired], [true, true]);
+    issue = async () => Response.json({ ...fresh, scope: required.join(" ") });
+    await get();
+    assert.equal((await stored())?.scope, required.join(" "));
+    assert.equal((await status()).meta.reconnectRequired, false);
   });
 
   await t.test("disconnect wins over pending refresh and callback, and client rotation invalidates consent", async () => {

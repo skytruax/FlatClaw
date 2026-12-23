@@ -20,6 +20,7 @@
     "active": true,
     "category": "Productivity",
     "macOS": { "minimumSystemVersion": "13.0" },
+    "linux": { "deb": { "depends": ["bubblewrap", "python3"], "recommends": ["git", "poppler-utils", "xvfb"] } },
     "windows": { "minimumWebview2Version": "105.0.1343.27" },
     "targets": ["deb", "app", "dmg", "nsis"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],

@@ -58,3 +58,21 @@ test("no arbitrary operations, path traversal, or credentials in replies", async
   assert.ok(result.isError && !JSON.stringify(result).includes(token));
   await client.close();
 });
+
+test("an empty error list is a success, a filled one is a refusal with a fixed sentence", async () => {
+  // Cloudflare answers every success with "errors": [].
+  const reply = { success: true, errors: [], messages: [], result: [{ name: "example.invalid" }] };
+  const ok = await connect("cloudflare", () => Response.json(reply));
+  const { tools } = await ok.listTools();
+  const args = Object.fromEntries(tools[0].inputSchema.required.map(k => [k, "123"]));
+  const listed = await ok.callTool({ name: tools[0].name, arguments: args });
+  assert.ok(!listed.isError, JSON.stringify(listed));
+  assert.match(listed.content[0].text, /example\.invalid/);
+  const refused = await connect("cloudflare", () => Response.json({ success: false, errors: [{ code: 10000, message: "private-fixture" }] }));
+  const failed = await refused.callTool({ name: tools[0].name, arguments: args });
+  assert.deepEqual([failed.isError, failed.content[0].text], [true, "The provider rejected the request."]);
+  // A status chooses the sentence. The provider's own words stay behind.
+  const limited = await connect("cloudflare", () => new Response("private-fixture", { status: 429 }));
+  const slowed = await limited.callTool({ name: tools[0].name, arguments: args });
+  assert.deepEqual([slowed.isError, slowed.content[0].text], [true, "The provider is limiting requests, or the plan's quota is used up. Try again later."]);
+});

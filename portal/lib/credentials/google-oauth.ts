@@ -51,11 +51,10 @@ export async function googleTokenPost(body: Record<string, string>, scopes: stri
   if (!parsed.success) throw new GoogleOAuthError("token");
   const data = parsed.data;
   if (!refreshing && !data.refresh_token) throw new GoogleOAuthError("offline");
-  // Only refresh may omit unchanged scopes. Never synthesize a complete
-  // grant from the scope parameter in the browser's callback URL.
-  if ((!refreshing || data.scope !== undefined) && !googleGrantComplete(data.scope, scopes)) {
-    throw new GoogleOAuthError("permissions");
-  }
+  // A new consent must grant everything that was requested. Never synthesize a
+  // complete grant from the scope parameter in the browser's callback URL.
+  const complete = googleGrantComplete(data.scope, scopes);
+  if (!refreshing && !complete) throw new GoogleOAuthError("permissions");
   const profile = await providerJson(new URL("https://openidconnect.googleapis.com/v1/userinfo"), {
     headers: { Authorization: `Bearer ${data.access_token}` },
   }, data.access_token).catch(() => { throw new GoogleOAuthError("identity"); });
@@ -68,7 +67,11 @@ export async function googleTokenPost(body: Record<string, string>, scopes: stri
     // The vault keeps the previous refresh token only on a revision-checked refresh.
     refreshToken: data.refresh_token,
     expiresAt: new Date(Date.now() + data.expires_in * 1000),
-    scope: data.scope === undefined ? undefined : scopes.join(" "),
+    // A refresh may omit unchanged scopes. It may also return fewer than this
+    // version asks for, when the member consented before a scope was added.
+    // That grant keeps working for what it covers: its real scope is stored,
+    // and the status asks the member to reconnect for the rest.
+    scope: data.scope === undefined ? undefined : complete ? scopes.join(" ") : data.scope,
     identity: email.data,
   };
 }

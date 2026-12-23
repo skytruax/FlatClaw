@@ -61,17 +61,37 @@ test("bounds memory, recursion and execution time", async () => {
   await assert.rejects(run("while True: pass"), /timed out/);
 });
 
-test("refuses excess work, reaps aborted workers and releases both slots", async () => {
+test("gives the start its own allowance and keeps a hard limit on the calculation", async () => {
+  // A host too slow to load the interpreter is not the caller's slow code.
+  await assert.rejects(python("1", new AbortController().signal, { startupMs: 1 }), /too long to start/);
+  // Independent of Monty's own limit, the parent ends a calculation that overruns.
+  await assert.rejects(python("while True: pass", new AbortController().signal, { runMs: 1 }), /timed out/);
+  assert.equal(await run("40 + 2"), "42");
+});
+
+test("queues for a worker, refuses when the wait is over, reaps aborted workers and releases every slot", async () => {
   const controllers = [new AbortController(), new AbortController()];
   const cancelled = { name: "AbortError", message: "Python calculation cancelled." };
   const running = controllers.map(({ signal }) => assert.rejects(python("while True: pass", signal), cancelled));
+  const waiters = Array.from({ length: 8 }, () => new AbortController());
+  let queued: Promise<void>[] = [];
   try {
+    // Both workers are loading. A short wait ends as busy, an aborted wait as cancelled.
+    await assert.rejects(python("42", new AbortController().signal, { queueMs: 20 }), /busy/);
+    const leaving = new AbortController();
+    const left = assert.rejects(python("42", leaving.signal), cancelled);
+    leaving.abort(new Error("private-fixture"));
+    await left;
+    assert.equal(getEventListeners(leaving.signal, "abort").length, 0);
+    // Eight requests may wait. The ninth is refused at once.
+    queued = waiters.map(({ signal }) => assert.rejects(python("42", signal), cancelled));
     await assert.rejects(run("42"), /busy/);
   } finally {
-    for (const controller of controllers) controller.abort(new Error("private-fixture"));
-    await Promise.all(running);
+    for (const controller of waiters.concat(controllers)) controller.abort(new Error("private-fixture"));
+    await Promise.all(queued.concat(running));
   }
-  for (const { signal } of controllers) assert.equal(getEventListeners(signal, "abort").length, 0);
+  for (const { signal } of waiters.concat(controllers)) assert.equal(getEventListeners(signal, "abort").length, 0);
   await assert.rejects(python("42", controllers[0].signal), cancelled);
-  assert.deepEqual(await Promise.all([run("1"), run("2")]), ["1", "2"]);
+  // A third request waits for a worker instead of failing.
+  assert.deepEqual(await Promise.all([run("1"), run("2"), run("3")]), ["1", "2", "3"]);
 });
