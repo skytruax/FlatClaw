@@ -20,7 +20,7 @@ test("a catalog cold start waits for discovery capacity without queuing tool cal
     active--;
     return i;
   }, signal);
-  const burst = Array.from({ length: 69 }, (_, i) => discover(i, new AbortController().signal));
+  const burst = Array.from({ length: 121 }, (_, i) => discover(i, new AbortController().signal));
   t.after(() => {
     release.resolve();
     burst.forEach((_, i) => disconnect("fixture", target(i).service));

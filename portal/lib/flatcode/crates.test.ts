@@ -49,10 +49,18 @@ test("upgrading a populated 0013 tenant copies only the service grants for each 
     { crateId: "b", userId: "one", service: "google", mode: "write" },
   ]);
   assert.deepEqual(db.select().from(managed).orderBy(managed.service).all().map(r => r.service), ["figma", "google", "jira", "slack"]);
+  assert.deepEqual(db.select().from(schema.flatCrateToolReviews).all(), []);
+  const review = { crateId: "a", service: "jira", tool: "create_issue" };
+  db.insert(schema.flatCrateToolReviews).values(review).run();
+  assert.throws(() => db.insert(schema.flatCrateToolReviews).values(review).run(), /UNIQUE/);
+  assert.throws(() => db.insert(schema.flatCrateToolReviews).values({ ...review, crateId: "missing" }).run(), /FOREIGN KEY/);
   assert.throws(() => sql.exec("UPDATE flat_crate_members SET files='off'"), /CHECK/);
   assert.throws(() => db.insert(services).values({ crateId: "b", userId: "two", service: "jira", mode: "write" }).run(), /FOREIGN KEY/);
   db.delete(schema.users).where(eq(schema.users.id, "one")).run();
   assert.deepEqual(db.select().from(services).all().map(r => r.userId), ["two", "two"]);
+  assert.deepEqual(db.select().from(schema.flatCrateToolReviews).all(), [review]);
+  db.delete(flatCrates).where(eq(flatCrates.id, "a")).run();
+  assert.deepEqual(db.select().from(schema.flatCrateToolReviews).all(), []);
   assert.deepEqual(sql.pragma("foreign_key_check"), []);
 });
 
@@ -91,7 +99,7 @@ test("FlatCrate member grants on a disposable Portal", async t => {
     const created = await send("POST", input);
     assert.equal(created.status, 201);
     const [crate]: FlatCrate[] = (await created.json()).crates;
-    assert.deepEqual(crate, { id: crate.id, revision: 1, ...input });
+    assert.deepEqual(crate, { id: crate.id, revision: 1, toolReviews: [], ...input });
     for (const { userId, files, services } of input.members) {
       assert.deepEqual(cratesFor(userId), [{ id: crate.id, revision: 1, kind: "flatcrate", name: input.name, files, services }]);
     }

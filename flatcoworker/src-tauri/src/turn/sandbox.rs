@@ -3,12 +3,13 @@ use serde_json::{json, Value};
 use std::{
     io,
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
+    os::unix::fs::PermissionsExt,
     process::Stdio,
     time::Duration,
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
-    process::Command,
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::{Child, Command},
 };
 
 const FAILURE: &str = "Could not run the Linux sandbox. Check bubblewrap, user namespaces and Python 3. No host fallback is allowed.";
@@ -75,7 +76,7 @@ fn text(bytes: &[u8], limit: usize) -> String {
     result
 }
 
-pub(super) async fn run(folder: &Folder, name: &str, args: &Value, images: bool) -> Reply {
+fn spawn(folder: &Folder, name: &str, args: &Value) -> Result<Child, String> {
     let helper = match name {
         "bash" => "",
         "computer_use" => include_str!("computer.py"),
@@ -245,19 +246,118 @@ pub(super) async fn run(folder: &Folder, name: &str, args: &Value, images: bool)
         &handles[0],
         &handles[1],
     ]);
-    let mut child = cmd.spawn().map_err(|_| FAILURE)?;
-    // The child holds its own copy of the repository handle now.
-    drop(git);
+    // Keep both handles alive through spawn. The child confirms and closes them.
+    cmd.spawn().map_err(|_| FAILURE.into())
+}
+
+// Owned only by the current native Turn. Dropping the turn (including Stop,
+// revocation and navigation) kills the namespace before releasing scratch.
+#[derive(Default)]
+pub(super) struct Computer {
+    desktop: Option<(Child, Folder)>,
+    scratch: Option<(tempfile::TempDir, Folder)>,
+}
+
+impl Computer {
+    fn scratch(&mut self) -> Result<Folder, String> {
+        if self.scratch.is_none() {
+            // Mount only a child of the private directory. Even a program that
+            // changes /project's mode cannot expose it to other local accounts.
+            let parent = tempfile::Builder::new()
+                .permissions(std::fs::Permissions::from_mode(0o700))
+                .tempdir_in("/tmp")
+                .map_err(|_| FAILURE)?;
+            let folder = Folder::open(parent.path())?.create_project("work")?;
+            self.scratch = Some((parent, folder));
+        }
+        Ok(self.scratch.as_ref().ok_or(FAILURE)?.1.clone())
+    }
+
+    pub(super) async fn run(
+        &mut self,
+        folder: Option<&Folder>,
+        name: &str,
+        args: &Value,
+        images: bool,
+    ) -> Reply {
+        let folder = match folder {
+            Some(folder) => folder.clone(),
+            None => self.scratch()?,
+        };
+        if name != "computer_use" {
+            return run(&folder, name, args, images).await;
+        }
+        // Keep the child on the stack while awaiting a response. Timeout,
+        // cancellation, a malformed frame or a failed action closes this display.
+        let mut child = if args.get("command").is_some() {
+            self.desktop = None;
+            spawn(&folder, name, args)?
+        } else {
+            folder.execution_root()?;
+            let Some((child, mounted)) = self.desktop.take() else {
+                return Ok(
+                    json!({"failed":true,"output":"No private display is open. Start a GUI app with command first."}),
+                );
+            };
+            // Confirm the original mount, not just a new handle to the same path.
+            mounted.execution_root()?;
+            if mounted.root() != folder.root() {
+                return Err(super::STALE.into());
+            }
+            child
+        };
+        let mut request = args.clone();
+        request["capture"] = json!(images);
+        let reply = tokio::time::timeout(
+            Duration::from_secs(25),
+            desktop_step(&mut child, request, images),
+        )
+        .await
+        .map_err(|_| "Private desktop timed out. Check for partial changes before retrying.")??;
+        if reply["failed"] != true {
+            self.desktop = Some((child, folder));
+        }
+        Ok(reply)
+    }
+}
+
+async fn desktop_step(child: &mut Child, request: Value, images: bool) -> Reply {
+    let stdin = child.stdin.as_mut().ok_or(FAILURE)?;
+    let stdout = child.stdout.as_mut().ok_or(FAILURE)?;
+    let mut frame = Vec::new();
+    let payload = format!("{request}\n");
+    let sent = stdin.write_all(payload.as_bytes()).await;
+    BufReader::new(stdout.take(1_500_001))
+        .read_until(b'\n', &mut frame)
+        .await
+        .map_err(|_| FAILURE)?;
+    if frame.is_empty() {
+        let err = capture(child.stderr.take().ok_or(FAILURE)?, 8192)
+            .await
+            .map_err(|_| FAILURE)?;
+        check_launcher(&err)?;
+        return Err("The private desktop closed or expired. Start the GUI app again.".into());
+    }
+    sent.map_err(|_| FAILURE)?;
+    if frame.len() > 1_500_000 || !frame.ends_with(b"\n") {
+        return Err(INVALID.into());
+    }
+    screen_reply(&frame, false, images)
+}
+
+async fn run(folder: &Folder, name: &str, args: &Value, images: bool) -> Reply {
+    let mut child = spawn(folder, name, args)?;
     let mut stdin = child.stdin.take().ok_or(FAILURE)?;
     let stdout = child.stdout.take().ok_or(FAILURE)?;
     let stderr = child.stderr.take().ok_or(FAILURE)?;
-    let limit = if name == "computer_use" {
-        1_500_000
-    } else {
-        32_000
-    };
+    let screen = name == "chrome" && images && args["screenshot"] == true;
+    let limit = if screen { 1_500_000 } else { 32_000 };
     let timeout = args["timeout"].as_u64().unwrap_or(120_000);
-    let payload = args.to_string();
+    let mut request = args.clone();
+    if name == "chrome" && !images {
+        request["screenshot"] = json!(false);
+    }
+    let payload = request.to_string();
     let result = tokio::time::timeout(Duration::from_millis(timeout), async {
         tokio::try_join!(
             async move {
@@ -274,9 +374,20 @@ pub(super) async fn run(folder: &Folder, name: &str, args: &Value, images: bool)
         return Err("Project action timed out. Check for partial changes before retrying.".into());
     };
     let (_, out, err, status) = result.map_err(|_| FAILURE)?;
+    check_launcher(&err)?;
+    if status.success() && screen {
+        return screen_reply(&out, true, images);
+    }
+    let code = status.code().unwrap_or(-1);
+    Ok(json!({"failed":!status.success(), "output":json!({
+        "exitCode":code, "stdout":text(&out,32_000), "stderr":text(&err,8192)
+    }).to_string()}))
+}
+
+fn check_launcher(err: &[u8]) -> Result<(), String> {
     if err.starts_with(b"bwrap:") {
         // Bubblewrap's own words say which of the three it is. They hold no project content.
-        let said = String::from_utf8_lossy(&err);
+        let said = String::from_utf8_lossy(err);
         return Err(if said.contains("Unknown option") {
             OLD_BWRAP
         } else if said.contains("uid map") || said.contains("ew namespace") {
@@ -289,29 +400,94 @@ pub(super) async fn run(folder: &Folder, name: &str, args: &Value, images: bool)
     if err.starts_with(b"Unsafe project tree") {
         return Err(UNSAFE_TREE.into());
     }
-    if status.success() && name == "computer_use" {
-        let data: Value = serde_json::from_slice(&out).map_err(|_| INVALID)?;
-        let mut reply =
-            json!({"output":data["text"].as_str().filter(|s| s.len() <= 16_384).ok_or(INVALID)?});
-        if images {
-            let png = data["image"]
-                .as_str()
-                .filter(|s| s.starts_with("iVBORw0KGgo") && s.len() <= 1_398_104)
-                .ok_or(INVALID)?;
-            reply["screenshot"] = json!(png);
-        }
-        return Ok(reply);
+    Ok(())
+}
+
+fn screen_reply(out: &[u8], chrome: bool, images: bool) -> Reply {
+    let data: Value = serde_json::from_slice(out).map_err(|_| INVALID)?;
+    let summary = data["text"]
+        .as_str()
+        .filter(|s| s.len() <= 32_000)
+        .ok_or(INVALID)?;
+    let mut reply = if chrome {
+        json!({"failed":false, "output":json!({"exitCode":0,"stdout":summary,"stderr":""}).to_string()})
+    } else if summary.starts_with("Computer use failed: ") {
+        return Ok(json!({"failed":true,"output":summary}));
+    } else {
+        json!({"failed":false,"output":summary})
+    };
+    if images {
+        let png = data["image"]
+            .as_str()
+            .filter(|s| s.starts_with("iVBORw0KGgo") && s.len() <= 1_398_104)
+            .ok_or(INVALID)?;
+        reply["screenshot"] = json!(png);
     }
-    let code = status.code().unwrap_or(-1);
-    Ok(json!({"failed":!status.success(), "output":json!({
-        "exitCode":code, "stdout":text(&out,32_000), "stderr":text(&err,8192)
-    }).to_string()}))
+    Ok(reply)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn computer_scratch_is_private_turn_scoped_and_never_a_host_home() {
+        let mut first = Computer::default();
+        let folder = first.scratch().unwrap();
+        let parent = folder.root().parent().unwrap();
+        assert_eq!(
+            fs::metadata(parent).unwrap().permissions().mode() & 0o077,
+            0
+        );
+        assert!(parent.starts_with("/tmp"));
+        assert_eq!(first.scratch().unwrap().root(), folder.root());
+        assert_ne!(Computer::default().scratch().unwrap().root(), folder.root());
+        drop(first);
+        assert!(!parent.exists());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires Linux host user namespaces, Xvfb and xmessage"]
+    async fn computer_scratch_shares_offline_files_and_resumes_only_its_display() {
+        let mut computer = Computer::default();
+        let action = json!({"actions":[]});
+        let reply = computer
+            .run(None, "computer_use", &action, true)
+            .await
+            .unwrap();
+        assert_eq!(reply["failed"], true);
+        let command = json!({"command":"test ! -e /home && test ! -e /run/user && test -z \"${DISPLAY:-}\" && printf Scratch > title"});
+        let reply = computer.run(None, "bash", &command, false).await.unwrap();
+        assert_eq!(reply["failed"], false, "{reply}");
+        let launch = json!({"command":"xmessage -title \"$(<title)\" Hello"});
+        let reply = computer
+            .run(None, "computer_use", &launch, true)
+            .await
+            .unwrap();
+        assert!(reply["screenshot"].as_str().unwrap().starts_with("iVBOR"));
+        let reply = computer
+            .run(None, "computer_use", &action, false)
+            .await
+            .unwrap();
+        assert!(reply["output"].as_str().unwrap().contains("Scratch"));
+        assert!(reply.get("screenshot").is_none());
+        let mut other = Computer::default();
+        let other_folder = other.scratch().unwrap();
+        assert!(computer
+            .run(Some(&other_folder), "computer_use", &action, false)
+            .await
+            .is_err());
+        assert!(computer.desktop.is_none());
+        let path = computer.scratch().unwrap().root().to_owned();
+        drop(computer);
+        assert!(!path.exists());
+        let fresh = Computer::default()
+            .run(None, "bash", &json!({"command":"test ! -e title"}), false)
+            .await
+            .unwrap();
+        assert_eq!(fresh["failed"], false);
+    }
 
     #[tokio::test]
     #[ignore = "requires Linux host user namespaces, Chrome and Xvfb"]
@@ -327,6 +503,19 @@ mod tests {
         assert_eq!(r["failed"], false, "{r}");
         assert!(r["output"].as_str().unwrap().contains("/project/src"));
         assert_eq!(fs::read_to_string(root.join("src/result")).unwrap(), "42\n");
+        let bin = root.join("node_modules/.bin");
+        fs::create_dir_all(&bin).unwrap();
+        symlink("/usr/bin/true", bin.join("project-test")).unwrap();
+        symlink("/usr/bin/false", bin.join("node")).unwrap();
+        let r = run(
+            &folder,
+            "bash",
+            &json!({"command":"project-test && node --version", "workdir":"src"}),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(r["failed"], false, "{r}");
         let r = run(
             &folder,
             "bash",
@@ -397,7 +586,14 @@ mod tests {
         .await
         .unwrap();
         assert!(r["output"].as_str().unwrap().contains("Tried"), "{r}");
-        let r = run(&folder,"computer_use", &json!({"command":"xmessage -title Fixture Hello", "actions":[{"type":"wait","ms":450}]}),true).await.unwrap();
+        let args = json!({"url":"index.html","screenshot":true});
+        for vision in [true, false] {
+            let r = run(&folder, "chrome", &args, vision).await.unwrap();
+            assert_eq!(r["failed"], false, "{}", r["output"]);
+            assert!(r["output"].as_str().unwrap().contains("Try"));
+            assert_eq!(r.get("screenshot").is_some(), vision);
+        }
+        let r = Computer::default().run(Some(&folder),"computer_use", &json!({"command":"xmessage -title Fixture Hello", "actions":[{"type":"wait","ms":450}]}),true).await.unwrap();
         assert!(
             r["output"].as_str().unwrap().contains("Fixture"),
             "{}",

@@ -43,3 +43,4 @@ next-env.d.ts
 # Generated plugin barrel (scripts/gen-service-plugins.mjs)
 lib/openclaw/services/_generated-plugins.ts
 lib/openclaw/services/_generated-addons.json
+lib/openclaw/services/_generated-addon-auth.mjs

@@ -1,4 +1,4 @@
-import { answer, busy, chips, connectionDetails, el, node, question, showFiles, showSession, showSpaces, isTeam, commitKey } from './view.js';
+import { answer, busy, chips, connectionDetails, el, node, question, showFiles, showSession, showSpaces, isTeam, commitKey, toolSummary } from './view.js';
 import { workbench } from './workbench.js';
 import { messageQueue } from './queue.js';
 import { invoke } from '@tauri-apps/api/core';
@@ -121,6 +121,7 @@ const desk = workbench({
   closeSpace(id) {
     spaces = spaces.filter(p => p.id !== id);
     desk.removeSpaces([id]);
+    if (space?.id !== id) return;
     space = null;
     listing++;
     files = [];
@@ -200,6 +201,8 @@ const listening = listen('coworker:change', ({payload: data}) => {
     return;
   }
   if (!session) return;
+  if (data.portalChanged && data.connection === session.connection) return desk.event(data);
+  if (data.approvalUpdates && data.sessionId === desk.sessionId && data.space === space?.id) return desk.event(data);
   if (data.removedSpaces && !session.direct) {
     if (data.connection !== session.connection) return;
     const removed = data.removedSpaces;
@@ -223,14 +226,22 @@ const listening = listen('coworker:change', ({payload: data}) => {
     showSpaces(spaces, space);
     return;
   }
-  if (session.direct || data.reviewed || (sending && space && (data.review || data.step || data.undoFile))) desk.event(data);
+  const messages = el('messages');
+  const follow = streaming && (data.step || data.chunk || data.summary) && messages.scrollHeight - messages.scrollTop - messages.clientHeight < 80;
+  if (session.direct || data.reviewed || (sending && space && (data.review || data.step || data.undoFile))) desk.event(data, streaming);
   if (sending && streaming && data.summary && el('show-summaries').checked) {
     const summary = node('details', 'reason-summary');
+    summary.open = true;
     summary.append(node('summary', '', 'Reasoning summary'), node('p', '', data.summary));
     streaming.before(summary);
+    streaming.dataset.hasSummary = 'true';
   }
   if (sending && data.step?.outcome === 'Running' && ['bash', 'computer_use'].includes(data.step.name)) localWrite = true;
   if (sending && data.step?.outcome === 'Completed') {
+    if (streaming && ((data.step.service && data.step.matches == null) ||
+        ['create_workspace_file', 'create_file', 'edit_file', 'bash', 'computer_use', 'chrome'].includes(data.step.name))) {
+      streaming.dataset.performed = 'true';
+    }
     if (data.step.name === 'create_workspace_file') sharedWrite = data.step.target;
     if (['create_file', 'edit_file'].includes(data.step.name)) localWrite = true;
   }
@@ -242,21 +253,19 @@ const listening = listen('coworker:change', ({payload: data}) => {
     desk.applyPolicy(session);
   }
   if (data.chunk && streaming) {
-    const messages = el('messages');
-    const follow = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 80;
     if (streaming.classList.contains('pending')) {
       streaming.className = 'stream';
       streaming.textContent = '';
     }
     streaming.append(document.createTextNode(data.chunk));
-    if (follow) scroll();
   }
+  if (follow) scroll();
   if (data.session) {
     if (session.direct || data.session.connection !== session.connection || data.session.space !== space?.id) return;
     queue.pause();
     if (el('panel').classList.contains('model-panel')) el('panel').close();
     desk.applyPolicy(data.session);
-  } else if (data.notice) notice(data.notice);
+  } else if (data.notice) notice(data.notice, data.updateKey);
 });
 
 let connection = 'flatclaw';
@@ -299,7 +308,12 @@ el('personal-route').onclick = () => { if (connection === 'flatclaw') configure(
 el('edit-key').onclick = () => configure(session.provider, true);
 el('provider').onchange = () => pick(el('provider').value);
 el('address').oninput = () => { el('key').value = ''; };
-el('cancel').onclick = el('offline').onclick = () => el('welcome').close();
+el('cancel').onclick = () => el('welcome').close();
+el('offline').onclick = async () => {
+  el('welcome').close();
+  try { await desk.offline(); }
+  catch (error) { notice(error.message); }
+};
 el('welcome').oncancel = event => { if (el('sign-in').disabled) event.preventDefault(); };
 el('welcome').onclose = () => { el('key').value = el('address').value = ''; };
 
@@ -313,8 +327,13 @@ async function login(restore) {
   try {
     const updating = !restore && session?.direct;
     const managed = !restore && !updating && connection === 'flatclaw';
-    if (managed && (desk.dirty || desk.hasDrafts || selected.size || el('prompt').value) &&
-        !await ask('Leave the local workspace?', 'Connecting to a managed account will close local files and clear unsent attachments, drafts and unsaved changes. No files will be transferred.', 'Connect and clear')) {
+    if (!restore && !managed && !updating && desk.hasOtherProjectDrafts &&
+        !await ask('Leave other offline projects?', 'Only the open folder and Chat will follow you. Unsent drafts and attachments in other folders will be cleared.', 'Connect and clear')) {
+      el('login-message').textContent = '';
+      return;
+    }
+    if ((managed || updating) && (desk.dirty || desk.hasDrafts || selected.size || el('prompt').value) &&
+        !await ask('Leave the local workspace?', 'Reconnecting will close local files and clear unsent attachments, drafts and unsaved changes. No files will be transferred.', 'Connect and clear')) {
       el('login-message').textContent = '';
       return;
     }
@@ -387,12 +406,12 @@ el('connections').onclick = async () => {
   const setup = new URL('/me/flatcrates#connections', session.address).href;
   const teams = spaces.filter(item => item.kind === 'flatcrate' && item.id !== space?.id);
   let target;
-  const closed = ask(space ? `Connections for ${space.name}` : 'Company connections',
-    `In Portal, use Browse integrations to add read-only services to your personal workspace or a team that allows it. If a service needs authorization, connect your account there and refresh here. Keep your current device key.\n${setup}`);
+  const closed = ask(space && space.id !== 'personal' ? `Connections for ${space.name}` : 'Connections',
+    `In Portal, use Browse integrations to add read-only services. If a service needs authorization, use Your connections. Local editor connections are separate. Refresh after setup. Keep your device key.\n${setup}`);
   el('details').prepend(connectionDetails(session, teams, team => call('teamConnections', team.id), team => {
     target = team;
     popup.close('project');
-  }));
+  }, service => call('serviceTools', session.space, service)));
   const reload = node('button', 'outlined', 'Refresh');
   reload.onclick = () => popup.close('refresh');
   const copy = node('button', 'primary', 'Copy setup link');
@@ -663,8 +682,9 @@ async function send(item) {
   const input = { space: space?.id, project: desk.projectId, editorClean: !desk.dirty,
     automaticReads: desk.automaticReads, showSummary: el('show-summaries').checked,
     sessionId: desk.sessionId, model: session.model, text, paths: attachments.map(f => f.path) };
+  const model = !session.direct && session.models.find(m => m.id === session.model);
   if (!session.direct) {
-    input.source = session.models.find(m => m.id === session.model)?.source;
+    input.source = model?.source;
     input.reasoningEffort = desk.reasoningEffort;
   }
   if (!el('thread').childElementCount) el('title').textContent = text.split('\n')[0].slice(0, 80);
@@ -707,22 +727,40 @@ async function send(item) {
     controller.signal.throwIfAborted();
     if (current !== generation || input.space !== space?.id) return;
     turn = await call('begin', input);
-    const result = await core.run(turn, call, controller.signal);
+    const { offered, deferred } = turn;
+    const result = turn.statusReply ?? await core.run(turn, call, controller.signal);
     turn = null;
     if (current !== generation || input.space !== space?.id) return;
     pending.remove();
     const time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    const actions = answer(result.text, `${time} / ${input.model}`);
+    const actions = answer(result.text, `${time} / ${offered ? input.model : 'Approvals'}`);
+    if (offered) toolSummary(actions, offered, deferred, result.toolRequests);
+    if (offered && input.showSummary && !pending.dataset.hasSummary && !result.interrupted && model?.reasoning &&
+        (input.reasoningEffort || model.reasoning.default) !== 'none') {
+      actions.parentElement.querySelector('.byline small').append(node('span', 'reason-summary', ' / No summary provided'));
+    }
     await desk.replied(actions, result).catch(e => notice(e.message));
     completed = !result.interrupted && !!result.sessionId && result.sessionId === desk.sessionId;
     el('thread').lastElementChild?.scrollIntoView({ block: 'nearest' });
   } catch (e) {
     if (current !== generation || input.space !== space?.id) return;
+    const step = el('thread').querySelector('.activity.running');
+    if (step) {
+      step.classList.remove('running', 'routine');
+      step.textContent = step.textContent.replace(/^Running/, stopping ? 'Stopped' : 'Failed');
+    }
     pending.remove();
+    if (pending.dataset.performed) {
+      const message = 'An action completed before the reply stopped. Check tool activity before retrying.';
+      answer(message, input.model);
+      notice(stopping ? message : `${e.message} ${message}`, e.updateKey);
+      scroll();
+      return;
+    }
     submitted.remove();
     el('empty').hidden = !!el('thread').childElementCount;
     if (!el('empty').hidden) el('title').textContent = 'New chat';
-    notice(stopping ? 'Stopped. Check any actions you approved before trying again.' : e.message, e.updateKey);
+    notice(stopping ? 'Stopped. Submitted actions may still complete. Check activity and Approvals before trying again.' : e.message, e.updateKey);
     if (el('prompt').value || selected.size || queue.items.length) queue.add(item, true);
     else {
       el('prompt').value = text;

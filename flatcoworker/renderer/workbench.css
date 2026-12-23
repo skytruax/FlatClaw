@@ -55,6 +55,8 @@ kbd { margin-left: auto; font: inherit; font-size: 11px; opacity: .8; }
 .schedule-card { padding: 14px; border: 1px solid var(--line); border-radius: 10px; overflow-wrap: anywhere; }
 .schedule-note { white-space: pre-wrap; line-height: 1.5; font-size: 13px; user-select: text; max-height: 180px; overflow: auto; }
 .schedule-card .row { gap: 2px; }
+.schedule-card .row:has(.approve-request) { justify-content: flex-end; gap: 10px; }
+.schedule-card:focus { outline: 2px solid currentColor; outline-offset: 2px; }
 #sidebar { padding-top: 16px; width: clamp(216px, 21vw, 310px); }
 #desk.direct header { padding: 0 18px; gap: 10px; }
 .direct .wordmark span { display: none; }

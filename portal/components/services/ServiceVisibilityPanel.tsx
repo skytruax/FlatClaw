@@ -20,9 +20,9 @@ export default function ServiceVisibilityPanel({
 }) {
   const [services, setServices] = useState<SvcVisibility[]>(initial);
   const [pending, startTransition] = useTransition();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ service: string; message: string } | null>(null);
 
-  const change = (service: string, field: "hidden" | "enabled", value: boolean) => {
+  function change(service: string, field: "hidden" | "enabled", value: boolean) {
     setError(null);
     startTransition(async () => {
       const endpoint = `/api/portal/services/${encodeURIComponent(service)}`;
@@ -37,25 +37,21 @@ export default function ServiceVisibilityPanel({
         if (!check.ok) throw new Error("Service settings unavailable");
         const { hidden, enabled } = await check.json();
         if (typeof hidden !== "boolean" || typeof enabled !== "boolean") throw new Error("Invalid service state");
-        setServices(prev => prev.map(s => s.service === service ? { ...s, hidden, enabled } : s));
-        if (!res.ok || (field === "hidden" ? hidden : enabled) !== value) {
-          setError("The update did not finish. The switches show the current settings. Check the service before retrying.");
+        const current = { hidden, enabled };
+        setServices(prev => prev.map(s => s.service === service ? { ...s, ...current } : s));
+        if (!res.ok || current[field] !== value) {
+          setError({ service, message: "The update did not finish. Check the current service settings before retrying." });
         }
       } catch {
-        setError("Could not verify the change. Reload to see the current service settings.");
+        setError({ service, message: "Could not verify the change. Reload to see the current service settings." });
       }
     });
-  };
+  }
 
   const hiddenCount = services.filter((s) => s.hidden).length;
 
   return (
     <div className="space-y-3">
-      {error && (
-        <div role="alert" className="rounded bg-red-50 text-red-700 text-xs px-3 py-2">
-          {error}
-        </div>
-      )}
       {services.map((s) => {
         const visible = !s.hidden;
         return (
@@ -100,6 +96,9 @@ export default function ServiceVisibilityPanel({
               </div>
             </div>
             {visible && !s.enabled && <p className="mt-2 text-xs font-medium text-amber-800">Members can see this service but cannot use it until you turn on Enabled.</p>}
+            {error?.service === s.service && <div role="alert" className="mt-2 rounded bg-red-50 text-red-700 text-xs px-3 py-2">
+              {error.message}
+            </div>}
           </div>
         );
       })}

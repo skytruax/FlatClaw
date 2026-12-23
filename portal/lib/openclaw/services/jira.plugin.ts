@@ -22,7 +22,7 @@ registerManagedMcpService({
   // Keep blocking old filesystem-capable builds during rolling upgrades.
   flatcodeDeniedArguments: ["attachments", "attachments_base64", "local_path", "out_path", "content_file"],
   description:
-    "Use Jira and Confluence on one Atlassian Cloud site. All writes require human approval.",
+    "Use Jira and Confluence on one Atlassian Cloud site. Your team can require review for individual tools.",
   // Tool inventory (mirrors mcp/public/atlassian/src/tools/*). Surfaced as per-user Tool
   // Access toggles → native tools.deny. Runs in verbose/full mode (real tools
   // exposed), so per-tool denial takes effect.

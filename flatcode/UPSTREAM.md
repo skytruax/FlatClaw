@@ -59,6 +59,9 @@ In the source (`build/source.py`):
 | Kilo's website is not asked whether this computer is online. The document that describes us to connections is on our own website | Nothing contacts Kilo |
 | Folders of our own in the user's home (`flatcode`, `flatcode-uts`, `.flatcode`) and for a whole computer (`/etc/flatcode`). The storage of Kilo's older extension is not read | Settings, logins, connections with their tokens and a Kilo account on the same computer stay apart. Kilo 8 will also move and change its folder |
 | A settings file that exists before the first start does not get "run commands without asking" written into it | Kilo does that for its older users, and we have none |
+| In `kilocode/memory/ports.ts`, look up a missing parent in the same session and use low OpenAI reasoning effort when supported for background capture only | After 24 tool steps the user request can fall outside the recent message window. Keep that window bounded and leave more of the capture timeout for the answer. |
+| Refresh the memory snapshot each turn. In source builds, add Keep in this project and file and folder choices to Context and use `panel/memory-files.js` for selected Markdown sources in `kilo-memory`. | Read ordinary notes and external changes in the same chat. Keep the engine's project identity, state, session digests and purge operations in private storage. |
+| The memory status names the project, the selected location, the number of notes, their last change, the files left out, a problem with the location and the project's own `.flatcode/memory`. The Context card shows them, counts the notes that load into a chat and reads the status again when the tab opens. While the page waits for the engine it says so, and its memory controls are off | A person could not tell which project the switch acts on, whether memory works or how much of it reaches a chat. A location that cannot be read is reported and does not fail the status, so that another one can still be chosen. Kilo's switch takes a click without a connection and drops it. |
 | The engine's help on itself names our folders and says where things are (`layer/WHERE.md`) | The agent reads it when a person asks about FlatCode. With Kilo's folders in it, it would change the settings of a Kilo Code beside it |
 | With project consent, use local Ollama when no embedding provider is configured. Stop for a new choice if the saved provider is Kilo | Keep existing independent providers and avoid sending code to a different provider without a decision |
 
@@ -69,7 +72,9 @@ In the package (`layer/apply.py`):
 | Name, description, version, icon, links and keywords in the two manifests | Our identity on the Marketplace |
 | "Kilo" and "Kilo Code" in all texts for people, in every language | White label |
 | The welcome sentence in the chat points to FlatClaw or a provider of the person's choice | Explains both ways to use FlatCode |
-| Show Project Memory offers to enable a disabled project through the existing memory handler, or explains how to save the first note | An empty store can mean memory is off. Chat alone will never turn it on. The choice stays per project. |
+| Show Project Memory offers to enable a disabled project through the existing memory handler, explains how to save the first note and lets the picker search all notes | An empty store can mean memory is off. Chat alone will never turn it on. Limiting the local picker to 16 notes also hid later saves. |
+| Route memory location requests through the active provider's queue to `panel/memory.js`, reveal the selected location and report rejected saves. | Only the native dialog supplies a path. A canceled or failed change must not redirect notes. |
+| The memory controls of the plain Settings page, and the memory events it listens to, use the project of the chat. Settings opened for an Agent Manager project and a window without a folder keep Kilo's answer | Settings is a page of its own. In a window with several folders Kilo gives it a project only while a file tab is focused: none without one ("No active project for memory"), and another folder's memory with a file of that folder. The chat always works in the first folder. Kilo 7.11.2 has the same rule. |
 | Ids of commands, settings and views: `kilo-code.new.…` becomes `flatcode.…` | Two extensions cannot register the same ones, and people see them in VS Code's settings |
 | The entry file is ours | It starts first, then starts Kilo's extension |
 | One call in Kilo's code asks `panel/engine.js` for the engine's settings | Supplies the engine environment each time it starts |
@@ -77,7 +82,8 @@ In the package (`layer/apply.py`):
 | Add Set FlatClaw Reasoning to the command palette when the Gateway advertises a reasoning policy | The panel remembers an eligible effort per model and profile. The relay omits the field for defaults and locks so the Gateway sets it. Standalone providers keep their own controls. |
 | Connect `panel/model-timer.js` to the shared SDK client. In chat and Agent Manager, bind the session picker and add timer search terms to Models | A one-time timer can select a model for just one session. The optional continuation uses the normal background prompt queue, not an abort or a change to the default model |
 | Five addresses of Kilo's services lead nowhere, links to Kilo's site lead to ours | Nothing contacts Kilo, even when something is overlooked |
-| Both prompt bundles skip a full text diff and list replacement when no collapsed pastes exist. Modern Chromium uses `field-sizing: content` for nonempty input, capped at Kilo's 200 px, instead of forcing height layout on each key; empty input and older engines keep Kilo's native sizing | Reduce avoidable input highlighting and synchronous layout work without changing the prompt protocol or how visible text is painted |
+| Both chat bundles use the native textarea for plain text. Only drafts with `@` or collapsed pastes need the synchronized overlay. Skip redundant value writes and empty paste diffs. Use `field-sizing: content` for nonempty input where supported, with Kilo's 200 px cap | Avoid duplicate text painting and layout reads per key. Keep the same draft, keyboard, paste, mention and send handlers. |
+| In both chat bundles, let `context/frame-queue.ts` use its existing 100 ms timer during prompt edits. In `ui/src/components/markdown.tsx`, reuse identical finished prose blocks from the previous render | Leave frames available for typing during a busy turn. Do not reset the timer on each key, delay control messages or reparse a long reply when the shared 200-block cache fills. |
 | `/remote`, and the buttons for Kilo's profile and marketplace, are gone. "Browse Marketplace" shows a sentence instead | They need a Kilo account |
 | Remove account commands, provider fallbacks, hosted embedding catalog requests and sign-in prompts in the host, sidebar, Settings editor and Agent Manager. Point account errors to provider settings. Remove Share Mode and Continue in Cloud. | The webviews otherwise add the gateway back and offer hosted actions even though the engine disables them. Check the standalone Settings modules as well as the inline copies. |
 | `layer/hide.css` hides seven pieces: account switcher, notices, feedback, cloud history (two), the gateway link, remote control, and the About page | Same. They are spread over 50 to 70 of Kilo's files, so cutting them out would break with nearly every release. Hidden, they cost one line each |
@@ -98,8 +104,8 @@ tab or changes the 120 px reasoning rule, rather than silently losing these addi
 ### Upgrade checklist
 
 Use one record per candidate, even for a decision to skip it. Review weekly and immediately for security fixes.
-The source of truth is [upstream.json](upstream.json). The baseline for FlatCode 7.9.7 and FlatCoworker 0.3.6
-is Kilo Code 7.9.0, commit `d472b22d96acf6fd51994ada3ed94f80d788eb48`, FlatCode layer 6.
+The source of truth is [upstream.json](upstream.json). FlatCode 7.9.8 and FlatCoworker 0.3.7 use Kilo Code
+7.9.0, commit `d472b22d96acf6fd51994ada3ed94f80d788eb48`. Only the VSIX uses FlatCode layer 8.
 
 **1. Decide what to take**
 
@@ -181,16 +187,16 @@ upstream dispatcher. Changes to those modules arrive on rebuild. A new provider,
 requires explicit integration and tests. Do not import a desktop application or enable new tools just to pass an
 upgrade. Keep the Gateway wire version separate from the engine version. Run `npm run verify:core -- PATH` in
 `flatcoworker/` to check an extracted executable against the pin and generated engine. This is not code signing.
-The desktop compatibility job builds and tests the adapter on pull requests
-and pushes to `dev` that change the pin or integration. It does not sign, upload or publish installers.
+Run `bash infra/scripts/check-clients.sh quick` from the repository root after installing desktop dependencies.
+Run the checks locally before submitting client changes. Private client builds are manual only.
 
 ### Weekly intake plan
 
 **Proposal, not an active schedule.** Review once a week, not necessarily release once a week. The maintainer
 owns a single queue for FlatCode and FlatCoworker. Review a security advisory immediately, using the same checks.
 
-1. **Separate testing from publishing.** The FlatCode workflow tests
-   pushes to `dev`. Only a manual run on `dev` with `publish` selected can release a new version. Require
+1. **Separate testing from publishing.** Test locally before requesting any hosted release checks.
+   Only a manual run on `dev` with `publish` selected can release a new version. Require
    protected release approval tied to the tested commit before enabling automatic intake.
 2. **Monday, 13:17 UTC:** run a GitHub Actions check on the default branch, with a manual rerun option.
    Read the pin from `dev`, not a potentially older default branch. List every release since the pin, including
@@ -248,8 +254,8 @@ permission and MCP changes still need FlatCode review. This is a comparison, not
 Three kinds of finding stop an upgrade: a new address that is contacted, a setting of ours that no longer wins, and a
 change of license.
 
-`build/check-package.py` checks the bundled engine for the local Ollama default and the guard against a saved
-Kilo embedding provider. A current panel alone cannot guarantee local indexing. `update.sh` and
+`build/check-package.py` checks the bundled engine for the local Ollama default, the guard against a saved
+Kilo embedding provider and the reader of selected project memory. A current panel alone cannot guarantee local indexing. `update.sh` and
 `./build/from-source.sh layer` run this check on cached engines before reuse. If it fails, rebuild the affected
 targets from source. Packages made with `from-release.sh` are only for development and lack these engine changes.
 
@@ -264,11 +270,14 @@ SCENARIO=own ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix             
 SCENARIO=provider ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix        # FlatClaw as a provider, and nothing of Kilo Code's taken over, 9 checks
 SCENARIO=beside ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix <Kilo's own package>    # side by side, 7 checks
 SCENARIO=display ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix          # Display additions, 9 checks
-SCENARIO=memory ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix           # Settings, chat and palette across reloads. Add NEW=1 for direct mode.
+SCENARIO=memory ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix           # Source build: reloads, long turns and recall in a new chat. Add NEW=1 for direct mode.
+SCENARIO=folders ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix          # Source build: memory in a window with two folders, kept in the project. Add NEW=1 for direct mode.
 SCENARIO=timer ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix            # Models: schedule, cancel and hand off in one session
 PACKAGED=1 SCENARIO=todos ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix # Follow-up first, then checklist recovery. Add NEW=1 for direct mode.
 SCENARIO=workspaces ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix       # personal and FlatCrate profiles, files and session history
 SCENARIO=inventory ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix        # source build: six MCPs, 275+ tools, two crates and direct stdio
+OFFLINE=1 PACKAGED=1 SCENARIO=marketplace ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix # scripted catalog and workspace grants
+OFFLINE=1 PACKAGED=1 SCENARIO=claude ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix # local plugin with a scripted CLI, no subscription
 SCENARIO=reasoning ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix        # managed reasoning picker, defaults and locks
 SCENARIO=indexing ./tests/panel/run.sh .work/local/flatcode-linux-x64.vsix      # source build: consent, local embedding fixture, LanceDB and semantic search
 SCENARIO=latency ./tests/panel/run.sh .work/out/flatcode-linux-x64.vsix <Kilo's own package> # typed input against stock Kilo

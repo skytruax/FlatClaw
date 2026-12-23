@@ -1,3 +1,4 @@
+use crate::folder::Selection;
 use std::cmp::Reverse;
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
@@ -18,6 +19,11 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 const LIMIT: usize = 32 * 1024 * 1024;
+const FOLDER_LIMIT: usize = 1024 * 1024;
+const RESTORE_FOLDERS: &str =
+    "Could not restore saved project folders. The original file was not changed.";
+const SAVE_FOLDERS: &str =
+    "Could not save project folders. Check available disk space and permissions.";
 const PERSONAL: &str = "A personal connection is required.";
 const UNLOCK: &str =
     "Could not unlock the local session library. The original file was not changed.";
@@ -38,11 +44,19 @@ struct Profile {
     secret: Zeroizing<[u8; 32]>,
 }
 
+pub type Bindings = HashMap<String, Selection>;
+
+// Gateway and offline projects have no personal history. Share the same
+// authenticated, atomic file format, but never a history key or a conversation.
+pub struct FolderProfile(Profile);
+
 #[derive(Default, Deserialize, Serialize)]
 struct History {
     items: VecDeque<Session>,
     #[serde(default)]
     favorites: Vec<String>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    folders: Bindings,
 }
 
 // Storage only. Neither Session nor History is sent to the workbench.
@@ -114,14 +128,30 @@ impl Activity {
 impl Profile {
     fn derive(dir: &Path, provider: &str, address: &str, key: &str) -> Result<Self, String> {
         let salt = format!("{provider}:{address}");
+        Self::scoped(
+            dir,
+            "history",
+            &salt,
+            key.as_bytes(),
+            b"FlatCoworker/workbench/v1",
+        )
+    }
+
+    fn scoped(
+        dir: &Path,
+        prefix: &str,
+        salt: &str,
+        key: &[u8],
+        info: &[u8],
+    ) -> Result<Self, String> {
         let mut bytes = Zeroizing::new([0u8; 48]);
-        Hkdf::<Sha256>::new(Some(salt.as_bytes()), key.as_bytes())
-            .expand(b"FlatCoworker/workbench/v1", &mut *bytes)
+        Hkdf::<Sha256>::new(Some(salt.as_bytes()), key)
+            .expand(info, &mut *bytes)
             .map_err(|_| UNLOCK)?;
         let mut secret = Zeroizing::new([0u8; 32]);
         secret.copy_from_slice(&bytes[..32]);
         let suffix = u128::from_be_bytes(bytes[32..].try_into().map_err(|_| UNLOCK)?);
-        let path = dir.join(format!("history-{suffix:032x}.bin"));
+        let path = dir.join(format!("{prefix}-{suffix:032x}.bin"));
         Ok(Self { path, secret })
     }
 
@@ -129,10 +159,10 @@ impl Profile {
         Aes256Gcm::new((&*self.secret).into())
     }
 
-    fn load(&self) -> Result<History, String> {
+    fn read(&self, limit: usize) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
         let meta = match fs::symlink_metadata(&self.path) {
             Ok(meta) => meta,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(History::default()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(UNLOCK.into()),
         };
         // Node stores the GCM tag before, not after, the ciphertext.
@@ -140,7 +170,7 @@ impl Profile {
         let mut tag = [0u8; 16];
         let header = iv.len() + tag.len();
         let len = usize::try_from(meta.len()).map_err(|_| UNLOCK)?;
-        if !meta.is_file() || !(header..=header + LIMIT).contains(&len) {
+        if !meta.is_file() || !(header..=header + limit).contains(&len) {
             return Err(UNLOCK.into());
         }
         let mut file = File::open(&self.path).map_err(|_| UNLOCK)?;
@@ -154,14 +184,20 @@ impl Profile {
         self.cipher()
             .decrypt_in_place_detached(&iv.into(), b"", &mut body, &tag.into())
             .map_err(|_| UNLOCK)?;
+        Ok(Some(body))
+    }
 
+    fn load(&self) -> Result<History, String> {
+        let Some(body) = self.read(LIMIT)? else {
+            return Ok(History::default());
+        };
         // Early profiles were just an array. Decode directly into typed records
         // rather than constructing a second, potentially large JSON tree.
         let mut history: History = if body.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'[')
         {
             History {
                 items: serde_json::from_slice(&body).map_err(|_| UNLOCK)?,
-                favorites: vec![],
+                ..History::default()
             }
         } else {
             serde_json::from_slice(&body).map_err(|_| UNLOCK)?
@@ -198,6 +234,62 @@ impl Profile {
         tmp.as_file().sync_all().map_err(|_| SAVE)?;
         tmp.persist(&self.path).map_err(|_| SAVE)?;
         Ok(())
+    }
+}
+
+impl FolderProfile {
+    // A stable, per-OS-profile secret, not a login or a device key. Gateway
+    // identities survive device key rotation. The app holds workspace.lock.
+    fn secret(dir: &Path) -> io::Result<Zeroizing<[u8; 32]>> {
+        let path = dir.join(".folders-v1.key");
+        let mut key = Zeroizing::new([0; 32]);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) => {
+                if !meta.is_file() || meta.len() != 32 {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    if meta.mode() & 0o077 != 0 || meta.nlink() != 1 {
+                        return Err(io::ErrorKind::PermissionDenied.into());
+                    }
+                }
+                File::open(path)?.read_exact(&mut *key)?;
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                key.copy_from_slice(&Aes256Gcm::generate_key(&mut OsRng));
+                let mut temp = NamedTempFile::new_in(dir)?;
+                temp.write_all(&*key)?;
+                temp.as_file().sync_all()?;
+                temp.persist_noclobber(path)?;
+            }
+            Err(e) => return Err(e),
+        }
+        Ok(key)
+    }
+
+    pub fn open(dir: &Path, gateway: Option<(&str, &str)>) -> Result<(Self, Bindings), String> {
+        let scope = match gateway {
+            Some((origin, account)) => format!("gateway:{origin}:{account}"),
+            None => "offline".into(),
+        };
+        let key = Self::secret(dir).map_err(|_| RESTORE_FOLDERS)?;
+        let profile = Profile::scoped(dir, ".folders", &scope, &*key, b"FlatCoworker/folders/v1")
+            .map_err(|_| RESTORE_FOLDERS)?;
+        let folders = match profile.read(FOLDER_LIMIT).map_err(|_| RESTORE_FOLDERS)? {
+            Some(body) => serde_json::from_slice(&body).map_err(|_| RESTORE_FOLDERS)?,
+            None => Bindings::new(),
+        };
+        Ok((Self(profile), folders))
+    }
+
+    pub fn save(&self, folders: &Bindings) -> Result<(), String> {
+        let mut body = Zeroizing::new(serde_json::to_vec(folders).map_err(|_| SAVE_FOLDERS)?);
+        if body.len() > FOLDER_LIMIT {
+            return Err("Too many saved project folders. Remove a folder first.".into());
+        }
+        self.0.persist(&mut body).map_err(|_| SAVE_FOLDERS.into())
     }
 }
 
@@ -405,6 +497,31 @@ impl Library {
             .items
             .iter()
             .filter_map(|item| Some((item.id.as_str(), item.root.as_deref()?)))
+    }
+
+    pub fn folders(&self) -> &Bindings {
+        &self.history.folders
+    }
+
+    // Detach chats and remove their root in the same transaction, so history
+    // cannot bring a forgotten project back on the next login or fork.
+    pub fn set_folders(&mut self, next: Bindings, forget: Option<&Path>) -> Result<(), String> {
+        let previous = mem::replace(&mut self.history.folders, next);
+        let mut detached = Vec::new();
+        if let Some(root) = forget {
+            for (i, item) in self.history.items.iter_mut().enumerate() {
+                if item.root.as_deref() == Some(root) {
+                    detached.push((i, item.root.take(), item.project.take()));
+                }
+            }
+        }
+        self.commit(|h| {
+            h.folders = previous;
+            for (i, root, name) in detached {
+                h.items[i].root = root;
+                h.items[i].project = name;
+            }
+        })
     }
 
     pub fn record(
@@ -625,6 +742,37 @@ mod tests {
 
     fn open(dir: &Path) -> Library {
         Library::open(dir, PROVIDER, ADDRESS, KEY).unwrap()
+    }
+
+    #[test]
+    fn folder_bindings_are_private_scoped_and_authenticated() {
+        let dir = tempdir().unwrap();
+        let dir = dir.path();
+        let account = "a".repeat(64);
+        let other = "b".repeat(64);
+        let scope = Some((ADDRESS, account.as_str()));
+        let (profile, mut folders) = FolderProfile::open(dir, scope).unwrap();
+        let folder = crate::folder::Folder::open(dir)
+            .unwrap()
+            .create_project("Private")
+            .unwrap();
+        folders.insert("test-team".into(), folder.selection().unwrap());
+        profile.save(&folders).unwrap();
+        let mut bytes = fs::read(&profile.0.path).unwrap();
+        for text in ["Private", "test-team", ADDRESS, &account] {
+            assert!(!String::from_utf8_lossy(&bytes).contains(text));
+        }
+        for different in [
+            None,
+            Some((ADDRESS, other.as_str())),
+            Some(("https://other.invalid", account.as_str())),
+        ] {
+            assert!(FolderProfile::open(dir, different).unwrap().1.is_empty());
+        }
+        bytes[0] ^= 1;
+        fs::write(&profile.0.path, &bytes).unwrap();
+        assert!(FolderProfile::open(dir, scope).is_err());
+        assert_eq!(fs::read(&profile.0.path).unwrap(), bytes);
     }
 
     #[test]

@@ -15,12 +15,12 @@ import { AppHero, AppScreenshot, ProductArt } from "@/components/AppPreview";
 import { Section } from "@/components/Section";
 import { VsixDownloads } from "@/components/VsixDownloads";
 import { GITHUB_URL, SITE_VERSION } from "@/lib/site";
-import { extension as flatcode, fileSize, pycharm } from "@/lib/downloads";
+import { extension as flatcode, fileSize, hasCurrentLinuxVsix, pycharm } from "@/lib/downloads";
 
 const SOURCE = `${GITHUB_URL}/tree/${flatcode.release}/flatcode`;
 const docs = `${GITHUB_URL}/blob/${flatcode.release}/flatcode`;
-const title = `FlatCode ${flatcode.version} for VS Code`;
-const description = "Download the VSIX, verify its checksum and install FlatCode. Review edits, follow up on unfinished to-dos and use your own provider or FlatClaw Gateway.";
+const title = `FlatCode for VS Code · ${flatcode.version} on Linux x64`;
+const description = "Choose a VSIX for your system. Review edits, run tests and reuse project notes. Connect your own provider or FlatClaw Gateway.";
 
 export const metadata: Metadata = {
   title,
@@ -105,7 +105,7 @@ const PLACES: Array<[string, string]> = [
   ["Settings, commands, agents and skills for every project", "~/.config/flatcode/"],
   ["Settings and instructions of one project", "kilo.json or .kilo/, AGENTS.md and CLAUDE.md in the project"],
   ["Keys for providers you connect yourself", "~/.local/share/flatcode/auth.json"],
-  ["Memory, when it is switched on for a project", "~/.local/share/flatcode/memory/"],
+  ["Project memory (private default, when enabled)", "~/.local/share/flatcode/memory/"],
   ["Logs", "~/.local/share/flatcode/log/"],
 ];
 
@@ -113,9 +113,9 @@ export default function FlatCodePage() {
   return (
     <>
       <AppHero
-        eyebrow={`FlatCode ${flatcode.version} · Open source`}
+        eyebrow={`FlatCode ${flatcode.version} · Linux x64 preview`}
         title={<>FlatCode for VS&nbsp;Code.</>}
-        lede="Ask about your project, review edits and run tests. Choose whether to index code locally or follow up on unfinished to-dos. Use your own provider or FlatClaw Gateway."
+        lede="Ask about your project, review edits and run tests. Keep project notes for the next chat or index code for local search. Use your own provider or FlatClaw Gateway."
         screen="work"
       >
         <div className="mt-8 flex flex-wrap gap-3 text-sm sm:text-base">
@@ -124,7 +124,7 @@ export default function FlatCodePage() {
             className="inline-flex items-center gap-2 rounded-md bg-[hsl(var(--brand-accent))] px-4 sm:px-5 py-2.5 font-semibold hover:brightness-110 transition"
           >
             <Download className="w-4 h-4" aria-hidden="true" />
-            Download VSIX {flatcode.version}
+            Choose a VSIX
           </a>
           <a
             href="#flatclaw"
@@ -133,6 +133,7 @@ export default function FlatCodePage() {
             Gateway setup
           </a>
           <a href="#indexing" className="inline-flex items-center rounded-md ring-1 ring-white/30 px-4 sm:px-5 py-2.5 font-medium hover:bg-white/10 transition">Local search</a>
+          <a href="#memory" className="inline-flex items-center py-2.5 hover:underline">Project memory</a>
           <a href="#pycharm" className="inline-flex items-center py-2.5 hover:underline">PyCharm preview</a>
           <a href={SOURCE} target="_blank" rel="noreferrer" className="inline-flex items-center sm:px-3 py-2.5 hover:underline">
             View VSIX source
@@ -146,7 +147,7 @@ export default function FlatCodePage() {
         title="Install the VS Code extension"
         lede={
           <>
-            Version {flatcode.version}, released {flatcode.released}, for VS Code {flatcode.vscode} or newer.
+            Linux x64 preview {flatcode.version}, released {flatcode.released}. Requires VS Code {flatcode.vscode} or newer.
             Choose the operating system and processor where the extension runs. No FlatClaw server is required when using your own provider.
           </>
         }
@@ -233,7 +234,7 @@ export default function FlatCodePage() {
               {
                 Icon: Plug,
                 title: "Connect Marketplace services",
-                body: "Manage connections opens the Portal. Choose a workspace and follow the setup instructions for your service. Only an admin can grant write access to a team member. A local prompt does not approve a Marketplace action in the Portal.",
+                body: "Manage connections opens the Portal. Choose a workspace and connect your account. Team writes need an admin’s grant and can run immediately. Team tool reviews are off by default. If the Gateway holds a request, decide it in Portal Approvals, not at a local prompt.",
               },
             ].map(({ Icon, title, body }) => (
               <div key={title} className="flex gap-3">
@@ -281,6 +282,21 @@ export default function FlatCodePage() {
           </div>
         </div>
         <p className="mt-6 max-w-3xl border-l-2 border-sky-700 pl-4 text-sm leading-relaxed">Follow-ups can send chat context to the selected provider, use credits and run tools under existing permissions. They don’t approve actions. Neither automatic continuation option applies to the optional local Claude Code integration.</p>
+      </Section>
+
+      <Section id="memory" variant="soft" eyebrow={hasCurrentLinuxVsix ? `FlatCode ${flatcode.version} · Linux x64 preview` : `FlatCode source · ${SITE_VERSION}`} title="Choose where project memory lives"
+        lede={<>Memory starts off for each project. Open <strong>Settings → Context → Project memory</strong>, check the project name and confirm the location. In a window with several folders, the first one is the chat project.</>}>
+        <div className="grid gap-8 leading-relaxed text-slate-700 md:grid-cols-2 lg:gap-12">
+          <div>
+            <h3 className="mb-2 text-xl font-semibold">Keep notes between chats</h3>
+            <p>Use <code>/memory on</code> for private storage. Try <code>/memory remember Run tests with npm test</code>, then check <code>/memory show</code> in a new chat. Turn memory off with <code>/memory off</code> without deleting notes.</p>
+          </div>
+          <div>
+            <h3 className="mb-2 text-xl font-semibold">Use your own notes</h3>
+            <p>Choose a Markdown or text file, a folder of notes or <strong>Keep in this project</strong> for <code className="wrap-anywhere">.flatcode/memory</code>. Returning to the default leaves those files in place. Session summaries stay in private storage.</p>
+          </div>
+        </div>
+        <p className="mt-6 max-w-3xl border-l-2 border-sky-700 pl-4 text-sm leading-relaxed">Only use trusted notes without secrets. Notes can reach the model, and files in your project may be committed to Git. Memory is separate from indexing. <a className="font-semibold text-sky-800 underline underline-offset-4" href={`${GITHUB_URL}/blob/${SITE_VERSION}/flatcode/README.md#start`}>Read the memory guide</a>.</p>
       </Section>
 
       <Section id="indexing" eyebrow="VS Code · Optional" title="Search your project by meaning"
@@ -370,7 +386,7 @@ export default function FlatCodePage() {
           {[
             ["How do I get a new version?", "Download it here and install it the same way. Your sessions and settings stay as they are. A package installed from a file does not update itself."],
             ["Can I use it beside Kilo Code?", "Yes. Each has its own icon, sessions, settings and keys. They share only the files of a project, so a project set up for one works in the other."],
-            ["How do I turn on project memory?", "Memory starts off for each project. Use /memory on, then /memory remember followed by a project fact. Check /memory show in a new chat. Notes are saved locally and can be included in requests to your model. This is separate from indexing and chat history."],
+            ["Can I use project memory without indexing?", "Yes. Use /memory on for the private store and /memory status to check the active project. Memory does not require a code index or an embedding provider."],
             ["How do I manage long conversations?", "Use /compact to summarize older turns. In Settings → Context, set Auto Compaction Limit to a percentage to summarize earlier. A blank setting uses the model’s safety limit, not the example value."],
             ["How do I add an MCP server?", "With your own provider, open Agent Behaviour, then MCP Servers in FlatCode settings. For Gateway, use Manage connections to authorize your own accounts in the Portal. Administrators set access to each service per member in each FlatCrate."],
             ["Which editors does it work in?", `Use the VSIX for Visual Studio Code or the ZIP for PyCharm ${pycharm.requires} or newer on an Apple silicon Mac. Agent Manager and managed access are not part of the PyCharm preview.`],

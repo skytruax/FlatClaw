@@ -10,7 +10,7 @@ import { GITHUB_URL, SCHEDULE_DEMO_URL, SITE_VERSION } from "@/lib/site";
 import { BidCalculator, WorkspaceTour } from "./Tour";
 
 const title = `FlatCoworker ${nativeDesktop.version} for desktop`;
-const description = "Build the desktop preview from source for Windows, macOS or Linux. Review local edits, create PDFs and schedule tasks with FlatClaw Gateway.";
+const description = "Build the desktop preview from source. Compare local and team files, search the public web with Gateway or try computer use on an isolated Linux display.";
 
 export const metadata: Metadata = {
   title,
@@ -41,6 +41,7 @@ export default function FlatCoworkerPage() {
               </a>
               <a href="#download" className="inline-flex items-center gap-2 py-2 underline-offset-4 hover:underline">Build instructions <ArrowDown size={17} aria-hidden="true" /></a>
               <a href="#workspace" className="inline-flex items-center gap-2 py-2 text-sky-200 underline-offset-4 hover:underline">Get started <ArrowDown size={17} aria-hidden="true" /></a>
+              <a href="#computer-use" className="inline-flex items-center gap-2 py-2 text-sky-200 underline-offset-4 hover:underline">Linux computer use <ArrowDown size={17} aria-hidden="true" /></a>
             </div>
             <p className="mt-4 text-sm text-slate-200">Source only for Windows, macOS and Linux. This preview has no public desktop installers.</p>
           </div>
@@ -84,7 +85,7 @@ export default function FlatCoworkerPage() {
       </Section>
 
       <Section id="native-preview" variant="soft" eyebrow="FlatCrates · Managed access" title="Share the bid sheets, not the conversation"
-        lede="Quick chat has no project files. Choose Local Projects for a folder on your computer, or select a FlatCrate under Team Projects to work with shared files alongside a local folder. Each project keeps its own chats and drafts.">
+        lede="Chat has no project files. Choose Local Projects for a folder on your computer, or select a FlatCrate under Team Projects to work with shared files alongside a local folder. Each project keeps its own chats and drafts.">
         <div className="grid items-center gap-9 md:grid-cols-[1fr_1.4fr] lg:gap-16">
           <div className="space-y-6 leading-relaxed text-slate-700">
             <div>
@@ -105,6 +106,10 @@ export default function FlatCoworkerPage() {
             <figcaption className="mt-4 text-sm leading-relaxed text-slate-600">Sample model choices. Without Tools, attach the files or paste the text you want to share. Switching teams changes your conversations and permissions.</figcaption>
             <p className="mt-4 text-sm leading-relaxed text-slate-600"><strong>Reading PDFs:</strong> Poppler (<code>pdftotext</code>) extracts text locally. The limit is 16 MiB per PDF read or per batch of PDF attachments. Text is truncated at 64,000 bytes. There’s no OCR for image-only scans. Creating a PDF doesn’t need Poppler.</p>
             <details className="mt-5 text-sm leading-relaxed text-slate-600">
+              <summary className="cursor-pointer font-semibold text-sky-800">Does it remember my folders?</summary>
+              <p className="mt-2">Folder links stay on this device, separate for each verified Gateway account and server. Offline projects have their own list. Direct providers with a key use their encrypted history. Reopening a folder doesn’t restore file approvals. <strong>Forget folder</strong> removes the link, drafts and Gateway chats, not your files.</p>
+            </details>
+            <details className="mt-5 text-sm leading-relaxed text-slate-600">
               <summary className="cursor-pointer font-semibold text-sky-800">What happens to my history?</summary>
               <p className="mt-2">Managed chats stay in memory on this device until you disconnect, switch providers, quit or the app detects lost access. Direct chats with a key are encrypted locally for that connection. Forgetting a saved key doesn’t erase that history or revoke a device in the Portal.</p>
             </details>
@@ -115,14 +120,29 @@ export default function FlatCoworkerPage() {
           <p className="mt-3 max-w-3xl leading-relaxed text-slate-700">Open <strong>Auto-approve</strong> below the message box, choose what to allow and select <strong>Apply</strong>. Tool results can become part of the conversation sent to your model.</p>
           <div className="mt-6 grid gap-6 text-sm leading-relaxed text-slate-700 md:grid-cols-3">
             <p><strong className="mb-1 block text-base">File tools ask by default</strong>You can separately allow local reads, local writes, shared reads and new shared documents without prompts. These choices reset when your model, project, connection or access changes.</p>
-            <p><strong className="mb-1 block text-base">Eligible lookups start on</strong>Gateway can allow specific service reads and built-in calculations to run automatically. Turn off <strong>Service lookups and built-in calculations</strong> for all Gateway chats on this device to review each request.</p>
-            <p><strong className="mb-1 block text-base">Marketplace actions need approval</strong>With a team write grant, <strong>Allow once</strong> lets you propose a change. To approve or decline it, choose <strong>Review request</strong> and sign in to the Portal separately. A device key cannot approve it.</p>
+            <p><strong className="mb-1 block text-base">Eligible lookups start on</strong>Turn off <strong>Lookups, calculations and direct service requests</strong> to inspect these calls before submission. This choice covers Gateway chats on this device. It doesn’t change your team’s grants.</p>
+            <p><strong className="mb-1 block text-base">Team reviews are off by default</strong>A team write grant can let you create a Jira issue immediately. An admin can require review for specific tools, including reads. Choose <strong>Review request</strong> and sign in to decide a held request. A device key can’t approve it.</p>
           </div>
-          <Link href="/gateway/#services" className="mt-5 inline-flex items-center gap-2 font-semibold text-sky-800 hover:underline">See Marketplace setup and permissions <ArrowRight size={17} aria-hidden="true" /></Link>
+          <p className="mt-5 max-w-3xl text-sm leading-relaxed text-slate-700"><strong>Check the result.</strong> Ask “Did it go through?” in the original chat. FlatCoworker checks the existing approval without repeating the request. An approval alone doesn’t confirm completion. If the outcome is unclear, check the service before trying again.</p>
+          <Link href="/gateway/#reviews" className="mt-5 inline-flex items-center gap-2 font-semibold text-sky-800 hover:underline">See team reviews and Marketplace setup <ArrowRight size={17} aria-hidden="true" /></Link>
         </div>
         <div className="mt-8 grid gap-6 rounded-xl bg-white p-6 text-sm leading-relaxed text-slate-700 ring-1 ring-slate-200 md:grid-cols-2">
+          <p><strong className="mb-1 block text-base">Search and read public pages</strong>With Gateway’s built-in tools enabled, search the web or fetch a public page without linking a folder. Search sends queries to Exa by default. Page requests contact the site. Keep private details out of both.</p>
+          <p><strong className="mb-1 block text-base">See what’s connected</strong>Open <strong>Connections → Show tools</strong> to inspect available operations without running them. Check <strong>Needs attention</strong> for missing sign-ins or disabled services. After connecting in the Portal, select <strong>Refresh</strong>.</p>
           <p><strong className="mb-1 block text-base">Queue a follow-up in chat</strong>While a reply runs, queue up to ten messages per chat. Edit, pause or remove them before they send. Stopping a reply or waiting on approval pauses the queue. Unsent messages don’t survive quitting the app.</p>
           <p><strong className="mb-1 block text-base">Schedule work on your agent</strong>Use <strong>Scheduled tasks</strong> with Gateway for work that should run even when the app is closed. Jobs use your agent’s permissions, not local approvals, and cannot read files that exist only on your computer. Check run history for results.</p>
+        </div>
+        <div id="computer-use" className="mt-10 scroll-mt-24 border-t border-slate-300 pt-8">
+          <h3 className="text-2xl font-bold tracking-tight">Try an app on an isolated Linux display</h3>
+          <p className="mt-3 max-w-3xl leading-relaxed text-slate-700">With a Tools model, review each request to open an app, click or type on a private offline display. The model can see window details and, with vision, screenshots of that display. It can’t operate your desktop.</p>
+          <div className="mt-6 grid items-center gap-8 text-sm leading-relaxed text-slate-700 lg:grid-cols-2 lg:gap-12">
+            <div className="space-y-5">
+              <p><strong className="mb-1 block text-base">For one reply</strong>In Chat, choose <strong>Auto-approve → Enable computer use in a temporary workspace → Apply</strong>. No local folder or attachment is mounted. Finishing or stopping the reply discards the temporary files.</p>
+              <p><strong className="mb-1 block text-base">To keep changes</strong>Enable project tools only in a trusted working copy. Commands can modify or delete files there. In a team project, they see the linked local folder, not shared server files. Direct providers require Agent mode.</p>
+              <p>Requires a compatible Linux sandbox with bubblewrap and Xvfb. Managed sessions also need Gateway Bash permission. <a className="font-semibold text-sky-800 underline underline-offset-4" href={`${nativeDesktop.readme}#project-tools`}>Check prerequisites and limits</a>.</p>
+            </div>
+            <Screenshot src="/flatcoworker/computer-use.webp" caption="Enable computer use on Linux" alt="The Chat settings show computer use turned off and explain that each action on the temporary display asks first." width={2160} height={1520} />
+          </div>
         </div>
       </Section>
 

@@ -42,8 +42,8 @@ const root = join(here, "../../mcp");
 const readJson = (...parts) => JSON.parse(readFileSync(join(root, ...parts), "utf8"));
 const addons = [];
 if (plugins.includes("addons.plugin")) {
-  for (const { id, name, category, description, help, url, tools, probe } of catalog) {
-    addons.push({ id, name, category, description, help, url, tools, probe, entryEnv: "FLATCLAW_BUSINESS_MCP_ENTRY" });
+  for (const { id, name, category, description, help, url, tools, writes, probe } of catalog) {
+    addons.push({ id, name, category, description, help, url, tools, writes, probe, entryEnv: "FLATCLAW_BUSINESS_MCP_ENTRY" });
   }
   const probes = readJson("public/upstream/probes.json");
   for (const { id, name, category, description, help, url, tools, writes, secretEnv, source } of readJson("public/upstream/catalog.json")) {
@@ -60,14 +60,20 @@ if (plugins.includes("addons.plugin")) {
     const tools = [...addon.tools, ...addon.writes ?? []];
     if (!/^[a-z][a-z0-9_]{1,19}$/.test(addon.id) || ids.has(addon.id) || !addon.tools?.length ||
         new Set(tools).size !== tools.length || !tools.every(t => /^[\w.-]{1,128}$/.test(t)) ||
-        (addon.writes?.length && (addon.entryEnv !== "FLATCLAW_UPSTREAM_MCP_ENTRY" || addon.accountless)) ||
+        (addon.writes?.length && (addon.private || addon.accountless ||
+          !["FLATCLAW_BUSINESS_MCP_ENTRY", "FLATCLAW_UPSTREAM_MCP_ENTRY"].includes(addon.entryEnv))) ||
         [addon.url, addon.source, addon.probe?.url].some(url => url && new URL(url).protocol !== "https:")) {
       throw new Error(`Invalid or duplicate bundled service: ${addon.id}`);
     }
     ids.add(addon.id);
   }
-  if (addons.filter(a => !a.private).length + 5 < 69) throw new Error("Incomplete bundled integration catalog");
+  if (addons.filter(a => !a.private).length + 5 < 121) throw new Error("Incomplete bundled integration catalog");
 }
+// Next builds from portal/ alone. Use exactly the same header encoder for
+// credential probes as the packaged server uses at dispatch.
+const authModule = join(servicesDir, "_generated-addon-auth.mjs");
+const authSource = readFileSync(join(root, "public/business/auth.mjs"), "utf8");
+if (!existsSync(authModule) || readFileSync(authModule, "utf8") !== authSource) writeFileSync(authModule, authSource);
 const inventory = join(servicesDir, "_generated-addons.json");
 const contents = JSON.stringify(addons, null, 2) + "\n";
 if (!existsSync(inventory) || readFileSync(inventory, "utf8") !== contents) writeFileSync(inventory, contents);

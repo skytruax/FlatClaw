@@ -1,12 +1,12 @@
 # FlatClaw Portal
 
-**Portal 0.4.16 | FlatClaw v0.4.16 | December 22, 2026**
+**Portal 0.4.17 | FlatClaw v0.4.17 | December 23, 2026**
 
 The Portal runs the browser interface and FlatClaw Gateway. It stores users, settings, credentials, assignments, usage, Gateway approvals and audit data in SQLite. OpenClaw owns its agent sessions and transcripts, schedules, agent settings and per-agent memory. Gateway chat does not create an OpenClaw session.
 
 ## FlatClaw Gateway
 
-There is no separate Gateway installer. [Upgrade the control service](#upgrade-and-migration) for the browser and server changes. [FlatCoworker 0.3.6](../flatcoworker/README.md#build-from-source) is a desktop source preview. Unsigned installers remain private. [FlatCode 7.9.7](../flatcode/README.md) is the Linux x64 VS Code preview. Updating a client alone does not change an older server's permissions.
+There is no separate Gateway installer. [Upgrade the control service](#upgrade-and-migration) for the browser and server changes. [FlatCoworker 0.3.7](../flatcoworker/README.md#build-from-source) is a desktop source preview. Unsigned installers remain private. [FlatCode for VS Code](../flatcode/README.md) has separate downloads by platform. Updating a client alone does not change an older server's permissions.
 
 The Gateway checks the member's assignments against live OpenClaw policy and forwards chat to the selected model's Chat Completions endpoint. Browser and device clients share model access, the weekly token limit, workspace permissions and the approval queue. A direct provider connection bypasses these controls.
 
@@ -43,9 +43,13 @@ File tools ask before listing, searching, reading or changing files. A search ca
 
 **Automatic lookups are on by default** in browser chat and FlatCoworker where supported. Both the Gateway and client must recognize the operation. Results can reach the model without a prompt. To review each lookup, uncheck **Tools & services > Auto-approve service lookups** for new messages in the browser tab, or turn off **Auto-approve > Service lookups and built-in calculations** in FlatCoworker and choose **Apply**. The desktop setting covers Gateway chats on that device. [Desktop file permissions](../flatcoworker/README.md#approvals) are separate, project-specific and off by default.
 
-1. Check the tool, arguments, account, destination and proposed changes. **Allow once** lets the client submit a request. It does not approve a held action. Supported writes for Google Workspace, Atlassian Cloud, hosted Slack and Fireflies, Figma, Notion, GitLab, Todoist and Supabase require a separate Portal decision. [Some custom tools can act immediately](../mcp/public/README.md#direct-action-connectors).
-2. **Pending means not performed.** Open **Review proposed action** in browser chat, **Review request** in FlatCoworker or **Approvals** (`/me/approvals`) in the trusted Portal. FlatCoworker opens a separate private Portal window (`/desktop/approvals`) for human sign-in. Check the signed-in account. The reviewer's own permissions determine which requests they can decide, not a device key, a request link or **Chat As**.
-3. **Deny** sends nothing. **Approve** permits one dispatch using the requester's credentials after current access checks. For team proposals, both requester and reviewer need write access to that service in that team. Check **Recent decisions**. An approval awaiting confirmation is not a completed action. If the outcome is unclear or failed, check the service before proposing again. The Gateway does not automatically retry a consumed approval.
+**Team tool reviews are off by default.** In **Admin > FlatCrates > Edit FlatCrate > Team tool reviews**, search the team's assigned services and check each public or private operation that should stop for a human. Save the team. For example, leave Jira issue creation unchecked and require review for deleting attachments. Both names of a Jira operation share the rule. Selected reads also stop for review. The rule applies to the entire team, independently of each member's read/write grant. It cannot turn on a service, grant access or approve an existing request. Changes are audited.
+
+1. Gateway clients use the same server policy. Authorized tools can act immediately. Selected tools submit for human review without a second **Allow once** prompt in current browser chat and FlatCoworker. Legacy clients and local device permissions may still prompt. Connector-specific role reviews still apply.
+2. **Pending means not performed.** Open **Review proposed action** in browser chat, **Review request** in FlatCoworker or **Approvals** (`/me/approvals`) in the trusted Portal. FlatCoworker uses a private window for human sign-in, then shows the decision controls in its Approvals panel. The reviewer's own permissions determine which requests they can decide, not a device key, a request link or **Chat As**.
+3. **Deny** sends nothing. **Approve** permits one dispatch using the requester's credentials after current access checks. A reviewed read does not need a write grant. Check **Recent decisions**. An approval awaiting confirmation is not a completed action. If the outcome is unclear or failed, check the service before proposing again. The Gateway does not automatically retry a consumed approval.
+
+Ask for status in the original chat to check the recorded decision and execution outcome. A completed Jira create may include a verified issue link. No new service operation is needed to check an approval.
 
 Pending Gateway proposals expire after seven days or when the FlatCrate is edited. An expired proposal stays in the requester's Approvals list as expired. Each member can have 25 proposals waiting. A further one is refused until some are decided. If the service is busy with another request of the same member at the moment of approval, nothing is sent and the proposal stays pending to be decided again. Closing a window does not cancel a request. See [Security](../SECURITY.md) for retention and revocation.
 
@@ -79,12 +83,14 @@ Use the [Linux control image](../infra/control/README.md) with a persistent `/da
 
 ### Built-in tools
 
-Under **Admin > Settings > Built-in tools** (`/admin/settings#built-in-tools`), each switch applies to everyone on the next call. All four default **on** for Gateway members with an active agent, including in Personal and files-only FlatCrates. No external service login is required. Select a model that supports tools. Calls check the member's remaining weekly budget; the calculation itself does not add model tokens.
+Under **Admin > Settings > Built-in tools** (`/admin/settings#built-in-tools`), each switch applies to everyone on the next call. All six default **on** for Gateway members with an active agent, including in Personal and files-only FlatCrates. No external service login is required. Select a model that supports tools. Calls check the member's remaining weekly budget; the calculation itself does not add model tokens.
 
 | Gateway tool | Use and limits |
 |---|---|
 | `count_text` | Count words, characters, lines and bytes in up to 64,000 UTF-8 bytes. |
 | `summarize_numbers` | Count, sum, mean, median, minimum and maximum for 1 to 1,000 finite numbers. |
+| `web_search` | Sends public search terms to the anonymous Exa MCP endpoint and returns up to five sources. Set `FLATCLAW_WEB_SEARCH_MCP_URL` to a compatible public HTTPS endpoint without credentials or query parameters to change providers. |
+| `web_fetch` | Reads the requested public HTTP(S) page without cookies, scripts or subresources. Returns up to 12,000 characters of text. Private destinations and nonstandard ports are blocked. |
 | `create_pdf` | Supply a title up to 120 characters and up to 64,000 UTF-8 bytes of Western European text. Simple headings and lists, up to 40 pages and 1 MiB. |
 | `run_python` | Short calculations in an isolated Python subset. Simple `math`, `statistics` or `decimal` imports only. Up to 8,000 UTF-8 bytes of code, 0.5 seconds of execution and 16 KiB of output. No host files, network, installed packages or persistent interpreter. |
 
@@ -96,7 +102,7 @@ Each calculation loads the interpreter in a new process, which takes about two s
 
 ### FlatCrate permissions
 
-**Browse integrations** shows the [69 public connectors](../mcp/public/README.md) and their tools. A personal selection, an administrator default for everyone and a team self-service selection grant reviewed reads only. To assign a public service to a particular team member, use the team editor. Private integrations are separate and never available through the public catalog. Each user connects a provider account once where needed; the Gateway checks the current workspace grant on every request.
+**Browse integrations** shows the [121 public connectors](../mcp/public/README.md) and their tools. A personal selection, an administrator default for everyone and a team self-service selection grant reviewed reads only. To assign a public service to a particular team member, use the team editor. Bundled vendor actions require a team write grant. [Team tool reviews](#human-approvals) add an optional per-operation check. [Microsoft 365, Teams and Entra ID](../mcp/public/README.md#microsoft-graph) have independent credentials and grants. Private integrations are separate and never available through the public catalog. The Gateway checks the current workspace grant on every request.
 
 Choose **New FlatCrate** or **Edit FlatCrate**. Check a member to add them. Choose **Edit** next to a member and check **Permissions for** before changing their settings. New and re-added members start with **Read only** shared files and every service **Off**. Repeat for each person, then choose **Create FlatCrate** or **Save changes**.
 
@@ -160,10 +166,12 @@ The [device API](../flatcode/CONTRACT.md) lives at `/api/flatcode/v1`. The [mini
 
 ## Upgrade and migration
 
+**Before reopening access:** [Migration 0016](lib/db/migrations/0016_flatcrate_tool_reviews.sql) starts every team with no tools checked. Existing read/write grants can take effect immediately. Review sensitive tools, including paid, destructive and private operations, in each team's editor. Check the web search and page reading switches before enabling member traffic if public network access is restricted.
+
 **From v0.4.13:** [Migration 0015](lib/db/migrations/0015_bundled_addons.sql) adds public integration choices and retires the old mailbox, hosting and Canvas connectors. Review public reads, existing provider scopes and any team self-service settings before reopening access. Device keys can read approval summaries but cannot decide human approvals. No OpenClaw pin change.
 
 1. Schedule downtime. Finish or stop active work, check scheduled runs and review pending approvals. With writers stopped, back up the **whole control volume**, including SQLite, OpenClaw state, schedules, device identity, workspaces and `flatcode-workspaces/crates/` under the Portal data directory. Preserve matching secrets separately, especially the vault key. Test restoration in isolation.
-2. Rebuild the [control image](../infra/control/README.md#build) from v0.4.16 with the matching Portal lockfile, Node connectors and Google reader. Keep [OpenClaw 2026.12.1](lib/openclaw/version-pin.ts) and Node 24. For custom standalone builds, include the [traced Python worker and Monty dependencies](next.config.ts). If upgrading older OpenClaw state, `doctor --fix` is one-way. Roll back with the previous image **and** matching backup, not an older image against migrated data.
+2. Rebuild the [control image](../infra/control/README.md#build) from v0.4.17 with the matching Portal lockfile, Node connectors and Google reader. Keep [OpenClaw 2026.12.1](lib/openclaw/version-pin.ts) and Node 24. For custom standalone builds, include the [traced Python worker and Monty dependencies](next.config.ts). If upgrading older OpenClaw state, `doctor --fix` is one-way. Roll back with the previous image **and** matching backup, not an older image against migrated data.
 3. Start one instance. [Portal boot](instrumentation.ts) applies pending [SQLite migrations](lib/db/migrations/) in order. **From earlier releases**, include `0011` through `0013` for Gateway access, teams and policy, then [0014_flatcrate_member_grants](lib/db/migrations/0014_flatcrate_member_grants.sql). It preserves upload rights for existing members, even in files-only teams, copies previous service modes to each member and reserves managed services even for empty teams. Do not reapply SQL by hand.
 4. Review device keys, default models, [built-in switches](#built-in-tools), agent schedules and member grants before admitting traffic. The [new-member defaults](#flatcrate-permissions) are not retroactive. Legacy `FLATCLAW_CRATES` deployment seeds still assign file write and the seed's services to each listed member on first creation only. Check old personal grants and replace any legacy `default` model assignment that should have a fixed destination.
 5. Check startup logs, callback registrations and existing grants. Reconnect Google accounts if verified identity or scopes are missing. With synthetic data, compare a reader and writer in one team, deny a proposal, revoke a device key and check that browser access remains independent. Check PDF saving, a short calculation and a one-time task's history before normal use.

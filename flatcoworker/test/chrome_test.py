@@ -1,5 +1,6 @@
 """Offline tests. Never launch Chrome outside a new, networkless bubblewrap."""
 
+import base64
 import json
 import os
 from pathlib import Path
@@ -19,7 +20,7 @@ class Policy(unittest.TestCase):
     def test_arguments(self):
         parse = chrome['request']
         self.assertEqual(parse('{"url":"demo/a b.html"}'),
-                         (None, 'https://project.invalid/demo/a%20b.html', []))
+                         (None, 'https://project.invalid/demo/a%20b.html', [], False))
         self.assertEqual(parse('{"url":"https://example.org:443/a?q=1"}')[0], 'example.org')
         bad = ['not-json', '[]', '{}', '{"url":"a","url":"b"}', '{"url":"a","js":"1"}']
         for url in ('', 'a' * 2049, '/etc/passwd', '../x', 'a/../x', './x', 'a//x', 'a\\b',
@@ -30,6 +31,11 @@ class Policy(unittest.TestCase):
                     'https://example.org\\@other.org', 'https://0x7f000001', ' https://example.org'):
             bad.append(json.dumps({'url': url}))
         click = {'type': 'click', 'selector': '#btn'}
+        bad += [json.dumps({'url': 'https://example.org', 'screenshot': True}),
+                json.dumps({'url': 'a.html', 'screenshot': 1}),
+                json.dumps({'url': 'https://example.org', 'actions': [{'type': 'key', 'key': 'Enter'}]})]
+        for key in ('ctrl+l', 'F12', 'a\n', '', True, ['Enter']):
+            bad.append(json.dumps({'url': 'a.html', 'actions': [{'type': 'key', 'key': key}]}))
         wait = {'type': 'wait', 'ms': 3000}
         for actions in (None, {}, ['click'], [click] * 13, [wait] * 3, [dict(wait, ms=True)],
                         [dict(wait, ms=0)], [dict(wait, ms=3001)], [dict(click, selector='a'*257)],
@@ -83,8 +89,10 @@ class Browser(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
-    def visit(self, url, actions=None, *, bootstrap=False, error=None):
+    def visit(self, url, actions=None, *, bootstrap=False, error=None, screenshot=False):
         payload = {'url': url}
+        if screenshot:
+            payload['screenshot'] = True
         if actions is not None:
             payload['actions'] = actions
         raw = json.dumps(payload)
@@ -144,6 +152,23 @@ class Browser(unittest.TestCase):
         again = self.visit('example page.html')
         self.assertIn('Fresh profile', again)
         self.assertNotIn('PRIVATE', again)
+
+    def test_local_game_keys_and_viewport(self):
+        (self.root / 'game.html').write_text('''<canvas></canvas><output></output><script>
+            const log = document.querySelector('output');
+            for (const event of ['keydown','keyup']) addEventListener(event, e => {
+                log.textContent += `${event}:${e.code}:${e.key};`;
+            });
+        </script>''')
+        reply = json.loads(self.visit('game.html', [{'type':'key','key':k} for k in ('ArrowRight','w','Space')],
+                                      screenshot=True, bootstrap=True))
+        for event in ('keydown','keyup'):
+            for code in ('ArrowRight:ArrowRight','KeyW:w','Space: '):
+                self.assertIn(event + ':' + code, reply['text'])
+        png = base64.b64decode(reply['image'], validate=True)
+        self.assertLessEqual(len(png), 1024**2)
+        self.assertEqual(png[:8], b'\x89PNG\r\n\x1a\n')
+        self.assertEqual(png[16:24], (1024).to_bytes(4,'big') + (768).to_bytes(4,'big'))
 
     def test_navigation_and_limits(self):
         (self.root / 'a.html').write_text('<a id="go" href="b.html?PRIVATE">Next</a>')

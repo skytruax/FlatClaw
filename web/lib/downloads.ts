@@ -16,13 +16,14 @@ export const extension = {
   ...releaseLinks(flatcode.release),
   readme: `${GITHUB_URL}/blob/${flatcode.release}/flatcode/README.md`,
 };
+export const hasCurrentLinuxVsix = flatcode.release === SITE_VERSION && flatcode.files.some(({ file }) => file.endsWith("-linux-x64.vsix"));
 type VsixRelease = Pick<typeof flatcode, "version" | "release" | "files">;
 const previous = (flatcode as VsixRelease & { previous?: VsixRelease }).previous;
 export const vsixReleases = previous ? [extension, { ...previous, ...releaseLinks(previous.release) }] : [extension];
 export const pycharm = { ...plugin, url: `${releaseLinks(plugin.release).assets}/${plugin.file}` };
 export const fileSize = (bytes: number) => `${Math.ceil(bytes / 1_000_000)} MB`;
 export const nativeDesktop = {
-  version: "0.3.6",
+  version: "0.3.7",
   archive: `${GITHUB_URL}/archive/refs/tags/${SITE_VERSION}.zip`,
   source: `${GITHUB_URL}/tree/${SITE_VERSION}/flatcoworker`,
   readme: `${GITHUB_URL}/blob/${SITE_VERSION}/flatcoworker/README.md`,

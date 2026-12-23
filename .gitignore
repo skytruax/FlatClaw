@@ -63,6 +63,7 @@ docs/
 /documents/
 /agent-handoff/
 /.kilo/
+/.flatcode/
 /kilo.jsonc
 # Cloned openclaw upstream — for reference only, not part of this project.
 # Anchored to repo root so we don't accidentally ignore portal/lib/openclaw/.

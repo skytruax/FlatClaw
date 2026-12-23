@@ -4,7 +4,7 @@ import { db, schema } from "@/lib/db/client";
 import { getSetting, setSetting } from "@/lib/settings/store";
 import { audit } from "./access";
 
-export const essentialTool = z.enum(["create_pdf", "run_python", "count_text", "summarize_numbers"]);
+export const essentialTool = z.enum(["create_pdf", "run_python", "count_text", "summarize_numbers", "web_search", "web_fetch"]);
 export type EssentialTool = z.infer<typeof essentialTool>;
 
 function enabled(tool: EssentialTool) {

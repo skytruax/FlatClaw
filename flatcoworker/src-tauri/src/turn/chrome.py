@@ -20,7 +20,9 @@ from urllib.parse import quote, unquote, urlsplit
 
 CHROME = '/opt/google/chrome/chrome'
 PROJECT = 'https://project.invalid'
-INVALID = 'Expected a project file or public HTTPS URL and up to 12 click, type or wait actions.'
+INVALID = 'Expected a project file or public HTTPS URL and up to 12 click, type or wait actions. Keys and screenshots are for project pages only.'
+KEYS = {'ArrowLeft': 37, 'ArrowUp': 38, 'ArrowRight': 39, 'ArrowDown': 40,
+        'Space': 32, 'Enter': 13, 'Escape': 27}
 ISOLATION = 'Chrome requires the isolated project browser environment.'
 FAILED = 'Chrome could not start or complete the page request.'
 PRIVATE = re.compile(
@@ -49,17 +51,25 @@ def request(raw):
         data = json.loads(raw, object_pairs_hook=fields)
     except (ValueError, RecursionError):
         raise SystemExit(INVALID) from None
-    if not isinstance(data, dict) or data.keys() - {'url', 'actions'}:
+    if not isinstance(data, dict) or data.keys() - {'url', 'actions', 'screenshot'}:
         raise SystemExit(INVALID)
     url, actions = data.get('url'), data.get('actions', [])
     if (not isinstance(url, str) or not 1 <= len(url) <= 2048 or not url.isprintable()
             or not isinstance(actions, list) or len(actions) > 12):
+        raise SystemExit(INVALID)
+    local = valid_path(url)
+    if type(data.get('screenshot', False)) is not bool or (data.get('screenshot') and not local):
         raise SystemExit(INVALID)
     delay = 0
     for action in actions:
         if not isinstance(action, dict):
             raise SystemExit(INVALID)
         kind = action.get('type')
+        if kind == 'key' and local and action.keys() == {'type', 'key'}:
+            key = action['key']
+            if not isinstance(key, str) or not (key in KEYS or re.fullmatch('[a-zA-Z0-9]', key)):
+                raise SystemExit(INVALID)
+            continue
         if kind == 'wait':
             ms = action.get('ms')
             if (action.keys() != {'type', 'ms'} or type(ms) is not int
@@ -78,8 +88,8 @@ def request(raw):
                 or not isinstance(text, str) or not 1 <= len(text) <= 2000
                 or any(not c.isprintable() and c not in '\n\t' for c in text)):
             raise SystemExit(INVALID)
-    if valid_path(url):
-        return None, PROJECT + '/' + quote(url), actions
+    if local:
+        return None, PROJECT + '/' + quote(url), actions, data.get('screenshot', False)
     try:
         parts = urlsplit(url)
         host = parts.hostname or ''
@@ -90,7 +100,7 @@ def request(raw):
             or not re.fullmatch(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}', host)
             or host.endswith(('.localhost', '.local', '.internal', '.invalid', '.onion'))):
         raise SystemExit(INVALID)
-    return host, url, actions
+    return host, url, actions, False
 
 
 def sandbox_flags(online):
@@ -253,7 +263,7 @@ class Page:
     def receive(self):
         while b'\0' not in self.buffer:
             chunk = self.pipe.recv(65536)
-            if not chunk or len(self.buffer) + len(chunk) > 1024**2:
+            if not chunk or len(self.buffer) + len(chunk) > 2 * 1024**2:
                 raise SystemExit(FAILED)
             self.buffer.extend(chunk)
         end = self.buffer.index(0)
@@ -314,11 +324,29 @@ class Page:
             raise SystemExit('Chrome could not inspect the current document.')
         return reply['result']['value']
 
-    def visit(self, url, actions):
+    def press(self, key):
+        if len(key) == 1:
+            code = ('Digit' if key.isdigit() else 'Key') + key.upper()
+            value, number = key.lower(), ord(key.upper())
+        else:
+            code, number = key, KEYS[key]
+            value = ' ' if key == 'Space' else key
+        for event in ('rawKeyDown', 'keyUp'):
+            self.call('Input.dispatchKeyEvent', type=event, key=value, code=code,
+                      windowsVirtualKeyCode=number, nativeVirtualKeyCode=number)
+            # A game that reads the keyboard once per frame only sees a key that
+            # stays down for a few frames. Handlers of the key events see it either way.
+            if event == 'rawKeyDown':
+                self.settle(0.08)
+
+    def visit(self, url, actions, screenshot=False):
         self.call('Browser.setDownloadBehavior', behavior='deny')
         target = self.call('Target.createTarget', url='about:blank')
         self.session = self.call('Target.attachToTarget', targetId=target['targetId'], flatten=True)['sessionId']
         self.call('Page.enable')
+        if self.origin == PROJECT:
+            self.call('Emulation.setDeviceMetricsOverride', width=1024, height=768,
+                      deviceScaleFactor=1, mobile=False)
         self.call('Page.setInterceptFileChooserDialog', enabled=True)
         self.frame = self.call('Page.getFrameTree')['frameTree']['frame']['id']
         self.call('Fetch.enable')
@@ -330,9 +358,12 @@ class Page:
             if action['type'] == 'wait':
                 self.settle(action['ms'] / 1000)
                 continue
-            error = self.run(INTERACT, action)
-            if error:
-                raise SystemExit(f'Chrome action {index}: {error}.')
+            if action['type'] == 'key':
+                self.press(action['key'])
+            else:
+                error = self.run(INTERACT, action)
+                if error:
+                    raise SystemExit(f'Chrome action {index}: {error}.')
             self.settle(0.1)
         page = self.run(SNAPSHOT)
         if page.get('status', 0) >= 400:
@@ -346,10 +377,15 @@ class Page:
         output = ''.join(c for c in text if c.isprintable() or c in '\n\t').encode('utf-8', 'replace')
         if page['partial'] or len(output) > 30000:
             output = output[:30000].decode('utf-8', 'ignore').encode() + b'\n[Output truncated]'
+        if screenshot:
+            png = self.call('Page.captureScreenshot', format='png', captureBeyondViewport=False)['data']
+            if len(png) > 1_398_104:
+                raise SystemExit('Project screenshot too large. Retry without the screenshot.')
+            return json.dumps({'text': output.decode(), 'image': png}, ensure_ascii=False).encode()
         return output
 
 
-def browse(host, url, actions):
+def browse(host, url, actions, screenshot=False):
     flags = sandbox_flags(bool(host)) + network_flags(host)
     # bwrap discards this private tmpfs after *all* browser children have exited.
     home = tempfile.mkdtemp(dir='/tmp')
@@ -368,7 +404,7 @@ def browse(host, url, actions):
                                            (dup, child.fileno(), 4)])
         child.close()
         try:
-            return Page(pipe, 'https://' + host if host else PROJECT).visit(url, actions)
+            return Page(pipe, 'https://' + host if host else PROJECT).visit(url, actions, screenshot)
         finally:
             os.kill(pid, signal.SIGKILL)
             os.waitpid(pid, 0)

@@ -11,11 +11,16 @@ export const dynamic = "force-dynamic";
 // Only the independent Portal session receives those fields or can make a decision.
 function summary(item: PendingApproval | ResolvedApproval) {
   const managed = item.origin === "flatcode";
+  const reference = managed && isManagedApprovalId(item.toolCallId) ? item.toolCallId : undefined;
   return {
     source: managed ? "gateway" : "agent",
     service: /^[a-z][\w-]{0,79}$/.test(item.service) ? item.service : "other",
-    ...(managed && isManagedApprovalId(item.toolCallId) && { reference: item.toolCallId }),
+    ...(reference && { reference }),
     ...("decision" in item ? { at: item.decidedAt, decision: item.decision } : { at: item.composedAt }),
+    ...(reference && item.service === "jira" && "decision" in item && item.decision === "done" &&
+      item.executionSummary && { executionSummary: item.executionSummary }),
+    ...(reference && item.service === "jira" && "decision" in item && item.decision === "failed" &&
+      item.rejection && { rejection: item.rejection }),
   };
 }
 

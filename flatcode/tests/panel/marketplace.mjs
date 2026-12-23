@@ -16,9 +16,15 @@ const reads = {
 };
 const writes = upstream.find(s => s.id === "gitlab").writes;
 const team = { ...reads, gitlab: [...reads.gitlab, ...writes] };
+for (const id of ["spotify", "teams", "entra", "microsoft365", "azure_devops", "powerbi", "statuspage"]) {
+  team[id] = [...reads[id], ...catalog.find(s => s.id === id).writes];
+}
 const personal = { gitlab: reads.gitlab };
 const services = Object.keys(team);
-assert.equal(services.length, 69);
+assert.equal(services.length, 121);
+assert.ok(team.azure_devops.includes("create_work_item") && !reads.azure_devops.includes("create_work_item"));
+assert.ok(team.microsoft365.length > 100);
+assert.ok(team.teams.includes("send_channel_message") && team.entra.includes("update_group_details"));
 assert.equal(personal.gitlab.length, 131);
 assert.equal(writes.length, 133);
 assert.equal(new Set(team.gitlab).size, 264);
@@ -59,8 +65,9 @@ const gateway = createServer(async (req, res) => {
     if (msg.method === "tools/list" && !result.nextCursor) discovered.add(id);
     if (msg.method === "tools/call") {
       calls.push(`${id}_${msg.params.name}`);
-      if (id === "gitlab" && writes.includes(msg.params.name) && !result.isError) {
-        result.content[0].text = `Not done yet. This action needs approval (FC-0123456789ABCDEF0123). Tell the user to review it at ${origin}/me/approvals, and do not try again.`;
+      if (!reads[id].includes(msg.params.name) && !result.isError) {
+        const ref = id === "spotify" ? "FC-0123456789ABCDEF0124" : "FC-0123456789ABCDEF0123";
+        result.content[0].text = `Not done yet. This action needs approval (${ref}). Tell the user to review it at ${origin}/me/approvals, and do not try again.`;
       }
     }
     return reply({ jsonrpc: "2.0", id: msg.id, result });
@@ -121,11 +128,12 @@ try {
   await status.waitFor({ timeout: 60000 });
   await ui.until(/scripted/);
   await check(team, "notion", "API-post-search", "Verified team notion.");
+  await check(team, "spotify", "create_playlist", "Not done yet. This action needs approval (FC-0123456789ABCDEF0124).");
   await check(team, "gitlab", "add_spent_time", "Not done yet. This action needs approval (FC-0123456789ABCDEF0123).");
   await status.click();
   await page.locator(".quick-input-widget .monaco-list-row").filter({ hasText: "Open my approvals" }).first().waitFor();
   await page.keyboard.press("Escape");
-  console.log(`ok    All ${services.length} connections, 264 GitLab tools and one pending write`);
+  console.log(`ok    All ${services.length} connections, 264 GitLab tools and two pending writes`);
   // An already advertised action must fail at dispatch even before the panel refreshes its cache.
   grant = reads;
   await check(team, "gitlab", "create_issue", "Denied by current policy");
@@ -137,7 +145,7 @@ try {
   await check(reads, "gitlab", "help", "Verified team gitlab.");
   assert.equal(versions.size, 1);
   assert.deepEqual(foreign(), []);
-  console.log(`ok    FlatCode ${[...versions][0]}: stale write denied; revision refresh removes all 133 actions`);
+  console.log(`ok    FlatCode ${[...versions][0]}: stale write denied; revision refresh removes all actions`);
 } finally {
   gateway.close();
   gateway.closeAllConnections();

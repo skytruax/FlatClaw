@@ -14,7 +14,7 @@ const sealedAction = z.strictObject({
   binding: z.string(), definition: z.string(),
 });
 
-function definition(tool: Tool) {
+export function definition(tool: Tool) {
   return createHash("sha256").update(JSON.stringify([tool.name, tool.description, tool.inputSchema])).digest("hex");
 }
 
@@ -46,39 +46,46 @@ function validate(service: string, tool: Tool, args: Record<string, unknown>) {
 
 // Construct the entire proposal on the server. No model-provided identity,
 // replay URL, token, or approval policy is accepted.
-export function proposeCrateWrite(service: string, tool: Tool, args: Record<string, unknown>, binding: string) {
+export function proposeCrateWrite(service: string, tool: Tool, args: Record<string, unknown>, binding: string, direct = false) {
   const encoded = JSON.stringify(args);
   if (!binding || Buffer.byteLength(encoded) > 256 * 1024 || /fc_canvas_(pair|session)_|flatcode_[a-f0-9]{10}_/i.test(encoded)) {
     throw new Error("Cannot submit this action for review");
   }
   return {
     status: PENDING_STATUS, executed: false,
-    approval: { service, kind: "flatcrate.action", title: tool.name.replaceAll("_", " "), approverPolicy: { mode: "self" } },
-    composedRequest: { tool: tool.name, arguments: validate(service, tool, args), binding, definition: definition(tool) },
-    whyNotAutomatic: ["Review the destination and the entire request before approving. This operation can change external data."],
+    approval: { service, kind: direct ? "flatcrate.tool" : "flatcrate.action", title: tool.name.replaceAll("_", " "), approverPolicy: { mode: "self" } },
+    composedRequest: { tool: tool.name, arguments: direct ? args : validate(service, tool, args), binding, definition: definition(tool) },
+    whyNotAutomatic: ["Your team requires approval for this tool. Review the destination and the entire request."],
   };
+}
+
+export function reviewedArguments(tool: Tool, request: unknown, binding: string) {
+  const action = sealedAction.parse(request);
+  if (!binding || action.binding !== binding || action.tool !== tool.name || action.definition !== definition(tool)) return null;
+  return action.arguments;
 }
 
 // Only the claimed FlatCode queue calls this, after fresh policy and discovery.
 export async function executeCrateWrite(
   userId: string, crateId: string, service: string, tool: Tool, request: unknown,
-  binding: string, client: Client, current: () => boolean,
+  binding: string, client: Client, current: () => boolean | Promise<boolean>,
 ) {
-  const action = sealedAction.parse(request);
-  if (!binding || action.binding !== binding || action.tool !== tool.name || action.definition !== definition(tool)) return false;
-  const args = sealedAction.shape.arguments.parse(validate(service, tool, action.arguments));
-  const canDispatch = () => current() && serviceModeFor(userId, crateId, service) === "write";
-  if (!canDispatch()) return false;
+  const approved = reviewedArguments(tool, request, binding);
+  if (!approved) return false;
+  const args = sealedAction.shape.arguments.parse(validate(service, tool, approved));
+  const canDispatch = async () => await current() && serviceModeFor(userId, crateId, service) === "write";
+  if (!await canDispatch()) return false;
   if (service === "figma") {
     const { figmaCredential } = await import("./crate-adapters");
     const credential = await figmaCredential(userId);
     const operation = figmaTools.find(t => t.write && t.tool.name === tool.name);
-    if (!operation || !canDispatch()) return false;
+    if (!operation || !await canDispatch()) return false;
     await operation.call(credential.token, args, credential.oauth);
   } else if (bundledWrite(service, tool.name) || hosted(service)?.write.includes(tool.name)) {
     const result = await client.request({ method: "tools/call", params: { name: tool.name, arguments: args } },
       CallToolResultSchema, { timeout: 30_000 });
-    if (result.isError || result.structuredContent?.status === PENDING_STATUS) return false;
+    if (result.isError || (!result.content.length && !result.structuredContent) || result.structuredContent?.status === PENDING_STATUS ||
+        result.content.some(block => block.type === "text" && block.text.includes(PENDING_STATUS))) return false;
   } else return false;
   return true;
 }

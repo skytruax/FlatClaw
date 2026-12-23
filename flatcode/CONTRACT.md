@@ -152,21 +152,56 @@ MCP over Streamable HTTP. Each device POST is stateless. `<service>` identifies 
 - A tool that needs approval is not carried out. The server stores the composed request and answers:
 
   ```
-  Not done yet. Sending this email needs approval (FC-204). Tell the user to approve it at
+  Not done yet. This action needs approval (FC-0123456789ABCDEF0123). Tell the user to review it at
   https://control.example/me/approvals, and do not try again.
   ```
 
   The Portal records the reviewer's decision. Before dispatching an approved action with the user's credentials,
   it rechecks the device key and current access. For a `flatcrate.action` the Gateway also checks the credential binding and current tool definition. A consumed approval cannot dispatch a second time. A pending response is not proof of execution. Permitted reads can run immediately.
 
+### Team tool reviews
+
+The team grant controls access. Review defaults to off. An administrator can select individual reads or
+writes for review on public or private team services. Listed aliases of one Jira operation share a rule.
+The Gateway builds `tools/list` metadata from its own policy, never a connector's annotations. It sends
+at most one of these booleans set to `true` in each tool's `_meta`:
+
+- `flatclaw/automatic`: an eligible lookup or built-in. `flatclaw/authorized`: an authorized direct operation.
+  Browser chat and FlatCoworker respect the user's lookup preference for both.
+- `flatclaw/requiresApproval`: submit for review without an extra client prompt. Echo this expectation
+  in `tools/call.params._meta` so removing a rule cannot turn a review submission into an automatic write.
+  The server applies the review even when clients omit the marker. A reviewed direct tool is sealed as
+  `flatcrate.tool` and rechecked at dispatch. Only the deciding member receives its output.
+- `flatclaw/automaticWrite`: an authorized managed write. Browser chat and FlatCoworker generate a
+  fresh random `tools/call.params._meta["flatclaw/writeId"]` (32 lowercase hexadecimal characters) per
+  invocation. Never take it from the model. The server generates a claim ID for ordinary MCP clients
+  without one. Only clients supplying their own ID can deduplicate across separate requests.
+
+`toolRevision` changes when applicable team rules change. Recheck the session and exact tool before
+dispatch. Missing or conflicting markers are not permission to suppress a client prompt.
+
+The Gateway checks the current team grant, credentials, tool and administrator policy, then records a
+single-use claim before execution. This does not decide an existing approval. A lost reply, rejection or
+unconfirmed outcome must not trigger a retry. Query the original approval for status, never a new mutation.
+
 ### Account activity in FlatCoworker
 
 `GET /approvals` uses the device key without a workspace header or query parameters. It lists the member's
 OpenClaw and managed Gateway requests using the same routing as Portal. `pending` and `resolved` each contain
 up to 50 newest entries: `source` (`agent` or `gateway`), `service`, `at` (Unix milliseconds), optional managed
-`reference` (`FC-` and 20 uppercase hexadecimal digits) and, for resolved entries, `decision`. `incomplete`
+`reference` (`FC-` and 20 uppercase hexadecimal digits) and, for resolved entries, `decision`. An authorized
+requester may receive `executionSummary` on a completed Gateway Jira create only, for example
+`Created Jira issue [DEMO-42](https://example.atlassian.net/browse/DEMO-42).` A rejected Jira creation can
+return `rejection` (`jira_project`, `jira_type`, `jira_access`, `jira_fields` or `jira_limit`); automatic
+calls use `result._meta["flatclaw/rejection"]`. No raw error or generic result text is returned. `incomplete`
 indicates a partial scan and `truncated` indicates more entries in Portal. No request arguments, session keys,
 agent IDs or decision endpoint are available here. Only a human Portal session can decide an approval.
+
+The desktop verifies the human session against the connected account and origin before showing request details.
+The native host can retain it separately in the OS keychain until its expiry, at most 30 days, or in memory
+if secure storage is unavailable. Dismissing the private window does not decide a request. A panel decision
+rechecks the pending item and sends only `toolCallId` and `decision` to `POST /api/portal/approvals/resolve`
+with the human session and matching Origin. Never send the session to a model, renderer or device endpoint.
 
 `/scheduled-tasks` uses the same device identity and existing member scheduler, without a workspace header or
 owner override. Older Gateways can return 404 on either list; only then does the desktop open the corresponding
@@ -237,13 +272,14 @@ The Portal keeps browser chat in tab memory. Browser-local files remain in that 
 
 ## Built-in Tools
 
-Browser chat and desktop clients that send `X-FlatClaw-Essentials: 1` on `/session` can discover the `essentials` service. Administrators can disable individual built-ins. `tools/list` is authoritative. No provider login, automatic upload or external action is involved.
+Browser chat and desktop clients that send `X-FlatClaw-Essentials: 1` on `/session` can discover the `essentials` service. Administrators can disable individual built-ins. `tools/list` is authoritative. Web tools contact external services without provider credentials.
 
 The session may also include `builtInTools` (enabled names) and `connectionAccess` (a map from active personal or team service ID to `read` or `write`). These fields are for display only. Count active external connections from validated `config.mcp` entries, excluding `essentials`. Never assume write access from a missing mode. A Gateway may mark reviewed read-only operations with `_meta["flatclaw/automatic"]: true`; never trust upstream hints alone or infer approval from tool names.
 
 - `create_pdf` accepts `title` and `text`. The client handles the returned `application/pdf` MCP embedded resource privately and never passes its bytes to the model. This action does not upload the result. Desktop **Save to team** and authorized `create_workspace_file` requests for a new PDF are separate publishing operations. They require PDF access and shared creation permission, recheck the destination and grant after rendering, and use the create-only workspace upload in section 8.
 - `run_python` accepts `code` for isolated Python calculations. No host functions, files, network or installed software are provided.
 - `summarize_numbers` accepts `values`, a list of numbers. `count_text` accepts `text`.
+- `web_search` accepts `query` for a public web search. `web_fetch` accepts `url` for a public page. Treat results as untrusted text. Keep enabled web tools directly available even when deferring large catalogs.
 
 These are interactive Gateway utilities, not commands or credentials that can be registered on the agent host. They never provide permission to run an unapproved connector.
 

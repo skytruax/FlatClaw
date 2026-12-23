@@ -10,6 +10,8 @@ const tools: Record<EssentialTool, [string, string]> = {
   run_python: ["Calculate with Python", "Run short calculations in an isolated environment without files, network access or installed software."],
   count_text: ["Count text", "Count words, characters, lines and bytes in supplied text."],
   summarize_numbers: ["Summarize numbers", "Calculate the count, sum, mean, median, minimum and maximum of a list."],
+  web_search: ["Search the web", "Find public sources and return titles, links and short excerpts. Searches go to Exa by default or to your configured search provider."],
+  web_fetch: ["Read public web pages", "Read text from a public HTTP or HTTPS page without signing in or running scripts. The Gateway follows up to three redirects."],
 };
 
 export default function EssentialsPanel({ initial }: { initial: EssentialTool[] }) {
@@ -42,6 +44,11 @@ export default function EssentialsPanel({ initial }: { initial: EssentialTool[] 
         <p className="mt-1 text-xs text-[hsl(var(--fc-fg-muted))]">
           These tools are on by default for FlatClaw Gateway members with an active agent, in personal projects and FlatCrates.
           No service sign-in is needed. Each switch takes effect on the next call for everyone.
+        </p>
+        <p className="mt-2 text-xs text-[hsl(var(--fc-fg-secondary))]">
+          <strong>Web data sharing:</strong> Searches send queries outside your organization. Reading a page sends its URL,
+          including query parameters, to the requested site. Sites and search providers can see the Gateway&apos;s IP address.
+          Keep private data and credentials out of both tools. Turn off both switches to prevent these requests.
         </p>
         <p className="mt-2 text-xs text-[hsl(var(--fc-fg-secondary))]">
           <Link className="underline" href="/admin/gateway">Set up member access</Link> and assign a default model.

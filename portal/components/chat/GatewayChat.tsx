@@ -19,7 +19,7 @@ const message = (err: unknown) => err instanceof Error ? err.message : "The requ
 function ApprovalLink({ request }: { request?: string }) {
   return <Link href={request ? `/me/approvals?request=${request}` : "/me/approvals"} prefetch={false}
     target="_blank" rel="noopener noreferrer" className="fc-btn fc-btn-sm fc-btn-secondary">
-    <ShieldCheck aria-hidden size={15} /> {request ? "Review proposed action" : "Approval queue"}
+    <ShieldCheck aria-hidden size={15} /> {request ? "View request" : "Approval queue"}
   </Link>;
 }
 
@@ -29,7 +29,7 @@ export default function GatewayChat(member: Member) {
   const [expired, setExpired] = useState(false);
   const [automaticReads, setAutomaticReads] = useState(true);
   const [setup, setSetup] = useState(false);
-  const [connected, setConnected] = useState<Pick<Gateway, "active" | "connections">>();
+  const [connected, setConnected] = useState<Pick<Gateway, "active" | "connections" | "webTools">>();
   const main = `agent:${member.agent}:main`;
   function invalidate() {
     setMemory(new Map());
@@ -56,12 +56,13 @@ export default function GatewayChat(member: Member) {
             <span className="inline-flex items-center gap-1.5 text-xs"><span className="size-2 rounded-full bg-emerald-500" />Connected</span>
           </li>)}
         </ul> : <p>No service connections for this project.</p>}
+        {!!connected.webTools.length && <p className="mt-2">Built in: {connected.webTools.map(name => name === "web_search" ? "Web search" : "Public page reading").join(", ")}. Only use public information. Search terms or URLs leave your organization.</p>}
       </section>}
       <p>Choose a model that supports tools. Your project determines which connected services it can use.</p>
       <a href="/me/flatcrates#connections" target="_blank" rel="noopener noreferrer" className="fc-btn fc-btn-primary">Connect accounts</a>
       <p>Built-in tools can create PDFs, run isolated Python calculations, summarize numbers and count text when enabled by your administrator. PDFs start in Local files. Upload one only when you want to share it.</p>
-      <label className="flex items-center gap-2"><input type="checkbox" checked={automaticReads} onChange={e => setAutomaticReads(e.target.checked)} />Auto-approve service lookups</label>
-      <p className={`text-xs ${muted}`}>Applies to new messages in this tab. Gateway-approved reads and calculations can run without asking. File access and changes still require review.</p>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={automaticReads} onChange={e => setAutomaticReads(e.target.checked)} />Auto-approve lookups and direct service requests</label>
+      <p className={`text-xs ${muted}`}>Turn this off to review lookups, calculations and direct requests in this tab. Results go to the model. File tools ask first. Team changes run with your assigned access unless the Gateway holds them for approval.</p>
       <div className="flex justify-end"><button type="button" className="fc-btn fc-btn-secondary" onClick={() => setSetup(false)}>Close</button></div>
       {member.admin && <div className="flex flex-wrap gap-3 border-t pt-3 text-sm">
         <Link target="_blank" rel="noopener noreferrer" className="underline" href="/admin/settings#built-in-tools">Manage built-ins</Link>
@@ -79,7 +80,7 @@ export default function GatewayChat(member: Member) {
 }
 
 function Workspace({ account, agent, identity, project, memory, save, changeProject, invalidate, automaticReads, onConnect }: Member & {
-  onConnect: (current?: Pick<Gateway, "active" | "connections">) => void;
+  onConnect: (current?: Pick<Gateway, "active" | "connections" | "webTools">) => void;
   automaticReads: boolean;
   project: string; memory: Map<string, Chats>; save: (key: string, chats: Chats) => void;
   changeProject: (id: string) => void; invalidate: () => void;
@@ -116,7 +117,7 @@ function Workspace({ account, agent, identity, project, memory, save, changeProj
     connect(account, agent, project, signal, expire).then(result => {
       if (signal.aborted) return;
       current = result;
-      onConnect({ active: result.active, connections: result.connections });
+      onConnect({ active: result.active, connections: result.connections, webTools: result.webTools });
       setGateway(result);
     }, err => {
       if (!signal.aborted) setError(message(err));
@@ -198,8 +199,10 @@ function Conversation({ gateway, chats, account, agent, identity, changeProject,
     setStatus("Preparing message...");
     setError("");
     try {
+      let current = thread;
       const exchange = await runTurn(gateway, model, thread, question, attachments, signal, {
         automaticReads, isDirty: name => editor.current === "" || editor.current === name,
+        reconciled: items => { current = items; },
         status: setStatus, progress: setPartial, refresh: () => setRevision(n => n + 1),
         consent: proposal => new Promise((resolve, reject) => {
           signal.throwIfAborted();
@@ -214,9 +217,9 @@ function Conversation({ gateway, chats, account, agent, identity, changeProject,
       }, tools);
       signal.throwIfAborted();
       if (exchange.approval) window.dispatchEvent(new Event("flatclaw:approvals-refresh"));
-      save({ ...chats, threads: chats.threads.map((items, index) => index === chats.selected ? [...items, exchange] : items) });
+      save({ ...chats, threads: chats.threads.map((items, index) => index === chats.selected ? [...current, exchange] : items) });
       setDraft("");
-      setAttachments([]);
+      if (!exchange.statusOnly) setAttachments([]);
     } catch (err) {
       setError(signal.aborted ? "Stopped. Any tool already submitted may still complete." : message(err));
     } finally {
@@ -266,7 +269,8 @@ function Conversation({ gateway, chats, account, agent, identity, changeProject,
           {!thread.length && !busy && <div className="mx-auto flex h-full max-w-md flex-col justify-center gap-2 text-center">
             <h2 className="fc-title text-xl">What should we work on?</h2>
             <p className={`text-sm ${muted}`}>Chat history clears when you reload or leave. Each project has its own chats and local files.</p>
-            <p className={`text-xs ${muted}`}>{tools && model.tools && automaticReads ? "Approved service lookups and calculations can run automatically. File tools ask first." : "FlatClaw asks before using file and service tools."}</p>
+            {tools && model.tools && gateway.webTools.includes("web_search") && <p className={`text-sm ${muted}`}>Ask to search the web using public terms only.</p>}
+            {tools && model.tools && <p className={`text-xs ${muted}`}>File tools ask first. {automaticReads ? "Permitted lookups and direct requests can run automatically." : "Lookups and direct requests ask first."} The Gateway holds selected changes for review.</p>}
           </div>}
           {thread.map(({ question, answer, attachments, actions, approval }, index) => <Fragment key={index}>
             <TurnMessage identity={identity} text={question} files={attachments} />

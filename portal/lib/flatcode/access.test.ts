@@ -117,6 +117,9 @@ describe("FlatClaw device gateway", () => {
     const config = panelConfig(user, [], [{ id: "mail" }, { id: "other" }], "/me/approvals").config;
     assert.deepEqual(Object.keys(config.mcp), ["mail"]);
     assert.equal(config.mcp.mail.url, "${FLATCODE}/mcp/mail");
+    const revision = (reviews: string[]) => panelConfig(user, [], [{ id: "mail", revision: 1, reviews }], "/me/approvals");
+    assert.notEqual(revision(["send"]).toolRevision, revision([]).toolRevision);
+    assert.deepEqual(revision(["send"]).config, revision([]).config);
   });
 
   it("counts valid keys separately from all devices' weekly usage in the Gateway overview", async () => {

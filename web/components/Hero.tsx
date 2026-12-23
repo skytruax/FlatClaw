@@ -35,7 +35,7 @@ export function Hero() {
                 style={{ filter: "brightness(0) invert(1)" }}
               />
               <span className="text-xs font-semibold uppercase tracking-widest text-[hsl(var(--brand-accent))]">
-                <a href={`${GITHUB_URL}/releases/tag/${SITE_VERSION}`} className="underline underline-offset-4" aria-label={`FlatClaw ${SITE_VERSION} release notes`}>{SITE_VERSION}</a> · {SITE_LICENSE}
+                <a href={`${GITHUB_URL}/releases/tag/${SITE_VERSION}`} className="underline underline-offset-4" aria-label={`FlatClaw ${SITE_VERSION} preview release notes`}>{SITE_VERSION} preview</a> · {SITE_LICENSE}
               </span>
             </div>
             <h1 className="text-3xl sm:text-4xl md:text-5xl xl:text-[3.5rem] font-bold tracking-tight leading-[1.1]">

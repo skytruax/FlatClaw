@@ -17,18 +17,29 @@ const CLEAR: &str =
     "Could not forget the connection. Check your system keychain for FlatCoworker or revoke the key.";
 const LIMIT: usize = 18 * 1024; // Includes JSON escaping of the address and key.
 
-// Serialize changes to the marker and the single per-user keyring entry.
+// The Portal sign-in and the device connection have independent lifetimes.
 static ACCESS: Mutex<()> = Mutex::new(());
 
-fn with_entry<T>(op: impl FnOnce(&Entry) -> keyring::Result<T>) -> keyring::Result<T> {
-    // Neither keyring metadata nor the choice of entry depends on any login or file content.
-    #[cfg(not(test))]
-    {
-        op(&Entry::new("org.flatclaw.flatcoworker", "connection-v1")?)
-    }
-    #[cfg(test)]
-    {
-        tests::MOCK.with(op)
+#[derive(Clone, Copy)]
+pub struct Slot(&'static str, &'static str);
+const CONNECTION: Slot = Slot(MARKER, "connection-v1");
+pub const PORTAL: Slot = Slot("portal-session-v1", "portal-session-v1");
+
+impl Slot {
+    fn with_entry<T>(self, op: impl FnOnce(&Entry) -> keyring::Result<T>) -> keyring::Result<T> {
+        // Neither keyring metadata nor the choice of entry depends on any login or file content.
+        #[cfg(not(test))]
+        {
+            op(&Entry::new("org.flatclaw.flatcoworker", self.1)?)
+        }
+        #[cfg(test)]
+        {
+            if self.1 == CONNECTION.1 {
+                tests::MOCK.with(op)
+            } else {
+                tests::PORTAL_MOCK.with(op)
+            }
+        }
     }
 }
 
@@ -59,112 +70,134 @@ fn validate(login: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn remove_marker(dir: &Path) -> Result<bool, String> {
-    match fs::remove_file(dir.join(MARKER)) {
-        Ok(()) => Ok(true),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(_) => Err(CLEAR.into()),
+impl Slot {
+    fn remove_marker(self, dir: &Path) -> Result<bool, String> {
+        match fs::remove_file(dir.join(self.0)) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(_) => Err(CLEAR.into()),
+        }
     }
-}
 
-fn delete_secret() -> Result<(), String> {
-    match with_entry(Entry::delete_credential) {
-        // The macOS backend discards the status from SecKeychainItemDelete.
-        #[cfg(target_os = "macos")]
-        Ok(()) => match with_entry(Entry::get_secret).map(Zeroizing::new) {
+    fn delete_secret(self) -> Result<(), String> {
+        match self.with_entry(Entry::delete_credential) {
+            // The macOS backend discards the status from SecKeychainItemDelete.
+            #[cfg(target_os = "macos")]
+            Ok(()) => match self.with_entry(Entry::get_secret).map(Zeroizing::new) {
+                Err(Error::NoEntry) => Ok(()),
+                _ => Err(CLEAR.into()),
+            },
+            #[cfg(not(target_os = "macos"))]
+            Ok(()) => Ok(()),
             Err(Error::NoEntry) => Ok(()),
-            _ => Err(CLEAR.into()),
-        },
-        #[cfg(not(target_os = "macos"))]
-        Ok(()) => Ok(()),
-        Err(Error::NoEntry) => Ok(()),
-        Err(_) => Err(CLEAR.into()),
+            Err(_) => Err(CLEAR.into()),
+        }
     }
-}
 
-fn forget(dir: &Path) -> Result<(), String> {
-    // Revoke opt-in first. If the marker is stuck, still try to prevent a stale restore.
-    let removed = remove_marker(dir);
-    if matches!(removed, Ok(true))
-        || (removed.is_err() && fs::symlink_metadata(dir.join(MARKER)).is_ok_and(|m| m.is_file()))
-    {
-        delete_secret()?;
+    fn forget(self, dir: &Path) -> Result<(), String> {
+        // Revoke opt-in first. If the marker is stuck, still try to prevent a stale restore.
+        let removed = self.remove_marker(dir);
+        if matches!(removed, Ok(true))
+            || (removed.is_err()
+                && fs::symlink_metadata(dir.join(self.0)).is_ok_and(|m| m.is_file()))
+        {
+            self.delete_secret()?;
+        }
+        removed.map(|_| ())
     }
-    removed.map(|_| ())
+
+    pub fn load(self, dir: &Path) -> Result<Option<Value>, String> {
+        let _guard = ACCESS.lock().map_err(|_| LOAD)?;
+        let path = dir.join(self.0);
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(LOAD.into()),
+            Ok(meta) if !meta.is_file() || meta.len() != 36 => return Err(INVALID.into()),
+            Ok(_) => {}
+        }
+        let mut marker = String::new();
+        File::open(path)
+            .map_err(|_| LOAD)?
+            .take(37)
+            .read_to_string(&mut marker)
+            .map_err(|_| INVALID)?;
+        let id = Uuid::try_parse(&marker).map_err(|_| INVALID)?;
+        if id.get_version_num() != 4
+            || id.get_variant() != Variant::RFC4122
+            || id.to_string() != marker
+        {
+            return Err(INVALID.into());
+        }
+
+        let secret = match self.with_entry(Entry::get_secret) {
+            Ok(bytes) => Zeroizing::new(bytes),
+            Err(Error::NoEntry) => {
+                self.remove_marker(dir)?;
+                return Ok(None);
+            }
+            Err(_) => return Err(LOAD.into()),
+        };
+        if secret.len() > LIMIT {
+            return Err(INVALID.into());
+        }
+        let (saved_id, login): (&str, Value) =
+            serde_json::from_slice(&secret).map_err(|_| INVALID)?;
+        if saved_id != marker {
+            return Err(INVALID.into());
+        }
+        Ok(Some(login))
+    }
+
+    pub fn save(self, dir: &Path, login: &Value) -> Result<(), String> {
+        let _guard = ACCESS.lock().map_err(|_| SAVE)?;
+        let id = Uuid::new_v4().to_string();
+        let mut secret = Zeroizing::new(Vec::with_capacity(LIMIT));
+        serde_json::to_writer(&mut *secret, &(&id, login)).map_err(|_| SAVE)?;
+        // Credential Manager limits the entire blob, including the escaped JSON and ID.
+        #[cfg(windows)]
+        if secret.len() > 2560 {
+            return Err("This connection is too large for Windows Credential Manager. Your previous saved connection is unchanged.".into());
+        }
+        self.forget(dir)?;
+
+        // Stage only a fresh generation ID. Publish it last, never a partial opt-in.
+        fs::create_dir_all(dir).map_err(|_| SAVE)?;
+        let mut marker = NamedTempFile::new_in(dir).map_err(|_| SAVE)?;
+        marker.write_all(id.as_bytes()).map_err(|_| SAVE)?;
+        marker.as_file().sync_all().map_err(|_| SAVE)?;
+        self.with_entry(|entry| entry.set_secret(&secret))
+            .map_err(|_| SAVE)?;
+        if marker.persist_noclobber(dir.join(self.0)).is_err() {
+            self.delete_secret()?;
+            return Err(SAVE.into());
+        }
+        Ok(())
+    }
+
+    pub fn clear(self, dir: &Path) -> Result<(), String> {
+        let _guard = ACCESS.lock().map_err(|_| CLEAR)?;
+        self.forget(dir)
+    }
 }
 
 pub fn load(dir: &Path) -> Result<Option<Value>, String> {
-    let _guard = ACCESS.lock().map_err(|_| LOAD)?;
-    let path = dir.join(MARKER);
-    match fs::symlink_metadata(&path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(LOAD.into()),
-        Ok(meta) if !meta.is_file() || meta.len() != 36 => return Err(INVALID.into()),
-        Ok(_) => {}
+    let login = CONNECTION.load(dir)?;
+    if let Some(value) = &login {
+        validate(value)?;
     }
-    let mut marker = String::new();
-    File::open(path)
-        .map_err(|_| LOAD)?
-        .take(37)
-        .read_to_string(&mut marker)
-        .map_err(|_| INVALID)?;
-    let id = Uuid::try_parse(&marker).map_err(|_| INVALID)?;
-    if id.get_version_num() != 4 || id.get_variant() != Variant::RFC4122 || id.to_string() != marker
-    {
-        return Err(INVALID.into());
-    }
-
-    let secret = match with_entry(Entry::get_secret) {
-        Ok(bytes) => Zeroizing::new(bytes),
-        Err(Error::NoEntry) => {
-            remove_marker(dir)?;
-            return Ok(None);
-        }
-        Err(_) => return Err(LOAD.into()),
-    };
-    if secret.len() > LIMIT {
-        return Err(INVALID.into());
-    }
-    let (saved_id, login): (&str, Value) = serde_json::from_slice(&secret).map_err(|_| INVALID)?;
-    if saved_id != marker {
-        return Err(INVALID.into());
-    }
-    validate(&login)?;
-    Ok(Some(login))
+    Ok(login)
 }
 
 pub fn save(dir: &Path, login: &Value) -> Result<(), String> {
-    let _guard = ACCESS.lock().map_err(|_| SAVE)?;
     if let Err(error) = validate(login) {
-        forget(dir)?;
+        clear(dir)?;
         return Err(error);
     }
-    let id = Uuid::new_v4().to_string();
-    let mut secret = Zeroizing::new(Vec::with_capacity(LIMIT));
-    serde_json::to_writer(&mut *secret, &(&id, login)).map_err(|_| SAVE)?;
-    // Credential Manager limits the entire blob, including the escaped JSON and ID.
-    #[cfg(windows)]
-    if secret.len() > 2560 {
-        return Err("This connection is too large for Windows Credential Manager. Your previous saved connection is unchanged.".into());
-    }
-    forget(dir)?;
-
-    // Stage only a fresh generation ID. Publish it last, never a partial opt-in.
-    fs::create_dir_all(dir).map_err(|_| SAVE)?;
-    let mut marker = NamedTempFile::new_in(dir).map_err(|_| SAVE)?;
-    marker.write_all(id.as_bytes()).map_err(|_| SAVE)?;
-    marker.as_file().sync_all().map_err(|_| SAVE)?;
-    with_entry(|entry| entry.set_secret(&secret)).map_err(|_| SAVE)?;
-    if marker.persist_noclobber(dir.join(MARKER)).is_err() {
-        delete_secret()?;
-        return Err(SAVE.into());
-    }
-    Ok(())
+    CONNECTION.save(dir, login)
 }
 
 pub fn clear(dir: &Path) -> Result<(), String> {
-    let _guard = ACCESS.lock().map_err(|_| CLEAR)?;
-    forget(dir)
+    CONNECTION.clear(dir)
 }
 
 #[cfg(test)]
@@ -177,6 +210,7 @@ mod tests {
     // Never install a process-wide builder or construct a platform credential in tests.
     thread_local! {
         pub(super) static MOCK: Entry = Entry::new_with_credential(Box::<MockCredential>::default());
+        pub(super) static PORTAL_MOCK: Entry = Entry::new_with_credential(Box::<MockCredential>::default());
     }
 
     fn fail_next_operation() {
@@ -244,6 +278,23 @@ mod tests {
         clear(dir).unwrap();
         assert!(matches!(MOCK.with(Entry::get_secret), Err(Error::NoEntry)));
         clear(dir).unwrap();
+    }
+
+    #[test]
+    fn independent_portal_and_device_secrets_survive_reopening_but_not_sign_out() {
+        let dir = tempdir().unwrap();
+        let path = dir.path();
+        let portal = json!({"token":"fixture.session", "expires":42});
+        save(path, &login()).unwrap();
+        PORTAL.save(path, &portal).unwrap();
+        let marker = fs::read_to_string(path.join(PORTAL.0)).unwrap();
+        assert!(Uuid::try_parse(&marker).is_ok());
+        assert_eq!(PORTAL.load(path).unwrap(), Some(portal));
+        assert_eq!(load(path).unwrap(), Some(login()));
+        PORTAL.clear(path).unwrap();
+        assert!(PORTAL.load(path).unwrap().is_none());
+        assert_eq!(load(path).unwrap(), Some(login()));
+        clear(path).unwrap();
     }
 
     #[test]

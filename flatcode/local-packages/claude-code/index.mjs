@@ -1,4 +1,5 @@
 import { id, models } from "./turn.mjs";
+import { discovery } from "./tools.mjs";
 
 export default {
   id,
@@ -9,6 +10,7 @@ export default {
     return {
       // The CLI owns sign-in. Do not offer an API key form for this provider in Settings.
       auth: { provider: id, methods: [] },
+      tool: discovery,
       async config(config) {
         if (config.disabled_providers?.includes(id) || (config.enabled_providers && !config.enabled_providers.includes(id))) return;
         config.provider ??= {};

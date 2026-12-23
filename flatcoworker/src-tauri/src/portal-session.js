@@ -3,6 +3,22 @@
 (() => {
   const expected = '__ACCOUNT__';
   if (window !== window.top || location.protocol === 'about:') return;
+  const dismiss = () => location.replace('/desktop/approvals/close');
+  window.addEventListener('keydown', event => {
+    if (event.key === 'Escape' || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'w')) {
+      event.preventDefault();
+      dismiss();
+    }
+  }, true);
+  function addClose() {
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = 'Close';
+    close.onclick = dismiss;
+    close.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:2147483647;background:Canvas;color:CanvasText;padding:7px 14px;border:1px solid GrayText;border-radius:8px;cursor:pointer';
+    document.body.append(close);
+  }
+  document.addEventListener('DOMContentLoaded', addClose, {once:true});
   const pages = ['/me/approvals', '/me/scheduled', '/desktop/approvals'];
   function lock() {
     const page = document.documentElement;
@@ -61,9 +77,9 @@
       const message = document.createElement('p');
       message.textContent = `${problem} In FlatCoworker, choose Commands > End Portal sign-in and try again.`;
       document.body.replaceChildren(message);
-    } else {
-      page.inert = false;
+      addClose();
     }
+    page.inert = false;
     page.style.visibility = '';
   }
   document.addEventListener('DOMContentLoaded', verify, {once:true});

@@ -50,7 +50,14 @@ test("bundled library, upgrade and grants", async t => {
   await t.test("Browse lists each public Gateway tool once at its minimum grant", () => {
     db.update(serviceSettings).set({ enabled: true, hidden: false }).where(inArray(serviceSettings.service, ["airtable", "asana"])).run();
     const all = addonLibrary("member");
-    assert.equal(all.length, 69);
+    assert.equal(all.length, 121);
+    assert.equal(all.filter(s => s.actions.length).length, 96);
+    for (const id of ["microsoft365", "entra", "teams"]) {
+      const item = all.find(s => s.id === id)!;
+      assert.ok(item.actions.length > item.reads.length, id);
+      if (id === "microsoft365") assert.ok(item.actions.length + item.reads.length > 100);
+    }
+    assert.ok(all.filter(s => s.auth === "No sign-in").every(s => !s.actions.length));
     assert.deepEqual(all.map(s => s.id).sort(), [...publicAddons.keys()].sort());
     for (const item of all) {
       const svc = getManagedMcpService(item.id)!;
@@ -63,6 +70,13 @@ test("bundled library, upgrade and grants", async t => {
       ["google", "gmail_search", "gmail_send"], ["jira", "get_issue", "confluence_create_page"],
       ["slack", "slack_search_public", "slack_send_message"], ["fireflies", "fireflies_get_summary", "fireflies_create_soundbite"],
       ["figma", "get_comments", "post_comment"],
+      ["microsoft365", "get_cell_range", "write_cell_range"], ["microsoft365", "list_messages", "send_mail"],
+      ["entra", "list_users", "update_group_details"], ["teams", "list_joined_teams", "send_channel_message"],
+      ["azure_devops", "list_projects", "create_work_item"], ["powerbi", "list_reports", "refresh_dataset"],
+      ["statuspage", "list_pages", "draft_postmortem"],
+      ["discord", "list_servers", "send_message"], ["spotify", "search", "play"],
+      ["pipedrive", "get-deals", "create-deal"], ["ynab", "ynab_list_plans", "ynab_set_month_budget"],
+      ["deepl", "translate-text", "create-glossary"], ["x_twitter", "get_profile", "create_post"],
     ]) {
       const item = all.find(s => s.id === id)!;
       assert.ok(item.reads.includes(read) && item.actions.includes(action), id);
@@ -101,6 +115,53 @@ test("bundled library, upgrade and grants", async t => {
     assert.deepEqual(addonLibrary("other").find(s => s.id === "slack")?.grants, []);
   });
   const actor = { actorId: "member", isAdmin: false };
+  await t.test("GraphQL user probes require a verified user, not just HTTP 200", async t => {
+    for (const [service, data] of Object.entries({ buildkite: { viewer: { user: { id: "123" } } }, hashnode: { me: { id: "123" } } })) {
+      assert.equal(await send("personal", service), 200);
+      const svc = getManagedMcpService(service)!;
+      const save = () => svc.setCredential!("member", { token: "fixture-token" });
+      const replies = [{ errors: [{ message: "provider details" }] }, { data: { viewer: null, me: null } }, { data }];
+      const probe = t.mock.method(globalThis, "fetch", async () => Response.json(replies.shift()));
+      await assert.rejects(save, /Invalid credential/);
+      await assert.rejects(save, /Invalid credential/);
+      assert.equal((await svc.readStatus("member")).connected, false);
+      await save();
+      assert.equal((await svc.readStatus("member")).connected, true);
+      probe.mock.restore();
+      assert.equal(await send("personal", service, false), 200);
+    }
+  });
+  await t.test("the credential probe uses the same fixed headers as the adapter and never exposes them", async t => {
+    for (const [service, token, authorization] of [
+      ["discord", "bot:mock-token", "Bot mock-token"],
+      ["trello", "fixture-key:mock-token", 'OAuth oauth_consumer_key="fixture-key", oauth_token="mock-token"'],
+      ["toggl", "mock-token", `Basic ${Buffer.from("mock-token:api_token").toString("base64")}`],
+      ["close", "mock-token", `Basic ${Buffer.from("mock-token:").toString("base64")}`],
+      ["harvest", "123456:mock-token", "Bearer mock-token"],
+      ["copper", "operator@example.invalid:mock-token", null],
+    ] as const) {
+      const svc = getManagedMcpService(service)!;
+      assert.equal(await send("personal", service), 200);
+      const probe = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+        assert.equal(url, svc.bundle?.probe?.url);
+        assert.equal(init.redirect, "error");
+        assert.doesNotMatch(url, /fixture-key|mock-token/);
+        assert.equal(new Headers(init.headers).get("Authorization"), authorization);
+        if (service === "harvest") assert.equal(new Headers(init.headers).get("Harvest-Account-ID"), "123456");
+        if (service === "copper") {
+          assert.equal(new Headers(init.headers).get("X-PW-UserEmail"), "operator@example.invalid");
+          assert.equal(new Headers(init.headers).get("X-PW-AccessToken"), "mock-token");
+        }
+        return Response.json({});
+      });
+      await svc.setCredential!("member", { token });
+      assert.equal(probe.mock.callCount(), 1);
+      assert.equal(serviceModeFor("member", "personal", service), "read");
+      assert.doesNotMatch(JSON.stringify([await svc.readStatus("member"), addonLibrary("member"), db.select().from(schema.auditLog).all()]), /fixture-key|mock-token/);
+      probe.mock.restore();
+      assert.equal(await send("personal", service, false), 200);
+    }
+  });
   await t.test("new services stay opt-in and Xero requires a single organization", async t => {
     const xero = getManagedMcpService("xero")!;
     const time = getManagedMcpService("time")!;

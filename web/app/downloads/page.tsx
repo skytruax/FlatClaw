@@ -7,7 +7,7 @@ import { extension, fileSize, nativeDesktop, pycharm } from "@/lib/downloads";
 import { GITHUB_URL, SITE_RELEASE_DATE, SITE_VERSION } from "@/lib/site";
 
 const title = "FlatCode downloads and FlatCoworker source";
-const description = `Download FlatCode ${extension.version} for VS Code and verify its SHA-256 checksum. Build FlatCoworker ${nativeDesktop.version} from source for Windows, macOS or Linux.`;
+const description = `Get FlatCode ${extension.version} for Linux x64 or a previous VSIX for other systems. Build FlatCoworker ${nativeDesktop.version} from source for Windows, macOS or Linux.`;
 
 export const metadata: Metadata = {
   title,
@@ -25,7 +25,7 @@ export default function DownloadsPage() {
     <div className="mx-auto max-w-6xl px-5 py-8 md:py-10">
       <p className="text-xs font-semibold uppercase tracking-widest text-sky-800">FlatClaw preview {SITE_VERSION} · {SITE_RELEASE_DATE}</p>
       <h1 className="mt-3 text-4xl font-bold tracking-tight md:text-5xl">Downloads and source</h1>
-      <p className="mt-3 max-w-3xl leading-relaxed text-slate-600">Download FlatCode {extension.version} for Linux x64 or choose a verified package for another system. The source ZIP includes FlatCoworker {nativeDesktop.version} and <Link className={textLink} href="/gateway/#services">69 public Marketplace integrations</Link>. Desktop installers are not included.</p>
+      <p className="mt-3 max-w-3xl leading-relaxed text-slate-600">Download FlatCode {extension.version} for Linux x64 or choose a package for another system. The source ZIP includes FlatCoworker {nativeDesktop.version}, Portal {SITE_VERSION} and <Link className={textLink} href="/gateway/#services">121 public Marketplace connectors</Link>. Desktop installers are not included.</p>
       <nav aria-label="Downloads" className="mt-5 flex flex-wrap gap-x-6 gap-y-3 text-sm">
         <a className={textLink} href="#flatcode">VS Code packages</a>
         <a className={textLink} href="#flatcoworker">FlatClaw source ZIP</a>
@@ -72,7 +72,8 @@ export default function DownloadsPage() {
             <Link className={textLink} href="/gateway/#browser">Browser chat</Link>
             <Link className={textLink} href="/gateway/#setup">Device sign-in</Link>
             <Link className={textLink} href="/gateway/#flatcrates">Member permissions</Link>
-            <a className={textLink} href={`${GITHUB_URL}/blob/${SITE_VERSION}/portal/README.md#flatclaw-gateway`}>Administrator guide</a>
+            <Link className={textLink} href="/gateway/#reviews">Team tool reviews</Link>
+            <a className={textLink} href={`${GITHUB_URL}/blob/${SITE_VERSION}/portal/README.md#administrator-setup`}>Administrator guide</a>
           </div>
         </section>
       </div>

@@ -1,4 +1,6 @@
+import { z } from "zod";
 import { admin, json } from "@/lib/flatcode/admin";
+import { readJson } from "@/lib/flatcode/completion";
 import "@/lib/openclaw/services"; // registers plugins
 import {
   getManagedMcpService,
@@ -13,20 +15,9 @@ import { randomUUID } from "node:crypto";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-/**
- * Tenant-level service controls. Admin-only.
- *
- *   GET   /api/portal/services/<service>
- *     → { ok, service, enabled }
- *   PATCH /api/portal/services/<service>
- *     body: { enabled: boolean }
- *     → { ok, enabled, sync: { provisioned: [...userIds], deprovisioned: [...] } }
- *
- * The PATCH atomically writes the tenant flag AND syncs every user — if
- * we just enabled the service, every user with creds in the vault gets
- * their per-user MCP provisioned. If we disabled, every per-user MCP for
- * this service comes down. RBAC deny-lists recompute as a side effect.
- */
+// Tenant-level service controls. Only `enabled` triggers provisioning.
+const change = z.strictObject({ enabled: z.boolean().optional(), hidden: z.boolean().optional() })
+  .refine(body => body.enabled !== undefined || body.hidden !== undefined);
 
 export async function GET(
   req: Request,
@@ -58,13 +49,18 @@ export async function PATCH(
   if (!svc)
     return json({ error: "Unknown service." }, 404);
 
-  const body = (await req.json().catch(() => ({}))) as {
-    enabled?: boolean;
-    hidden?: boolean;
-  };
-  if (!body || (typeof body.enabled !== "boolean" && typeof body.hidden !== "boolean")) {
-    return json({ error: "Specify whether to enable or hide the service." }, 400);
+  if (req.headers.has("sec-fetch-site") && req.headers.get("sec-fetch-site") !== "same-origin") {
+    return json({ error: "Use the Portal to make this change." }, 403);
   }
+  let input: unknown;
+  try {
+    input = await readJson(req, 4096);
+  } catch (error) {
+    return json({ error: "Send the service setting as JSON." }, error instanceof RangeError ? 413 : 400);
+  }
+  const parsed = change.safeParse(input);
+  if (!parsed.success) return json({ error: "Specify whether to enable or hide the service." }, 400);
+  const body = parsed.data;
 
   // `hidden` is a UI-only visibility toggle (admin Settings page) — no
   // provisioning. `enabled` is the tenant on/off that provisions/deprovisions.

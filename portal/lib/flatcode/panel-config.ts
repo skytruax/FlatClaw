@@ -5,11 +5,11 @@ import type { EssentialTool } from "./essentials-settings";
 import { modelSource } from "./model-groups";
 import { levelsFor, reasoningFor } from "./reasoning";
 
-export function panelConfig(user: GatewayUser, models: (Model & { synthetic?: boolean })[], connections: { id: string; revision?: number }[],
+export function panelConfig(user: GatewayUser, models: (Model & { synthetic?: boolean })[], connections: { id: string; revision?: number; reviews?: string[] }[],
   approvalsUrl: string, essentials: EssentialTool[] = []) {
   const model = `flatclaw/${user.access.defaultModelId}`;
   // This id is reserved. An installed service must never supply a built-in or its approval hints.
-  const managed: { id: string; revision?: number | EssentialTool[] }[] = connections.filter(({ id }) =>
+  const managed: { id: string; revision?: number | EssentialTool[]; reviews?: string[] }[] = connections.filter(({ id }) =>
     id !== "essentials" && user.access.services.includes(id));
   if (user.agentId && user.access.enabled && essentials.length) managed.unshift({ id: "essentials", revision: essentials });
   const visible = models.filter(m => user.access.modelIds.includes(m.id));
@@ -18,7 +18,7 @@ export function panelConfig(user: GatewayUser, models: (Model & { synthetic?: bo
     user: { name: user.name, id: createHash("sha256").update(JSON.stringify([new URL(approvalsUrl, "https://localhost").origin, user.userId])).digest("hex") },
     workspaceId: user.crateId ?? "personal", notice: null,
     workspaceRevision: user.crateRevision,
-    toolRevision: managed.length ? createHash("sha256").update(JSON.stringify(managed.map(s => [s.id, s.revision]))).digest("hex") : undefined,
+    toolRevision: managed.length ? createHash("sha256").update(JSON.stringify(managed.map(s => [s.id, s.revision, s.reviews]))).digest("hex") : undefined,
     modelSources: Object.fromEntries(visible.map(m => [m.id, modelSource(m)])),
     reasoning: Object.fromEntries(visible.flatMap(m => {
       const options = reasoningFor(levelsFor(m.upstream, !!m.synthetic), user.access.reasoning?.[m.id]);

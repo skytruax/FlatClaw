@@ -1,16 +1,18 @@
-"""One-shot X11 driver. Only run in the project's private PID, network and /tmp namespaces."""
+"""Turn-scoped X11 driver. One approved JSON line per step inside bubblewrap."""
 
 import base64
 import ctypes as C
 import json
 import os
 import signal
+import socket
 import struct
 import subprocess
 import sys
 import time
 import zlib
 from contextlib import contextmanager
+from pathlib import Path
 
 
 WIDTH, HEIGHT = 1024, 768
@@ -20,26 +22,37 @@ class Failure(Exception):
     pass
 
 
-def request():
+def request(line, *, first):
     try:
-        data = json.loads(sys.argv[1]) if len(sys.argv) == 2 else None
+        data = json.loads(line)
     except (ValueError, RecursionError):
         raise Failure("Invalid request JSON.") from None
-    if not isinstance(data, dict) or data.keys() - {"command", "actions"}:
+    if not isinstance(data, dict) or data.keys() - {"command", "actions", "capture"}:
         raise Failure("Expected a command and optional actions.")
-    command, actions = data.get("command"), data.get("actions", [])
-    if (not isinstance(command, str) or not command.strip() or "\0" in command
-            or len(command.encode()) > 8192):
+    command, actions, capture = data.get("command"), data.get("actions", []), data.get("capture", True)
+    if type(capture) is not bool or (not first and ("command" in data or "actions" not in data)):
+        raise Failure("Expected actions on the current display.")
+    if first and (not isinstance(command, str) or not command.strip() or "\0" in command
+                  or len(command.encode()) > 8192):
         raise Failure("Expected a nonempty command of at most 8192 bytes.")
     if not isinstance(actions, list) or len(actions) > 16:
         raise Failure("Expected at most 16 actions.")
     typed = waited = 0
     for action in actions:
         kind = action.get("type") if isinstance(action, dict) else None
-        if kind == "click" and action.keys() == {"type", "x", "y"}:
+        if kind in ("click", "scroll"):
+            fields = {"type", "x", "y"}
+            if kind == "scroll":
+                fields.update(("direction", "amount"))
+                amount = action.get("amount")
+                if (action.get("direction") not in ("up", "down", "left", "right")
+                        or type(amount) is not int or not 1 <= amount <= 20):
+                    raise Failure("Use a scroll direction and 1-20 wheel steps.")
+            if action.keys() != fields:
+                raise Failure("Expected virtual pointer coordinates.")
             x, y = action["x"], action["y"]
             if type(x) is not int or type(y) is not int or not (0 <= x < WIDTH and 0 <= y < HEIGHT):
-                raise Failure("Click coordinates must be integers inside the virtual screen.")
+                raise Failure("Coordinates must be integers inside the virtual screen.")
         elif kind == "type" and action.keys() == {"type", "text"}:
             text = action["text"]
             if not isinstance(text, str) or not text or not text.isascii() or not text.isprintable():
@@ -58,8 +71,8 @@ def request():
                 raise Failure("Wait 0-5000 integer milliseconds, at most 10000 total.")
             waited += ms
         else:
-            raise Failure("Invalid action. Use click(x,y), type(text), key(key) or wait(ms).")
-    return command, actions
+            raise Failure("Invalid action. Use click, scroll, type, key or wait.")
+    return command, actions, capture
 
 
 Int, UInt, Long, XID, Ptr = C.c_int, C.c_uint, C.c_long, C.c_ulong, C.c_void_p
@@ -163,6 +176,8 @@ def chord(x, display, key):
         held.append(modifier)
     if held and len(key) == 1:
         key = key.lower()
+    key = {"ArrowLeft": "Left", "ArrowRight": "Right", "ArrowDown": "Down", "ArrowUp": "Up",
+           "Enter": "Return", "Space": "space", "Backspace": "BackSpace"}.get(key, key)
     symbol = ord(key) if len(key) == 1 else x.XStringToKeysym(key.encode())
     code = x.XKeysymToKeycode(display, symbol) if symbol else 0
     if not code:
@@ -228,25 +243,31 @@ def perform(x, test, display, root, action):
     if action["type"] == "wait":
         time.sleep(action["ms"] / 1000)
         return
-    if action["type"] == "click":
+    if action["type"] in ("click", "scroll"):
         px, py = action["x"], action["y"]
-        with windows(x, display, root) as visible:
-            for window, a in visible:
-                if a.x <= px < a.x + a.width and a.y <= py < a.y + a.height:
-                    if not a.override_redirect:
-                        x.XSetInputFocus(display, window, 1, 0)
-                    break
-        if (not test.XTestFakeMotionEvent(display, 0, px, py, 0)
-                or not test.XTestFakeButtonEvent(display, 1, True, 0)
-                or not test.XTestFakeButtonEvent(display, 1, False, 0)):
-            raise Failure("Virtual click failed.")
+        if action["type"] == "click":
+            button = 1
+            with windows(x, display, root) as visible:
+                for window, a in visible:
+                    if a.x <= px < a.x + a.width and a.y <= py < a.y + a.height:
+                        if not a.override_redirect:
+                            x.XSetInputFocus(display, window, 1, 0)
+                        break
+        else:
+            button = {"up": 4, "down": 5, "left": 6, "right": 7}[action["direction"]]
+        if not test.XTestFakeMotionEvent(display, 0, px, py, 0):
+            raise Failure("Virtual pointer motion failed.")
+        for _ in range(action.get("amount", 1)):
+            if (not test.XTestFakeButtonEvent(display, button, True, 0)
+                    or not test.XTestFakeButtonEvent(display, button, False, 0)):
+                raise Failure("Virtual pointer input failed.")
     else:
         for codes in action["keys"]:
             for pressed, sequence in ((True, codes), (False, reversed(codes))):
                 for code in sequence:
                     if not test.XTestFakeKeyEvent(display, code, pressed, 0):
                         raise Failure("Virtual keyboard input failed.")
-                if pressed:
+                if pressed and action["type"] == "key":
                     # Hold the keys for a few frames, so that a program which
                     # polls the keyboard sees them down.
                     x.XSync(display, False)
@@ -255,16 +276,53 @@ def perform(x, test, display, root, action):
     time.sleep(0.04)
 
 
-def drive(x, test, display, command, actions, env):
-    root = x.XDefaultRootWindow(display)
-    if not test.XTestQueryExtension(display, *(C.byref(Int()) for _ in range(4))):
-        raise Failure("XTEST input is unavailable.")
-    # Resolve every key before starting the command, never after partial input.
+def resolve_keys(x, display, actions):
+    # Resolve every key before starting or resuming the app.
     for action in actions:
         if action["type"] == "type":
             action["keys"] = [chord(x, display, c) for c in action["text"]]
         elif action["type"] == "key":
             action["keys"] = [chord(x, display, action["key"])]
+
+
+def app_state(first_pid, *, pause):
+    # In this fresh PID namespace all processes from the command onward are
+    # untrusted, including detached children. Do not let them run while waiting
+    # for another approval. Re-scan until every remaining child has stopped.
+    for _ in range(20):
+        pending = False
+        for name in os.listdir("/proc"):
+            if not name.isdecimal() or int(name) < first_pid:
+                continue
+            try:
+                if pause:
+                    state = Path(f"/proc/{name}/stat").read_bytes().rsplit(b") ", 1)[1][:1]
+                    if state in (b"T", b"t", b"Z", b"X"):
+                        continue
+                    pending = True
+                os.kill(int(name), signal.SIGSTOP if pause else signal.SIGCONT)
+            except (FileNotFoundError, ProcessLookupError):
+                continue  # Exited during inspection.
+        if not pending:
+            return
+        time.sleep(0.005)
+    raise Failure("Could not pause the private app.")
+
+
+def next_line():
+    signal.alarm(180)  # Idle expiry, even if the controlling webview disappears.
+    line = sys.stdin.buffer.readline(20 * 1024 + 1)
+    signal.alarm(20)
+    if line and (len(line) > 20 * 1024 or not line.endswith(b"\n")):
+        raise Failure("Incomplete or oversized request.")
+    return line
+
+
+def drive(x, test, display, command, actions, capture, env):
+    root = x.XDefaultRootWindow(display)
+    if not test.XTestQueryExtension(display, *(C.byref(Int()) for _ in range(4))):
+        raise Failure("XTEST input is unavailable.")
+    resolve_keys(x, display, actions)
 
     # As in sandbox.py, keep the command out of the process argument list.
     with os.fdopen(os.memfd_create("command"), "w+b") as script:
@@ -273,6 +331,8 @@ def drive(x, test, display, command, actions, env):
         with process(["/usr/bin/bash", "--noprofile", "--norc", "-s"], env, stdin=script) as app:
             deadline = time.monotonic() + 5
             while True:
+                if app.poll() == 127:
+                    raise Failure("Command not found in the offline desktop. For project pages use the chrome tool.")
                 if app.poll() not in (None, 0):
                     raise Failure("The GUI command failed.")
                 with windows(x, display, root) as visible:
@@ -284,25 +344,36 @@ def drive(x, test, display, command, actions, env):
                     raise Failure("No visible GUI window appeared within five seconds.")
                 time.sleep(0.05)
             time.sleep(0.15)
-            for action in actions:
-                perform(x, test, display, root, action)
-            time.sleep(0.15)
-            if app.poll() not in (None, 0):
-                raise Failure("The GUI command failed.")
-            with windows(x, display, root) as visible:
-                lines = [f"{a.width}x{a.height} at ({a.x},{a.y}): {title(x, display, w)}"
-                         for w, a in visible[:16]]
-            image, step = screenshot(x, display, root)
-            summary = f"Private {WIDTH}x{HEIGHT} display. Completed {len(actions)} actions."
-            if step == 2:
-                summary += " Half-size screenshot: double image coordinates for clicks."
-            return summary + "\n" + ("\n".join(lines) or "No visible windows remain."), image
+            while True:
+                for action in actions:
+                    perform(x, test, display, root, action)
+                time.sleep(0.15)
+                if app.poll() not in (None, 0):
+                    raise Failure("The GUI command failed.")
+                app_state(app.pid, pause=True)
+                with windows(x, display, root) as visible:
+                    lines = [f"{a.width}x{a.height} at ({a.x},{a.y}): {title(x, display, w)}"
+                             for w, a in visible[:16]]
+                image, step = screenshot(x, display, root) if capture else ("", 1)
+                summary = f"Private {WIDTH}x{HEIGHT} display. Completed {len(actions)} actions."
+                if step == 2:
+                    summary += " Half-size screenshot: double image coordinates for clicks."
+                text = summary + "\n" + ("\n".join(lines) or "No visible windows remain.")
+                print(json.dumps({"text": text, "image": image}), flush=True)
+                line = next_line()
+                if not line:
+                    return
+                _, actions, capture = request(line, first=False)
+                try:
+                    check_project()  # Provided by the trusted bootstrap, as at startup.
+                except (OSError, ValueError):
+                    raise Failure("Unsafe project tree. Use a separate working copy.") from None
+                resolve_keys(x, display, actions)
+                app_state(app.pid, pause=False)
 
 
 def run():
-    command, actions = request()
-    if os.getcwd() != "/project":
-        raise Failure("A private project sandbox is required.")
+    command, actions, capture = request(next_line(), first=True)
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp/home", "LANG": "C.UTF-8",
            "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
     os.mkdir("/tmp/.X11-unix", 0o700)
@@ -319,12 +390,32 @@ def run():
         if not display:
             raise Failure("Could not open the private Xvfb display.")
         try:
-            return drive(x, test, display, command, actions, env)
+            env["PATH"] += ":/project/node_modules/.bin"
+            drive(x, test, display, command, actions, capture, env)
         finally:
             x.XCloseDisplay(display)
 
 
 def main():
+    # A private display number alone would not isolate X11's abstract sockets.
+    # Require our PID, network, proc and temporary directory namespaces first.
+    isolation = "A private project sandbox is required."
+    if (os.getpid() != 2 or os.getppid() != 1 or not sys.flags.isolated
+            or os.readlink("/proc/1/exe") != "/usr/bin/bwrap" or os.getcwd() != "/project"):
+        raise Failure(isolation)
+    flags = Path("/proc/1/cmdline").read_bytes().split(b"\0--\0", 1)[0].split(b"\0")
+    required = {b"--unshare-all", b"--unshare-user", b"--disable-userns", b"--new-session",
+                b"--die-with-parent", b"--clearenv"}
+    mounts = {line.split()[4]: line.split(b" - ", 1)[1].split()[0]
+              for line in Path("/proc/self/mountinfo").read_bytes().splitlines()}
+    if (not required.issubset(flags) or b"--share-net" in flags
+            or any(name != "lo" for _, name in socket.if_nameindex())
+            or mounts.get(b"/tmp") != b"tmpfs" or mounts.get(b"/proc") != b"proc"
+            or os.path.lexists("/home") or os.path.lexists("/run/user")):
+        raise Failure(isolation)
+    # Prevent a same-UID app from reopening the controller's protocol pipes via /proc.
+    if C.CDLL(None).prctl(4, 0, 0, 0, 0) != 0:  # PR_SET_DUMPABLE
+        raise Failure(isolation)
     # Xlib can exit the process on I/O errors, or block in C if an app grabs
     # the server. Supervise it so both cases still produce a bounded JSON error.
     pid = os.fork()
@@ -336,10 +427,8 @@ def main():
             raise Failure("The private display timed out.")
         raise Failure("The private display stopped unexpectedly.")
     os.dup2(os.open(os.devnull, os.O_WRONLY), 2)
-    signal.alarm(20)
-    text, image = run()
+    run()
     signal.alarm(0)
-    print(json.dumps({"text": text, "image": image}))
     return 0
 
 

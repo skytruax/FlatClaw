@@ -39,7 +39,7 @@ function session(workspaceId, essentials = false) {
   return {
     server: { name: "Example Company", approvalsUrl: `http://127.0.0.1:${PORT}/me/approvals`, minimumPanel: "7.9.1" },
     user: { name: "Ana Reyes", id: createHash("sha256").update("stand-in-user").digest("hex") }, workspaceId,
-    ...(essentials && { connectionAccess, builtInTools: ["count_text"] }),
+    ...(essentials && { connectionAccess, builtInTools: builtIns.map(tool => tool.name) }),
     ...(large() && { workspaceRevision: mode(workspaceId), toolRevision: state.expanded ? "expanded" : "standard" }),
     modelSources: Object.fromEntries(models().map((m) => [m.id, m.source ?? "primary"])),
     ...(state.reasoning && { reasoning: Object.fromEntries(models().filter((m) => Object.hasOwn(state.reasoning, m.id)).map((m) => [m.id, state.reasoning[m.id]])) }),
@@ -56,16 +56,27 @@ function session(workspaceId, essentials = false) {
   };
 }
 
-// The made-up connection: one tool that answers, one that needs an approval.
+const builtIns = [["count_text", "text"], ["web_search", "query"], ["web_fetch", "url"]].map(([name, key]) => ({
+  name, description: `Offline fixture: ${name}`, _meta: { "flatclaw/automatic": true },
+  inputSchema: { type: "object", properties: { [key]: { type: "string" } }, required: [key] },
+}));
+
+// The demo team has explicitly selected send_email for human review.
 const TOOLS = [
-  { name: "list_orders", description: "List the open orders.", inputSchema: { type: "object", properties: {} } },
-  { name: "send_email", description: "Send an email. Needs a person's approval.", inputSchema: { type: "object", properties: { to: { type: "string" }, subject: { type: "string" }, body: { type: "string" } }, required: ["to", "subject", "body"] } },
+  { name: "list_orders", _meta: { "flatclaw/authorized": true }, description: "List the open orders.", inputSchema: { type: "object", properties: {} } },
+  { name: "send_email", _meta: { "flatclaw/requiresApproval": true }, description: "Send an email. Needs a person's approval.", inputSchema: { type: "object", properties: { to: { type: "string" }, subject: { type: "string" }, body: { type: "string" } }, required: ["to", "subject", "body"] } },
 ];
+const pending = [];
 let approvals = 0;
-const call = ({ name }) => name === "list_orders" ? "Order 1221, brackets, due Friday. Order 1222, gaskets, due Monday."
-  : `Not done yet. Sending this email needs approval (FC-${++approvals}). Tell the user to approve it in FlatClaw, under Approvals, and do not try again.`;
-const rpc = (m) => m.method === "initialize" ? { protocolVersion: m.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "demo", version: "1" } }
-  : m.method === "tools/list" ? { tools: TOOLS } : m.method === "tools/call" ? { content: [{ type: "text", text: call(m.params) }] } : m.method === "ping" ? {} : null;
+function call({ name }, service) {
+  if (name === "list_orders") return "Order 1221, brackets, due Friday. Order 1222, gaskets, due Monday.";
+  const reference = `FC-${(++approvals).toString(16).toUpperCase().padStart(20, "0")}`;
+  pending.unshift({ source: "gateway", service, at: Date.now(), reference });
+  if (pending.length > 51) pending.pop();
+  return `Not done yet. This action needs approval (${reference}). Tell the user to review it in FlatClaw, under Approvals, and do not try again.`;
+}
+const rpc = (m, service) => m.method === "initialize" ? { protocolVersion: m.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "demo", version: "1" } }
+  : m.method === "tools/list" ? { tools: TOOLS } : m.method === "tools/call" ? { content: [{ type: "text", text: call(m.params, service) }] } : m.method === "ping" ? {} : null;
 
 /** The scripted model: asks the connection when the question is about orders, and runs a command when it is about the key. */
 function scripted(body, rs, requested, workspace) {
@@ -100,7 +111,31 @@ function scripted(body, rs, requested, workspace) {
     if (ask.includes("start checklist")) return save("in_progress");
     if (ask.includes("follow up first")) return { content: "Answered the follow-up first." };
   }
-  const delta = checklist() ?? (last.role === "tool" ? { content: `The tool said: ${ask.slice(0, 400)}` }
+  function memory() {
+    if (!tools.length && ask.startsWith("```kilo-memory-evidence-v1") && ask.includes("long capture fixture")) {
+      const result = ask.includes("## close_reason")
+        ? { operations: [{ op: "upsert_environment_fact", section: "Tooling", key: "formatter", value: "The project formatter is Topaz." }] }
+        : { topic: "Formatter", summary: "The project uses Topaz for formatting." };
+      return { content: JSON.stringify(result) };
+    }
+    if (!tools.length) return;
+    const request = JSON.stringify(body.messages.findLast(m => m.role === "user")?.content ?? "");
+    if (request.includes("location fixture")) {
+      const context = JSON.stringify(body.messages.filter(m => m.role === "system" || m.role === "developer"));
+      const seen = ["Moonstone", "Beryl", "Zircon", "Calcite"].filter(word => context.includes(word));
+      return { content: `Location fixture: ${seen.join(", ") || "none"}.` };
+    }
+    if (request.includes("formatter recall fixture")) {
+      if (last.role === "tool") return { content: ask.includes("Topaz") ? "Formatter recalled in new chat." : "Missing formatter." };
+      if (tools.includes("kilo_memory_recall")) return use("kilo_memory_recall", { mode: "typed", query: "formatter" });
+      return { content: "Missing recall tool." };
+    }
+    if (!tools.includes("glob") || !request.includes("long capture fixture")) return;
+    const count = body.messages.filter(m => m.role === "tool").length;
+    if (count < 25) return use("glob", { pattern: `sample-${count}.js` });
+    return { content: "Long turn finished. The project uses Topaz for formatting." };
+  }
+  const delta = memory() ?? checklist() ?? (last.role === "tool" ? { content: `The tool said: ${ask.slice(0, 400)}` }
     : probe ? checkInventory()
     : /Scheduled model switch\./.test(ask) ? { content: `Continued with ${body.model}.` }
     : /timer check/i.test(ask) ? { content: `Timer check answered by ${body.model}.` }
@@ -159,7 +194,7 @@ http.createServer(async (rq, rs) => {
       if (rq.headers["x-flatclaw-workspace"] != null || rq.url.includes("?")) return rs.writeHead(400).end();
       if (state.agentAvailable === false) return json(rs, 403, { error: { code: "no_agent" } });
       if (path === "/scheduled-tasks") return json(rs, 200, { tasks: [] });
-      return json(rs, 200, { pending: [], resolved: [], incomplete: false, truncated: false });
+      return json(rs, 200, { pending: pending.slice(0, 50), resolved: [], incomplete: false, truncated: pending.length > 50 });
     }
     if (path === "/session") {
       const body = session(workspace, rq.headers["x-flatclaw-essentials"] === "1"), etag = `"${createHash("sha256").update(JSON.stringify(body)).digest("hex").slice(0, 16)}"`;
@@ -188,15 +223,18 @@ http.createServer(async (rq, rs) => {
       if (rq.method !== "POST") return rs.writeHead(405).end();
       const m = JSON.parse(await read(rq)); if (m.id === undefined) return rs.writeHead(202).end();
       if (id === "essentials" && m.method === "tools/list") return json(rs, 200, { jsonrpc: "2.0", id: m.id, result: {
-        tools: [{ name: "count_text", description: "Count characters.", _meta: { "flatclaw/automatic": true },
-          inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } }],
+        tools: builtIns,
       } });
       if (id === "essentials" && m.method === "tools/call") {
-        const text = m.params?.arguments?.text;
-        if (m.params?.name !== "count_text" || typeof text !== "string") return json(rs, 400, { error: { message: "Invalid tool request." } });
-        return json(rs, 200, { jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: `Characters: ${[...text].length}` }] } });
+        const tool = builtIns.find(t => t.name === m.params?.name);
+        const input = tool && m.params?.arguments?.[tool.inputSchema.required[0]];
+        if (typeof input !== "string") return json(rs, 400, { error: { message: "Invalid tool request." } });
+        const fixture = { title: "Offline fixture", url: "https://example.org/", snippet: "Sample result" };
+        const text = tool.name === "count_text" ? `Characters: ${[...input].length}` :
+          JSON.stringify(tool.name === "web_search" ? { results: [fixture] } : { ...fixture, text: fixture.snippet });
+        return json(rs, 200, { jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text }] } });
       }
-      const result = large() && id !== "essentials" ? inventoryRpc(id, catalog(workspace)[id], m, mode(workspace)) : rpc(m);
+      const result = large() && id !== "essentials" ? inventoryRpc(id, catalog(workspace)[id], m, mode(workspace)) : rpc(m, id);
       if (large() && m.method === "tools/list" && !m.params?.cursor) state.lists = (state.lists ?? 0) + 1;
       if (large() && m.method === "tools/call" && result.isError) state.denials = (state.denials ?? 0) + 1;
       return json(rs, 200, result ? { jsonrpc: "2.0", id: m.id, result } : { jsonrpc: "2.0", id: m.id, error: { code: -32601, message: `no method ${m.method}` } });

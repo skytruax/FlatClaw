@@ -14,8 +14,7 @@ use zeroize::Zeroizing;
 
 mod schedule;
 
-// A second boundary on the Gateway's tag, not an independent permission.
-// New operations stay manual until their exact service and name are reviewed.
+// A second boundary on the legacy automatic lookup tag, not a permission.
 static LOOKUPS: LazyLock<HashMap<&str, HashSet<&str>>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("client/lookups.json"))
         .expect("Invalid desktop lookup catalog")
@@ -61,6 +60,20 @@ fn flatcrate(id: &str) -> bool {
 pub fn local_project(id: &str) -> bool {
     id.strip_prefix("local:")
         .is_some_and(|hex| lower_hex(hex, 32))
+}
+
+// Only a FlatCrate gets a team-scoped /session. Never interpret a legacy
+// workspace ID (which fetches personal policy) as authority to run commands.
+pub(crate) fn computer_space(id: &str) -> bool {
+    local_project(id) || (cfg!(target_os = "linux") && (id == "personal" || flatcrate(id)))
+}
+
+fn computer_policy(space: Option<&str>, config: &Value) -> bool {
+    space.is_some_and(computer_space)
+        && config["permission"]["bash"]
+            == json!({
+                "*":"ask", "git status":"allow", "git diff":"allow", "sudo *":"deny"
+            })
 }
 
 fn valid_id(id: &str) -> bool {
@@ -292,7 +305,8 @@ impl Client {
             "company": company, "user": if managed { "You" } else { "Personal chat" },
             "model": model, "models": models, "services": [], "notice": "",
             "projectTools": !managed && crate::turn::runtime::available(),
-            "projectToolNames": crate::turn::runtime::names()
+            "scratchTools": !managed && cfg!(target_os = "linux") && crate::turn::runtime::available(),
+            "projectToolNames": crate::turn::runtime::names(managed)
         });
         let http = reqwest::Client::builder()
             .redirect(redirect::Policy::none())
@@ -432,8 +446,12 @@ impl Client {
         self.view["model"] = Value::Null;
         self.view["models"] = json!([]);
         self.view["services"] = json!([]);
+        self.view["projectTools"] = json!(false);
+        self.view["scratchTools"] = json!(false);
         self.view["hasLookups"] = json!(false);
         self.view["connectionAccess"] = json!({});
+        self.view["connectionIssues"] = json!({});
+        self.view["connectionNames"] = json!({});
         self.view["builtInTools"] = json!([]);
         self.view["notice"] = json!("");
     }
@@ -529,6 +547,37 @@ impl Client {
         Ok((ids, modes))
     }
 
+    // Setup hints never install a route. Only registered, scoped labels are
+    // displayed; credential fields and arbitrary provider errors stay out.
+    fn connection_info(&self, data: &Value, active: &[String]) -> (Value, Value) {
+        let mut issues = json!({});
+        if let Some(entries) = data["connectionIssues"].as_object() {
+            for (id, issue) in entries.iter().take(ASSIGNMENT_LIMIT) {
+                if valid_id(id)
+                    && !id.contains(self.key())
+                    && id != "essentials"
+                    && !active.contains(id)
+                    && matches!(issue.as_str(), Some("connect" | "disabled" | "unavailable"))
+                {
+                    issues[id] = issue.clone();
+                }
+            }
+        }
+        let mut names = json!({});
+        if let Some(entries) = data["connectionNames"].as_object() {
+            for (id, name) in entries {
+                if !active.contains(id) && issues.get(id).is_none() {
+                    continue;
+                }
+                let label = self.label(name, "").trim();
+                if (1..=128).contains(&label.len()) && !label.chars().any(char::is_control) {
+                    names[id] = json!(label);
+                }
+            }
+        }
+        (issues, names)
+    }
+
     // A preview is never a policy switch. Do not reuse a validator, install
     // routes, or let a denied preview invalidate the active project's policy.
     pub async fn team_connections(&self, id: &str) -> Result<Value, String> {
@@ -546,7 +595,9 @@ impl Client {
         }
         let (mut services, modes) = self.service_projection(&data)?;
         services.retain(|id| id != "essentials");
-        Ok(json!({"services":services, "connectionAccess":modes}))
+        let (issues, names) = self.connection_info(&data, &services);
+        Ok(json!({"services":services, "connectionAccess":modes,
+            "connectionIssues":issues, "connectionNames":names}))
     }
 
     // Switching is transactional. Never send the previous project's validator,
@@ -612,14 +663,13 @@ impl Client {
         self.space = space.map(str::to_owned);
         self.view["space"] = json!(space);
         // Never interpret an unknown or stricter Gateway policy as an allowance.
-        self.view["projectTools"] = json!(
-            space.is_some_and(local_project)
-                && crate::turn::runtime::available()
-                && config["permission"]["bash"]
-                    == json!({
-                        "*":"ask", "git status":"allow", "git diff":"allow", "sudo *":"deny"
-                    })
-        );
+        let execution = computer_policy(space, config)
+            && crate::turn::runtime::available()
+            && self.view["projectToolNames"]
+                .as_array()
+                .is_some_and(|tools| !tools.is_empty());
+        self.view["projectTools"] = json!(execution);
+        self.view["scratchTools"] = json!(execution && space == Some("personal"));
         self.view["user"] = json!(self.label(&data["user"]["name"], "You"));
         self.view["company"] = json!(self.label(&data["server"]["name"], "FlatClaw"));
         self.view["notice"] = json!(self.label(&data["notice"], ""));
@@ -627,6 +677,9 @@ impl Client {
         self.view["models"] = json!(models);
         self.view["services"] = json!(ids);
         self.view["connectionAccess"] = modes;
+        let (issues, names) = self.connection_info(&data, &ids);
+        self.view["connectionIssues"] = issues;
+        self.view["connectionNames"] = names;
         let services: BTreeMap<_, _> = ids
             .into_iter()
             .map(|id| (id, Mutex::new(MCP_VERSION)))
@@ -636,6 +689,8 @@ impl Client {
             "run_python",
             "count_text",
             "summarize_numbers",
+            "web_search",
+            "web_fetch",
         ];
         let enabled = builtins
             .into_iter()
@@ -646,12 +701,10 @@ impl Client {
                         .is_some_and(|tools| tools.iter().any(|t| t == name))
             })
             .collect::<Vec<_>>();
-        // A PDF-only catalog cannot use the lookup preference. Discovery still
-        // checks the exact service, name and Gateway tag before dispatch.
+        // Any connected service can have Gateway-authorized direct operations.
+        // Expose the opt-out; only the scoped listing can skip a prompt.
         self.view["hasLookups"] = json!(
-            services
-                .keys()
-                .any(|id| id != "essentials" && LOOKUPS.contains_key(id.as_str()))
+            services.keys().any(|id| id != "essentials")
                 || enabled
                     .iter()
                     .any(|name| reviewed_lookup("essentials", name))
@@ -1202,7 +1255,7 @@ async fn receive(
     Ok(false)
 }
 
-async fn read_body(response: Response, limit: usize) -> Result<Vec<u8>, String> {
+pub(crate) async fn read_body(response: Response, limit: usize) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     receive(response, limit, |chunk| {
         bytes.extend_from_slice(chunk);
@@ -1492,6 +1545,31 @@ mod tests {
     }
 
     #[test]
+    fn computer_policy_requires_a_recognized_scope_and_exact_command_rules() {
+        let mut config = json!({"permission":{"bash":{"*":"ask","git status":"allow","git diff":"allow","sudo *":"deny"}}});
+        let local = format!("local:{}", "a".repeat(32));
+        let team = format!("crate-{}", "a".repeat(32));
+        assert!(computer_policy(Some(&local), &config));
+        assert!(!computer_policy(None, &config));
+        for scope in ["legacy", "crate-unconfirmed", "local:", ""] {
+            assert!(!computer_policy(Some(scope), &config));
+        }
+        for scope in [team.as_str(), "personal"] {
+            assert_eq!(
+                computer_policy(Some(scope), &config),
+                cfg!(target_os = "linux")
+            );
+            assert!(!computer_policy(Some(scope), &json!({})));
+        }
+        config["permission"]["bash"]["*"] = json!("deny");
+        assert!(!computer_policy(Some(&team), &config));
+        assert!(!computer_policy(Some("personal"), &config));
+        config["permission"]["bash"]["*"] = json!("ask");
+        config["permission"]["bash"]["extra"] = json!("allow");
+        assert!(!computer_policy(Some(&local), &config));
+    }
+
+    #[test]
     fn pins_provider_bases_and_separates_credentials() {
         let managed = Client::new(&gateway(" Test.invalid:443/ ")).unwrap();
         assert_eq!(managed.address, "https://test.invalid");
@@ -1714,7 +1792,7 @@ mod tests {
         assert!(client.refresh_for(Some("personal")).await.unwrap());
         assert!(!client.refresh().await.unwrap());
         assert_eq!(client.view["services"], json!(["office"]));
-        assert_eq!(client.view["hasLookups"], false);
+        assert_eq!(client.view["hasLookups"], true);
         assert_eq!(client.view["models"].as_array().unwrap().len(), 2);
         assert_eq!(client.view["models"][1]["images"], true);
         assert_eq!(client.instructions, "private prompt");
@@ -1865,7 +1943,8 @@ mod tests {
         assert!(client.team_connections("personal").await.is_err());
         assert_eq!(
             client.team_connections(ID).await.unwrap(),
-            json!({"services":["fireflies"],"connectionAccess":{"fireflies":"read"}})
+            json!({"services":["fireflies"],"connectionAccess":{"fireflies":"read"},
+                   "connectionIssues":{},"connectionNames":{}})
         );
         let denied = client.team_connections(ID).await.unwrap_err();
         assert!(denied.contains("Team access changed"));

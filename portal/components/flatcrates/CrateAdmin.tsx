@@ -7,9 +7,10 @@ import { ErrorMessage, request } from "@/components/flatcode/GatewayUI";
 import type { crateSettings } from "@/lib/flatcode/crate-settings";
 import type { CrateInput, FlatCrate } from "@/lib/flatcode/crates";
 import { AccessBadge, accessLabels } from "./AccessBadge";
+import TeamToolReviews from "./TeamToolReviews";
 
 type Settings = ReturnType<typeof crateSettings>;
-type Editor = FlatCrate | CrateInput;
+type Editor = FlatCrate | (CrateInput & Pick<FlatCrate, "toolReviews">);
 type Member = CrateInput["members"][number];
 type Service = Settings["services"][number];
 
@@ -107,7 +108,7 @@ function MemberEditor({ members, accounts, services, onChange }: {
             </select>
           </label>
           <h3 className="fc-card-title mt-5">Team service grants</h3>
-          <p className="mt-1 mb-3 text-[hsl(var(--fc-fg-secondary))]">Set access for this member in this team only. Read and write lets them propose changes for approval. Off removes the team grant, not personal defaults or self-service access.</p>
+          <p className="mt-1 mb-3 text-[hsl(var(--fc-fg-secondary))]">Set access for this member in this team only. Read and write allows changes. Off removes the team grant, not personal defaults or self-service access.</p>
           <input type="search" className="fc-input w-full" placeholder="Find a service" aria-label="Find a service" value={search}
             onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }} onChange={e => setSearch(e.target.value)} />
           {sources.map(({ id, label, Icon }) => {
@@ -185,7 +186,7 @@ export default function CrateAdmin({ initial }: { initial: Settings }) {
           <Link href="/admin/settings#service-visibility">Service settings</Link>
           <Link href="/admin/audit?filter=gateway">Audit log</Link>
         </div>
-        {!draft && <button className="fc-btn fc-btn-primary" onClick={() => edit({ name: "", members: [] })}>
+        {!draft && <button className="fc-btn fc-btn-primary" onClick={() => edit({ name: "", members: [], toolReviews: [] })}>
           <Plus size={16} aria-hidden /> New FlatCrate
         </button>}
       </div>
@@ -202,6 +203,9 @@ export default function CrateAdmin({ initial }: { initial: Settings }) {
         <div className="mt-4 flex flex-wrap items-center gap-3 pb-2">
           <h3 className="font-semibold">Members ({c.members.length})</h3>
           <span className="fc-chip fc-chip-muted">Public self-service {c.allowAddons ? "on" : "off"}</span>
+          <span className={c.toolReviews.length ? "fc-chip" : "fc-chip fc-chip-muted"}>
+            Tool reviews: {c.toolReviews.length ? `${c.toolReviews.length} service${c.toolReviews.length === 1 ? "" : "s"}` : "off"}
+          </span>
           {c.allowAddons && <span className="text-xs text-[hsl(var(--fc-fg-secondary))]">Only admin grants are shown below.</span>}
         </div>
         {!c.members.length && <p>No members. The workspace is closed.</p>}
@@ -243,6 +247,8 @@ export default function CrateAdmin({ initial }: { initial: Settings }) {
           </label>
           <MemberEditor accounts={accounts} services={services} members={draft.members}
             onChange={members => setDraft({ ...draft, members })} />
+          <TeamToolReviews members={draft.members} services={data.services} reviews={draft.toolReviews}
+            onChange={toolReviews => setDraft({ ...draft, toolReviews })} />
           {error && <ErrorMessage>{error}</ErrorMessage>}
           <div className="flex flex-wrap justify-end gap-3">
             <button type="button" className="fc-btn fc-btn-secondary" onClick={() => edit(null)}>Cancel</button>

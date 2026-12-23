@@ -101,7 +101,7 @@ if os.getcwd() == '/project':
     except (OSError, ValueError):
         sys.exit('Unsafe project tree')
 
-payload = sys.stdin.read()
+payload = '{}' if sys.argv[1] == 'computer_use' else sys.stdin.read()
 if sys.argv[1] == 'bash':
     request = json.loads(payload)
     try:
@@ -131,6 +131,9 @@ if sys.argv[1] == 'bash':
             git.extend(['status', '--ignore-submodules=all'])
         os.execv('/usr/bin/git', git)
     identity()
+    # Only approved shells may run project executables. Never let them shadow
+    # system commands or influence the helper processes or automatic Git reads.
+    os.environ['PATH'] += ':/project/node_modules/.bin'
     # Keep shell input off the process command line. The command cannot
     # supply arguments to the sandbox launcher or its own environment. Bash
     # reads it as a script file, not from standard input: a program that reads
@@ -144,9 +147,6 @@ if sys.argv[1] == 'bash':
 
 if sys.argv[1] == 'computer_use':
     identity()
-    request = json.loads(payload)
-    request.setdefault('actions', [])
-    payload = json.dumps(request)
 helper = sys.argv[2]
 sys.argv = ['project-tool', payload]
-exec(compile(helper, '<project-tool>', 'exec'), {'__name__': '__main__'})
+exec(compile(helper, '<project-tool>', 'exec'), {'__name__': '__main__', 'check_project': check_project})

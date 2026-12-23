@@ -16,7 +16,7 @@ export default async function FlatCrates() {
   return (
     <>
       <PageHeader eyebrow="Admin" title="FlatCrates"
-        description="Assign file access, public catalog integrations and private tools to individual team members. Read-only defaults for everyone apply only to personal workspaces."
+        description="Assign access to each member and choose which tools require human review for the whole team. Read-only defaults for everyone apply only to personal workspaces."
         actions={<><a className="fc-btn fc-btn-on-dark" href="#browse">Add for everyone</a>
           <Link className="fc-btn fc-btn-on-dark" href="/me/flatcrates">My FlatCrates</Link></>} />
       <CrateAdmin initial={crateSettings()} />

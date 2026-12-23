@@ -213,3 +213,47 @@ test("only unmanaged self chat and live administrator Chat As may use chat.send"
   assert.equal((await send()).status, 200);
   assert.equal(sends, 2);
 });
+
+test("signed-in browser Chat uses the same one-shot Gateway policy and never elevates personal access", async t => {
+  const { db, schema } = store;
+  const { setServiceCredential } = await import("../credentials/service-vault");
+  const { disconnect } = await import("./connections-client");
+  const { saveCrate } = await import("./crates");
+  const service = "figma";
+  db.insert(schema.serviceSettings).values({ service, enabled: true }).run();
+  db.insert(schema.personalAddons).values({ userId: "one", service }).run();
+  await setServiceCredential("one", service, { data: { identity: "member" }, secret: "offline-token" });
+  const team = saveCrate("admin", { name: "Design", members: [{ userId: "one", files: "read", services: [{ id: service, mode: "write" }] }] });
+  t.after(() => disconnect("one", service));
+  const writes = t.mock.method(globalThis, "fetch", async (url: URL, init: RequestInit) => {
+    assert.equal(url.href, "https://api.figma.com/v1/files/test/comments");
+    assert.equal(init.method, "POST");
+    assert.equal(new Headers(init.headers).get("x-figma-token"), "offline-token");
+    assert.deepEqual(JSON.parse(String(init.body)), { message: "private-marker" });
+    return Response.json({ id: "comment", message: "private-marker" });
+  });
+  const scope = { "x-flatclaw-workspace": team, accept: "application/json, text/event-stream" };
+  const params = { name: "post_comment", arguments: { fileKey: "test", message: "private-marker" },
+    _meta: { "flatclaw/writeId": randomBytes(16).toString("hex") } };
+  const run = async (revision: string, workspace = team) => {
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params });
+    const response = await call("mcp/figma", revision, body, { ...scope, "x-flatclaw-workspace": workspace });
+    assert.equal(response.status, 200);
+    return (await response.json()).result;
+  };
+  const initial = await connect(scope);
+  db.insert(schema.flatCrateToolReviews).values({ crateId: team, service, tool: params.name }).run();
+  const manual = await connect(scope);
+  assert.notEqual(manual, initial);
+  assert.equal((await run(manual)).isError, true);
+  db.delete(schema.flatCrateToolReviews).where(eq(schema.flatCrateToolReviews.crateId, team)).run();
+  assert.equal((await run(await connect(), "personal")).isError, true);
+  assert.equal(writes.mock.callCount(), 0);
+  const revision = await connect(scope);
+  assert.deepEqual(await run(revision), { isError: false, content: [{ type: "text", text: "Completed: figma / post_comment." }] });
+  assert.equal((await run(revision)).isError, true);
+  assert.equal(writes.mock.callCount(), 1);
+  const row = db.select().from(schema.flatcodeApprovals).where(eq(schema.flatcodeApprovals.service, service)).get()!;
+  assert.equal(row.keyId, access.browserUser("one")!.keyId);
+  assert.equal(row.status, "done");
+});

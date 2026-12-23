@@ -29,7 +29,9 @@ We aim to:
 
 ## Safe onboarding
 
-For **v0.4.16 (December 22, 2026)** see the [Portal upgrade guide](portal/README.md#upgrade-and-migration). [FlatCoworker 0.3.6](flatcoworker/README.md#build-from-source) is a desktop source preview. Unsigned installers remain private. The v0.4.9 ZIPs are historical builds of 0.2.0, not this preview. For FlatCode, check the [published VSIX version and SHA-256](https://flatclaw.org/flatcode/#download). Checksums detect byte changes but do not establish publisher identity. Keep OS protections enabled.
+**v0.4.17 (December 23, 2026):** [Migration 0016](portal/README.md#upgrade-and-migration) leaves team reviews off by default. Before restoring traffic, audit existing write grants, select sensitive operations for human review and check the web search and page reading settings.
+
+[FlatCoworker 0.3.7](flatcoworker/README.md#build-from-source) is a desktop source preview. Unsigned installers remain private. The v0.4.9 ZIPs are historical builds of 0.2.0, not this preview. For FlatCode, check the [published VSIX version and SHA-256](https://flatclaw.org/flatcode/#download). Checksums detect byte changes but do not establish publisher identity. Keep OS protections enabled.
 
 Enable [desktop project tools](flatcoworker/README.md#project-tools) only for trusted folders without secrets. Review repository configuration before allowing commands. Windows offers web search only. The experimental macOS shell requires a successful sandbox check and native testing on both Mac architectures before distribution.
 
@@ -87,7 +89,11 @@ visible to a gateway — is a vulnerability in the strict sense.
 
 **Automatic lookups.** Browser chat and FlatCoworker default to automatic approval of eligible service reads and calculations when both the Gateway and client recognize the exact operation. Results can go to the model without a prompt. Turn this off in **Tools & services** for the browser tab or **Auto-approve** for Gateway chats on the desktop device. This does not authorize external changes. Review private searches and treat returned content as untrusted.
 
-**Human decisions.** Public integration writes require [Portal approval](portal/README.md#human-approvals). Review proposed SQL, code, costs and destinations carefully. Company tools can act directly. A local **Allow once** is not a Portal decision. Use the trusted Portal or FlatCoworker's separate private sign-in window, not a link from model output. Check the reviewer account and full request. A request link grants no authority to approve it. Sign out when finished.
+**Gateway writes.** Team read/write grants apply immediately. [Team tool reviews](portal/README.md#human-approvals) default to off for each public or private service operation. Before enabling access, check sensitive tools in each team, including destructive operations and actions that spend money or share private data. A review rule never grants access, removes a connector role requirement or decides an earlier request. The Gateway rechecks access before dispatch and claims each managed write before execution. Never retry a write whose outcome is uncertain.
+
+**Web and computer tools.** Built-in web search sends queries to a public search provider and page reading contacts the requested site. Disable either under **Admin > Settings > Built-in tools** if data must not leave your environment. Treat pages and search results as untrusted. On Linux, computer use requires a separate device grant. Chat uses temporary storage and a private display, not the logged-in desktop. In a linked project, commands and GUI applications can change the entire local working folder independently of team file grants.
+
+**Human decisions.** A local **Allow once** is not a Portal decision. Open the trusted Portal or FlatCoworker's Approvals panel, not a link from model output. Check the reviewer account and full request, including SQL, code, costs and destinations. A request link grants no authority to approve it. FlatCoworker retains the verified human session separately in the OS keychain for up to 30 days, or only in memory when storage is unavailable. Use **End Portal sign-in** to clear it on this device. Closing the window does not sign you out.
 
 **Pending actions.** The Portal encrypts proposed arguments and records decisions and outcomes. It checks the originating member, agent, current service permission and, for device proposals, the key again before dispatch with the requester's credentials. A team reviewer also needs service write access. Denial does not dispatch. Approval is not confirmation of execution. The Gateway does not automatically retry a consumed proposal. Check the destination before resubmitting after an uncertain outcome.
 

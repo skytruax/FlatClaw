@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-14",
+  "updated": "2026-12-23",
   "builds": [
     {
       "id": "gemma-4-e4b",
@@ -1318,7 +1318,7 @@
         },
         {
           "k": "Runtime",
-          "v": "OpenClaw 2026.12.1 on Node 24, pinned · a live gateway-contract probe runs on every pin bump"
+          "v": "FlatClaw Portal 0.4.17 preview · OpenClaw 2026.12.1 on Node 24, pinned"
         },
         {
           "k": "All-in",

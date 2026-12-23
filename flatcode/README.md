@@ -4,7 +4,8 @@ The coding agent of FlatClaw, as an extension for VS Code. It reads and changes 
 and shows every step.
 
 **[Download FlatCode and verify its checksum](https://flatclaw.org/flatcode/#download)**. Use VS Code 1.105.1 or later.
-FlatClaw v0.4.16 includes the [7.9.7 Linux x64 preview](https://github.com/skytruax/FlatClaw/releases/tag/v0.4.16).
+The [FlatClaw v0.4.17 preview](https://github.com/skytruax/FlatClaw/releases/tag/v0.4.17) includes FlatCode 7.9.8 for Linux x64.
+In this version, you can choose a project memory file or folder and see how many notes load into chat.
 Windows, Apple silicon and Linux ARM64 remain on [7.9.5](https://github.com/skytruax/FlatClaw/releases/tag/v0.4.11). See
 [checksums](../web/data/flatcode.json). Install the matching VSIX over your current extension and reload the window.
 
@@ -14,7 +15,7 @@ Windows, Apple silicon and Linux ARM64 remain on [7.9.5](https://github.com/skyt
 
 **With a provider of your own.** Choose a supported provider or a compatible endpoint, including one on your own hardware.
 
-**With [FlatClaw Gateway](#flatclaw-gateway-setup) (preview).** Use the v0.4.16 Portal for the current tools and per-member permissions.
+**With [FlatClaw Gateway](#flatclaw-gateway-setup) (preview).** Use the v0.4.17 Portal for team tool reviews and per-member permissions.
 Your administrator assigns models, service permissions and limits. Open **Your apps and teams** in the Portal,
 connect your accounts and [create a key for this installation](#connect-an-app).
 
@@ -53,7 +54,7 @@ one follow-up if the session is busy. It does not interrupt a request, start wor
 active goal's loop. This can send conversation history to the selected provider and use credits. The timer does
 not queue automatic continuations for the local Claude Code integration.
 
-**Continue unfinished to-dos** is a separate option in the same section. In 7.9.7 the watch stays active across follow-ups and manual compaction.
+**Continue unfinished to-dos** is a separate option in the same section. The watch stays active across follow-ups and manual compaction.
 Select the open chat and check the box. You do not need to set a timer or switch models.
 If you just reopened an old chat, send a message such as "Continue the unfinished work" so the watch has a new
 turn to check. The option requires a connected model with tools and excludes the local Claude Code integration.
@@ -70,14 +71,50 @@ The watch does not scan other chats or delete their history.
 
 In a normal chat, the optional [local plugin](local-packages/claude-code/) runs the installed `claude -p` with
 your Claude subscription sign-in, not an API key. FlatCode keeps the session, checks permissions and runs tools.
-Each step sends recent chat text, enabled project memory, available tool definitions and current-turn tool results
-to Claude Code. Each step can use credits. No separate Claude Code session is saved. The plugin limits the chat
-text it sends (`historyChars`, 32,000 by default) instead of using FlatCode's automatic compaction threshold.
-Automatic memory summaries still require a separate `memory_model`.
+Each step sends recent chat text, enabled project memory, available tool and skill names, tool definitions and
+current-turn tool results to Claude Code. Large catalogs list less common tools by name. Claude can request their
+definitions with `claude_code_describe` before using them. Each model step can use credits. Subagents are unavailable.
 
-Project memory starts off. Turn it on in **Settings > Context > Project memory** or use `/memory on`. Check
-`/memory status` in the same project and profile. Save a note with `/memory remember <fact>` and check `/memory show`
-in a new chat. Memory is per project, not part of the Portal. Notes can become context for the model you choose.
+The plugin keeps recent chat and answered clarification questions within `historyChars` (32,000 by default).
+If a follow-up or Stop interrupts a tool run, that budget also covers a short record of recent actions, outcomes,
+file paths, read ranges and the latest checklist. This helps Claude resume without replaying old file contents,
+shell commands or connector results. Set `historyChars` to zero to omit prior turns.
+No separate Claude Code session is saved. Automatic memory summaries still
+require a separate `memory_model`. The plugin handles text only and does not inspect tool images or PDF attachments.
+
+The activity log records when response chunks arrived and whether Claude returned tool requests or a final
+reply. Times are seconds from the start of that step. At higher effort a single step can take several minutes.
+FlatCode checks the complete response before displaying the answer or running tools. Stop cancels the process.
+Five minutes without generation activity ends the step without automatically submitting a new one.
+
+A completed checklist is not a final reply. For the next step, the plugin gives recent checks and user decisions
+priority over earlier file contents. Claude can still request missing checks. If it does, the next step uses the
+normal tool history budget again.
+
+Project memory starts off. In **Settings > Context > Project memory**, choose where the notes are kept and confirm
+to enable it, or use `/memory on` for the default private store. The card names the project it acts on, where its
+notes are, how many of them load into each chat and when they last changed. In a window with several folders that
+project is the first folder, the one the chat works in. The choice stays local to this project and profile.
+Only select trusted notes without secrets. They can be sent to your model, and FlatCode says so when Git would
+commit them.
+
+- **Keep in this project** uses the folder `.flatcode/memory` of the project and makes it when it is missing.
+- **Choose file** reads a UTF-8 `.md`, `.markdown` or `.txt` file of up to 256 KiB. FlatCode saves facts in marked sections and leaves your own text intact.
+- **Choose folder** reads those file types at the top level, excluding hidden files. FlatCode writes only to `MEMORY.md` there. A folder holds up to 256 files, 1 MiB and 8,192 lines of notes, with up to 128 KiB in one file.
+- **Use default** returns to your original notes without moving or deleting anything. Session summaries stay in private project storage regardless of the selection.
+
+Each line of your own text is one note, named by its file and line, such as `MEMORY.md:12`. A front matter block
+gives only its `description`. Headings and lines without a word are left out. A file that is too large, is not
+text, is a link or looks like it holds a secret is left out as a whole, and the card names it with the line. When
+you choose a new place, FlatCode offers to copy the notes it has saved so far. A project that already has
+`.flatcode/memory`, for example after a move or a new clone, offers that folder again.
+
+About 8 KB of notes load into each chat. The rest is found by search. A note is cut to one short line on the way,
+and the agent opens the named file for the rest.
+
+Check `/memory status`, save a fact with `/memory remember <fact>` and inspect it with `/memory show`. Edit original
+text in your editor. Changes apply on the next chat turn. `/memory auto off` stops automatic capture and `/memory off`
+disables memory without deleting your notes.
 
 For long chats, **Settings > Context > Auto Compaction Limit** sets when FlatCode summarizes older turns. Enter
 a percentage to compact earlier. The gray `80` in an empty field is an example, not an active limit. Without a
@@ -143,8 +180,9 @@ If you already use another provider, choose **FlatClaw** in the provider list. P
 
 To try another assigned model, use the model picker in your current conversation. Switching does not send the draft or upload files. Your next turn can send earlier context and selected attachments to the new provider. Changing teams is different: a separate set of conversations and permissions opens. If you lose a device, revoke its key under **Device keys** without disconnecting other devices.
 
-Check that the assigned default model appears. For a proposed service change, use **Open my approvals** to review
-the request in the Portal. A VS Code permission prompt is not Portal approval. [Some connectors can act directly](../mcp/public/README.md#direct-action-connectors).
+Check that the assigned default model appears. Authorized tools can act directly. Administrators can require
+review for individual team reads or writes, and a connector may require approval too. If a request is held,
+use **Open my approvals** to review it in the Portal. A VS Code permission prompt is not Portal approval.
 
 ### Private and hosted models together
 
@@ -166,7 +204,7 @@ instead of trying another provider. Unassign an alias before changing its model 
 
 ## Desktop preview
 
-[FlatCoworker 0.3.6](../flatcoworker/README.md) is a separate native source preview, not part of the VSIX.
+[FlatCoworker 0.3.7](../flatcoworker/README.md) is a separate native source preview, not part of the VSIX.
 It can open a local project alongside a team and request [file listings and reads in normal chat](../flatcoworker/README.md#work-with-files).
 Review each request. PDF text extraction needs Poppler installed on the workstation. See [build instructions](../flatcoworker/README.md#build-from-source),
 [upgrading the shared core](UPSTREAM.md#4-taking-over-a-release-of-kilo) and [desktop signing](PUBLISHING.md#7-flatcoworker-desktop).

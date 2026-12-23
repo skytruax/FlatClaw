@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useState } from "react";
 import type { PendingApproval, ResolvedApproval } from "@/lib/openclaw/approvals";
+import { jiraReason } from "@/lib/openclaw/services/jira/rejection";
 import {
   Check,
   X,
@@ -185,6 +186,7 @@ export default function ApprovalsPanel({
   const [busy, setBusy] = useState<string | null>(null);
   const [open, setOpen] = useState(() => new Set(requestId ? [requestId] : []));
   const [error, setError] = useState<string | null>(null);
+  const [output, setOutput] = useState("");
 
   const toggle = (id: string) =>
     setOpen((prev) => {
@@ -197,6 +199,7 @@ export default function ApprovalsPanel({
   const resolve = async (toolCallId: string, decision: "approved" | "denied") => {
     setBusy(toolCallId);
     setError(null);
+    setOutput("");
     try {
       const r = await fetch("/api/portal/approvals/resolve", {
         method: "POST",
@@ -206,6 +209,9 @@ export default function ApprovalsPanel({
       if (!r.ok) {
         const body = await r.json() as { error?: string };
         setError(body.error ?? `HTTP ${r.status}`);
+      } else {
+        const result = await r.json();
+        if (typeof result.output === "string") setOutput(result.output);
       }
     } catch {
       setError("Could not confirm your decision. Check the queue before trying again.");
@@ -228,6 +234,7 @@ export default function ApprovalsPanel({
       </p>
 
       {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
+      {output && <pre className="whitespace-pre-wrap break-words max-h-72 overflow-auto text-xs">{output}</pre>}
       {data?.incomplete && <p role="status" className="text-xs">Some approvals could not be loaded.</p>}
       {unavailable ? (
         <p role="alert" className="text-xs text-red-600">Could not load approvals. Retrying automatically.</p>
@@ -364,10 +371,10 @@ export default function ApprovalsPanel({
               {t.origin === "flatcode" && (
                 <div className="mt-1 pl-5 text-[10.5px] text-[hsl(var(--fc-fg-secondary))]">
                   FlatClaw Gateway · {t.service} · {t.toolCallId}
-                  {t.decision === "failed" && ". Check the service before sending another request."}
+                  {t.decision === "failed" && `: ${jiraReason(t.rejection) ?? "Check the service before sending another request."}`}
                 </div>
               )}
-              {t.decision === "approved" && t.executionSummary && (
+              {(t.decision === "approved" || t.decision === "done") && t.executionSummary && (
                 <div className="mt-1 pl-5 text-[10.5px] text-[hsl(var(--brand-primary))]">
                   ✓ {t.executionSummary}
                 </div>

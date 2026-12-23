@@ -33,7 +33,11 @@ Use **Manage connections** to review access. Revoke a lost device's key in the P
 
 - Your model provider receives messages and any file contents or tool results included in a request. FlatClaw Gateway
   forwards requests to the assigned model, which may be hosted outside your company. Connected services receive the
-  inputs needed for their tools. Managed Google Workspace writes require Portal approval. Other connectors may act directly.
+   inputs needed for their tools. Authorized tools can act directly. Your administrator can require Portal review
+   for individual team tools. A connector may also require approval.
+- Project memory is off by default. In **Settings > Context > Project memory**, you can keep notes in private
+  storage, in `.flatcode/memory` in your project, or in a file or folder you choose. Notes can go to your model.
+  Choose trusted files without secrets and check whether Git ignores them before sharing the project.
 - Codebase indexing is off until you enable it for a project in Settings > Indexing. For local search, start Ollama,
   run `ollama pull nomic-embed-text` and use LanceDB. If you select a remote embedding provider, it receives code
   fragments and search queries, independently of your chat provider.

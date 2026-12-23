@@ -1,12 +1,12 @@
 import { Download } from "lucide-react";
-import { extension, fileSize, vsixReleases } from "@/lib/downloads";
+import { extension, fileSize, hasCurrentLinuxVsix, vsixReleases } from "@/lib/downloads";
 
 const systems: Record<string, string> = { windows: "Windows", macos: "macOS", linux: "Linux" };
 
 export function VsixDownloads() {
   return (
     <>
-      {vsixReleases.length > 1 && <p className="mt-3 text-sm leading-relaxed">The {extension.version} preview on Linux x64 keeps the optional to-do watch active across follow-ups and chat compaction. Other systems retain their previous verified packages.</p>}
+      {vsixReleases.length > 1 && <p className="mt-3 text-sm leading-relaxed">Linux x64 uses the {extension.version} preview{hasCurrentLinuxVsix && " with a choice of file or folder for project memory"}. Other targets use {vsixReleases[1].version}. Use the checksum for your version.</p>}
       <div className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-2.5">
         {vsixReleases.flatMap(({ files, assets, version }) => files.map(({ file, system, label, bytes }) => (
           <a key={file} href={`${assets}/${file}`}

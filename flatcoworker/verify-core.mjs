@@ -2,6 +2,16 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
+// Check emitted code, not just imports: a schema-only adapter can have the
+// same pin and a valid digest without carrying the native client pipeline.
+export function checkRuntime(runtime) {
+  for (const file of ['llm', 'route/client', 'protocols/openai-chat', 'protocols/utils/tool-stream', 'schema/events', 'tool-runtime']) {
+    if (!Array.isArray(runtime) || !runtime.includes(`llm/src/${file}.ts`)) {
+      throw new Error(`Missing Kilo runtime module: ${file}. Rebuild the UI.`);
+    }
+  }
+}
+
 // This gate runs even on a Cargo cache hit. It detects stale artifacts, not signatures.
 export function checkCore(pin, manifest, engine, version, binary, ui) {
   if (pin.repository !== 'Kilo-Org/kilocode' || !/^\d+\.\d+\.\d+$/.test(pin.version) ||
@@ -11,6 +21,7 @@ export function checkCore(pin, manifest, engine, version, binary, ui) {
   }
   const digest = createHash('sha256').update(engine).digest('hex');
   if (manifest.sha256 !== digest) throw new Error('The generated core has changed. Rebuild the UI.');
+  checkRuntime(manifest.runtime);
   const uiDigest = createHash('sha256').update(ui).digest('hex');
   if (manifest.uiSha256 !== uiDigest) throw new Error('The desktop UI has changed. Rebuild the UI.');
   const expected = `FlatCoworker/${version}/KiloCode/${pin.version}/${pin.commit}/${digest}/UI/${uiDigest}`;

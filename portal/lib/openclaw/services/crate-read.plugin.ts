@@ -36,7 +36,7 @@ for (const { service, label, name, field, help, description } of providers) {
     auth: { kind: "form", fields: [{ name, label: field, type: "secret", required: true, help }] },
     toolGroups: [
       { id: "read", label, description, tools: [...crateTools[service].map(({ tool }) => tool.name), ...tools(false)] },
-      { id: "write", label: "Changes", description: "Each change requires a fresh approval.", tools: tools(true) },
+      { id: "write", label: "Changes", description: "Changes require write access. Team tool reviews apply.", tools: tools(true) },
     ],
     async setCredential(userId, payload) {
       const { secret, identity } = await verifyCredential(service, payload[name]);

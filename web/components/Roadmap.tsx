@@ -1,15 +1,15 @@
-import { extension, nativeDesktop } from "@/lib/downloads";
+import { extension, hasCurrentLinuxVsix, nativeDesktop } from "@/lib/downloads";
 import { GITHUB_URL, SITE_RELEASE_DATE, SITE_VERSION } from "@/lib/site";
 
 const milestones = [
   {
     version: `${SITE_VERSION} · ${SITE_RELEASE_DATE}`,
-    status: "Current",
+    status: "Current preview",
     points: [
-      "Routine connection refreshes preserve chats and pending approvals. Browser chat can keep working when one of your services is unavailable.",
-      "The approval inbox shows pending requests and recent decisions. If a service is busy, a request can return to the queue for review.",
-      `FlatCoworker ${nativeDesktop.version} adds web search on Windows and macOS and protects existing Git worktree files on Linux. The desktop preview is available as source only.`,
-      `FlatCode ${extension.version} for VS Code on Linux x64 keeps the optional watch for unfinished tasks active when you send a follow-up or compact the chat.`,
+      "The Marketplace includes 121 public connectors. FlatCrate grants control access. Team reviews are off by default. Admins choose exactly which read or write tools require approval.",
+      "In browser chat and FlatCoworker, search the public web, fetch a page or check an approval’s status in the original chat without submitting the action again.",
+      `FlatCoworker ${nativeDesktop.version} remembers linked project folders and offers an isolated Linux display for approved computer use. The desktop preview is source only.`,
+      `${hasCurrentLinuxVsix ? `FlatCode ${extension.version} for VS Code on Linux x64` : "The FlatCode source preview"} lets you choose a file or folder for optional project memory.`,
     ],
   },
   {

@@ -40,7 +40,7 @@ OS-protected storage when available. See [FlatClaw Gateway setup](README.md#flat
 | Models | supported providers and compatible endpoints | assigned models allowed by the user's OpenClaw agent |
 | Connections (MCP servers) | set up by you | company connections run on the server; managed mode turns off your own |
 | What the agent may do | your choice | the Portal checks company tools; panel rules guide local actions |
-| Approval | the question in the panel | the approvals page for actions that a connector holds for review |
+| Approval | the question in the panel | the approvals page for tools selected for team review or held by a connector |
 | How you start | pick a provider in the settings | the connect page, or FlatClaw in the list of providers |
 
 FlatClaw is the first entry in Kilo's own list of providers. Choosing it opens Kilo's own dialog, which asks for the
@@ -94,10 +94,13 @@ key for each installation, enters the Portal address and key in FlatCode and see
 for a free place, adds the provider's key and streams the answer back. The engine reads and changes files and runs
 commands on the laptop, and asks first where the rules say so.
 
-**A connection.** A Google send requires service write access in the selected FlatCrate as well as permission
-under the agent's tool policy. The Node connector returns a proposed request, not a sent message. The Portal seals it,
-records the reviewer's decision and rechecks access before sending. The [Workspace MCP reader](../mcp/public/README.md#google-workspace-reader)
-handles selected reads, never approved changes. [Direct-action connectors](../mcp/public/README.md#direct-action-connectors) can act immediately.
+**A connection.** A Google send requires write access in the selected FlatCrate and permission under the agent's
+tool policy. The Node connector composes the request. By default the Gateway claims it once, rechecks access and
+sends it. Administrators can select individual reads or writes under **Team tool reviews** for public and private
+services. For a selected tool the Gateway seals the request and waits for a human decision before dispatch.
+Saving a FlatCrate edit expires its pending Gateway requests. Turning review off never executes a pending request.
+Independent connector policies still apply.
+The [Workspace MCP reader](../mcp/public/README.md#google-workspace-reader) handles selected reads, never changes.
 
 **The administrator changes a rule.** The panel notices within five minutes, or at once when the server refuses
 something. It writes the new rules and has the engine read them again as soon as no session is running. What the server
@@ -117,7 +120,7 @@ package does not update itself. See [PUBLISHING.md](PUBLISHING.md).
 | Which models, how many tokens a week, how many requests at once | yes | shows only the allowed models |
 | Which connections and which of their tools | yes | shows only the allowed tools |
 | FlatCrate membership and file upload rights | yes | FlatCode can offer upload even when the server will refuse it |
-| Connector-requested human approvals | yes | FlatCoworker also confirms tool calls locally |
+| Team tool reviews and connector-required approvals | yes | FlatCoworker and browser chat submit for review without a second prompt |
 | Asking before a file is changed or a command is run | | yes |
 | Commands that are never run, files that are never read | | yes |
 | No other providers, no connections of one's own | | while connected to FlatClaw Gateway |
@@ -235,7 +238,7 @@ and agent tool policies and connector restrictions when listing and calling tool
 | The agent is talked into printing the key | The key never reaches the engine, its environment or a file. Only the extension has it. Tested: the agent's shell searched every program's environment and every file of the user and found it nowhere |
 | The agent calls the relay by itself, from its shell | It can, and gets only what its tools already give it: the server applies the same rules and approvals |
 | A stolen laptop or key | Issue one bearer key per device. Keys can expire and can be revoked individually. Last use is recorded |
-| A text the agent reads tells it to send something out | Restrict tool access. Only actions flagged by the connector wait for review in the Portal |
+| A text the agent reads tells it to send something out | Restrict write access and select sensitive tools for review. Team reviews are off by default |
 | A connector receives a local path that would be used on the server | The Gateway excludes server-path Drive transfers, Jira attachment transfers and selected cPanel file tools. These restrictions are separate from workspace file access. |
 | One person uses up the shared model | Optional weekly limit for each user, bounded model concurrency, and counts on the user's page |
 | Prompts in a log | The routes log ids, counts and field names. A test sends a marked text and looks for it in the logs and the database |

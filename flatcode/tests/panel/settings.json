@@ -11,6 +11,7 @@
   "workbench.colorTheme": "Default Dark Modern",
   "window.titleBarStyle": "custom",
   "window.dialogStyle": "custom",
+  "files.simpleDialog.enable": true,
   "window.commandCenter": false,
   "git.openRepositoryInParentFolders": "never",
   "workbench.tips.enabled": false,

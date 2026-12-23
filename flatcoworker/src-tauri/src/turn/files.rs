@@ -12,13 +12,17 @@ pub(super) fn workspace_label(space: &str) -> &'static str {
 
 pub(super) fn instructions(space: Option<&str>, local: bool, supported: bool) -> String {
     if !supported {
-        return "This model has no tools. You cannot browse files. If you need an unattached file, suggest attaching it, pasting an excerpt or selecting a model marked Tools.".into();
+        return "This model has no tools. You cannot browse files or check service access. \
+                Do not infer that services are disconnected. Suggest selecting a model marked Tools. \
+                For project files, the user can also attach a file or paste an excerpt."
+            .into();
     }
     if space.is_none() && !local {
-        return "No project is open. Only explicitly attached files are available.".into();
+        return "No project folder is open. You cannot browse local or shared project folders."
+            .into();
     }
     let mut text = String::from(
-        "For file questions, use the listed file tools without requiring attachments. \
+        "For project file questions, use the listed file tools without requiring attachments. \
          List the relevant folder if the path is unknown (empty path for root). \
          Read UTF-8 files up to 64,000 bytes or extract text from PDFs up to 16 MiB \
          (up to 64,000 bytes of text; no OCR). \
@@ -164,9 +168,12 @@ mod tests {
         assert!(both.contains("list_workspace_files") && both.contains("list_files"));
         let personal = instructions(Some("personal"), false, true);
         assert!(personal.contains("Personal workspace") && !personal.contains("read_file"));
+        let chat = instructions(None, false, true);
+        assert!(chat.contains("project folder") && !chat.contains("Only explicitly attached"));
         assert!(!instructions(None, true, true).contains("read_workspace_file"));
         let disabled = instructions(Some(&team), true, false);
         assert!(disabled.contains("cannot browse") && !disabled.contains("read_file"));
+        assert!(disabled.contains("check service access") && disabled.contains("marked Tools"));
     }
 
     #[test]

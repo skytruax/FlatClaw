@@ -2,8 +2,11 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/lib/db/client";
 import { jiraBinding, readJiraCredential } from "@/lib/credentials/jira";
+import { readJson } from "@/lib/flatcode/completion";
+import { reportFailure } from "@/lib/http/failure";
 import { isServiceEnabled } from "../../managed-mcp";
 import { providerJson } from "../provider-api";
+import { JiraRejection } from "./rejection";
 
 const api = "/rest/api/3";
 const wiki = "/wiki/api/v2";
@@ -19,28 +22,61 @@ const ref = z.union([z.strictObject({ id }), z.strictObject({ name: short })]);
 const user = z.strictObject({ accountId: account });
 const option = z.union([text, z.number(), z.boolean(), ref, user,
   z.strictObject({ value: short, child: z.strictObject({ value: short }).optional() })]);
+const custom = z.union([option, z.array(option).max(100), z.null()]);
+const supported = (value: object) => Object.keys(value).every(k =>
+  /^(?:summary|description|environment|assignee|reporter|duedate|parent|labels|priority|resolution|components|fixVersions|versions|timetracking|customfield_\d+)$/.test(k));
 const fields = z.object({
   summary: short, description: text.nullable(), environment: text.nullable(), labels: z.array(short).max(100),
   assignee: user.nullable(), reporter: user, duedate: z.iso.date().nullable(), parent: z.strictObject({ key: issue }).nullable(),
   priority: ref, resolution: ref.nullable(), components: z.array(ref).max(100), fixVersions: z.array(ref).max(100),
   versions: z.array(ref).max(100), timetracking: z.strictObject({ originalEstimate: duration.optional(), remainingEstimate: duration.optional() }),
-}).partial().catchall(z.union([option, z.array(option).max(100), z.null()])).refine(value =>
-  Object.keys(value).every(k => /^(?:summary|description|environment|assignee|reporter|duedate|parent|labels|priority|resolution|components|fixVersions|versions|timetracking|customfield_\d+)$/.test(k)));
+}).partial().catchall(custom).refine(supported);
+
+// Validate independently of the composer. Older proposals can contain bare
+// names in additional_fields. Only an explicit id selects a component/version by ID.
+const line = z.string().trim().min(1).max(255).regex(/^[^\p{Cc}]+$/u);
+const createId = z.union([z.string().regex(/^[1-9]\d{0,23}$/), z.int().positive()]).transform(String);
+const createRef = z.union([line.transform(name => ({ name })), z.strictObject({ name: line }), z.strictObject({ id: createId })]);
+const list = (value: unknown) => typeof value === "string" ? value.split(",", 101) : value;
+const refs = z.preprocess(list, z.array(createRef).max(100)).optional();
+const create = z.strictObject({
+  project_key: z.string().trim().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/).toUpperCase(),
+  issue_type: z.union([line, z.int().positive()]).transform(String)
+    .refine(v => !/^\d+$/.test(v) || createId.safeParse(v).success),
+  fields: z.object({
+    ...fields.shape, summary: line, priority: createRef.optional(), resolution: createRef.nullish(),
+    labels: z.preprocess(list, z.array(line.regex(/^\S+$/)).max(100)).optional(),
+    components: refs, fixVersions: refs, versions: refs,
+    parent: z.union([z.strictObject({ id: createId }), z.strictObject({ key: issue.regex(/(?:^|-)[1-9]\d*$/) }).transform(({ key }) =>
+      /^\d+$/.test(key) ? { id: key } : { key })]).nullish(),
+  }).catchall(custom).refine(supported),
+});
 const storage = z.string().min(1).max(250_000).refine(s => !s.replace(
   /<\/?(?:p|h[1-6]|strong|b|i|em|u|s|del|blockquote|ol|ul|li|code|pre|br|hr|table|thead|tbody|tr|td|th|a)\s*\/?>|<a href="https:\/\/[^"<>\s]+">/gi, "").includes("<"));
 const page = { page_id: id, body: storage };
 const edit = { ...page, version: z.int().min(1).max(2_147_483_646), minor: z.boolean().optional(), message: short.optional() };
 const section = z.strictObject({ ...edit, heading_text: short, begin: z.int().positive(), end: z.int().positive() });
 
-function adf(value: string) {
-  return { version: 1, type: "doc", content: value.split(/\r?\n/).map(line => ({
-    type: "paragraph", content: line ? [{ type: "text", text: line }] : [],
-  })) };
+function adf(value: string, formatted = false) {
+  return { version: 1, type: "doc", content: value.split(/\r\n?|\n/).map(line => {
+    // Blank paragraphs have no inline nodes. Never accept caller-supplied
+    // ADF, mentions, links or embeds in place of reviewed text.
+    if (!formatted || !line) return { type: "paragraph", content: line ? [{ type: "text", text: line }] : [] };
+    const heading = /^(#{1,6})[ \t]+(\S.*)$/.exec(line);
+    const parts = (heading?.[2] ?? line).split(/(`[^`]+`|\*\*[^*]+\*\*)/);
+    const content = parts.flatMap((part, index) => {
+      if (!part) return [];
+      if (index % 2 === 0) return [{ type: "text", text: part }];
+      const code = part.startsWith("`");
+      return [{ type: "text", text: part.slice(code ? 1 : 2, code ? -1 : -2), marks: [{ type: code ? "code" : "strong" }] }];
+    });
+    return heading ? { type: "heading", attrs: { level: heading[1].length }, content } : { type: "paragraph", content };
+  }) };
 }
 
-function jiraFields(data: z.output<typeof fields>) {
-  return { ...data, description: data.description ? adf(data.description) : data.description,
-    environment: data.environment ? adf(data.environment) : data.environment };
+function jiraFields(data: z.output<typeof fields> | z.output<typeof create>["fields"], formatted = false) {
+  return { ...data, description: data.description ? adf(data.description, formatted) : data.description,
+    environment: data.environment ? adf(data.environment, formatted) : data.environment };
 }
 
 function invalid(): never { throw new Error("Invalid Atlassian approval"); }
@@ -71,7 +107,7 @@ function replaceSection(a: z.output<typeof section>, current: unknown) {
   return updatePage({ ...a, body: source.slice(0, a.begin) + a.body + source.slice(a.end) }, p.title);
 }
 
-type RequestPlan = { method: string; path: string; json?: unknown };
+type RequestPlan = { method: string; path: string; json?: unknown; createProject?: string };
 
 // Never replay a transcript-supplied method, URL, headers, or raw API body.
 async function plan(tool: string, args: unknown, readPage: (id: string) => Promise<unknown>): Promise<RequestPlan> {
@@ -81,10 +117,14 @@ async function plan(tool: string, args: unknown, readPage: (id: string) => Promi
       return { method: "DELETE", path: `${api}/attachment/${a.attachment_id}` };
     }
     case "create_issue": case "jira_create_issue": {
-      const a = z.strictObject({ project_key: z.string().regex(/^[A-Za-z0-9_]{1,64}$/), issue_type: short, fields }).parse(args);
-      if (!a.fields.summary) invalid();
-      return { method: "POST", path: `${api}/issue`, json: { fields: { ...jiraFields(a.fields),
-        project: { key: a.project_key }, issuetype: { name: a.issue_type } } } };
+      const result = create.safeParse(args);
+      if (!result.success) {
+        const field = result.error.issues[0]?.path[0];
+        throw new JiraRejection(field === "project_key" ? "jira_project" : field === "issue_type" ? "jira_type" : "jira_fields");
+      }
+      const { project_key: key, issue_type: type, fields } = result.data;
+      return { method: "POST", path: `${api}/issue`, createProject: key, json: { fields: { ...jiraFields(fields, true),
+        project: { key }, issuetype: /^\d+$/.test(type) ? { id: type } : { name: type } } } };
     }
     case "update_issue": case "jira_update_issue": {
       const a = z.strictObject({ issue_key: issue, fields, comment: text.optional(), visibility, worklog: duration.optional(), started }).parse(args);
@@ -168,12 +208,50 @@ async function plan(tool: string, args: unknown, readPage: (id: string) => Promi
 const envelope = z.strictObject({ workspace: short, binding: z.string().regex(/^[a-f0-9]{64}$/),
   tool: short, args: z.record(z.string(), z.unknown()) });
 
+// Only the status and known Jira field keys can select guidance. Never log
+// provider diagnostics or follow the URL from a create response.
+async function createReceipt(send: () => Promise<Response>, project: string, workspace: string) {
+  let status: number | undefined;
+  try {
+    const response = await send();
+    status = response.status;
+    if (status === 400 || status === 422) {
+      const { errors } = z.object({ key: z.never().optional(), id: z.never().optional(),
+        errors: z.record(z.string(), z.unknown()).optional() }).parse(await readJson(response, 64 * 1024));
+      if (errors && Object.hasOwn(errors, "project")) throw new JiraRejection("jira_project");
+      if (errors && Object.hasOwn(errors, "issuetype")) throw new JiraRejection("jira_type");
+      throw new JiraRejection("jira_fields");
+    }
+    if (status !== 200 && status !== 201) {
+      await response.body?.cancel();
+      if (status === 401 || status === 403) throw new JiraRejection("jira_access");
+      if (status === 429) throw new JiraRejection("jira_limit");
+      reportFailure("Jira issue creation could not be confirmed", { status });
+      return null;
+    }
+    const { key } = z.object({ key: z.string().regex(/^[A-Z][A-Z0-9_]{0,63}-[1-9]\d{0,23}$/),
+      errors: z.strictObject({}).optional(), errorMessages: z.tuple([]).optional(), error: z.never().optional(),
+    }).parse(await readJson(response, 64 * 1024));
+    if (key.split("-")[0] !== project) invalid();
+    return { summary: `Created Jira issue [${key}](${workspace}/browse/${key}).` };
+  } catch (error) {
+    if (error instanceof JiraRejection) throw error;
+    // A transport failure or an ambiguous receipt may follow a successful
+    // POST. Do not throw a retryable exception in the transcript queue.
+    reportFailure("Jira issue creation could not be confirmed", { status });
+    return null;
+  }
+}
+
 export async function executeJiraApproval(input: {
   kind: string; composedRequest: unknown; requestedByAgentId?: string; targetUserId?: string; approverUserId?: string;
-}): Promise<{ summary: string }> {
+  canDispatch?: () => Promise<boolean>;
+}): Promise<{ summary: string } | null> {
   if (!input.requestedByAgentId || !input.approverUserId || !input.composedRequest ||
       Buffer.byteLength(JSON.stringify(input.composedRequest)) > 512 * 1024) invalid();
-  const req = envelope.parse(input.composedRequest);
+  const parsed = envelope.safeParse(input.composedRequest);
+  if (!parsed.success) invalid();
+  const req = parsed.data;
   if (req.tool !== input.kind) invalid();
   const { requestedByAgentId, approverUserId } = input;
   const owner = () => db.select({ id: schema.users.id }).from(schema.users)
@@ -193,17 +271,24 @@ export async function executeJiraApproval(input: {
   };
   // Refresh and the section re-read can straddle a disconnect or switch.
   const active = async () => await isServiceEnabled("jira") && owner() === approverUserId && jiraBinding(approverUserId) === req.binding;
-  const { method, path, json } = await plan(req.tool, req.args, async pageId => {
+  const { method, path, json, createProject } = await plan(req.tool, req.args, async pageId => {
     if (!await active()) invalid();
     return providerJson(endpoint(`${wiki}/pages/${pageId}?body-format=storage`), { headers },
       creds.auth === "oauth" ? creds.accessToken : creds.apiToken).catch(invalid);
   });
-  if (!await active()) invalid();
+  if ((input.canDispatch && !await input.canDispatch()) || !await active()) invalid();
   const url = endpoint(path);
-  const response = await fetch(url.href, {
+  const send = () => fetch(url.href, {
     method, redirect: "error", credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(15_000),
     headers: { ...headers, ...(json !== undefined && { "Content-Type": "application/json" }) }, body: JSON.stringify(json),
   });
-  if (!response.ok) throw new Error(`Atlassian refused approved action (${response.status})`);
+  if (createProject) return createReceipt(send, createProject, creds.workspaceUrl);
+  const response = await send();
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`Atlassian did not confirm approved action (${response.status})`);
+  }
+  await response.body?.cancel();
+  if (response.status === 202) return null;
   return { summary: `${req.tool}: ${method} ${path.split("?")[0]} (${response.status})` };
 }

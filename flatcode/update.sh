@@ -12,7 +12,7 @@ if ! command -v code >/dev/null; then
   echo 'VS Code CLI not found. Add code to PATH first.' >&2
   exit 1
 fi
-if [[ ! -f "$source" || "$root/build/source.py" -nt "$source" || "$root/upstream.json" -nt "$source" ]]; then
+if [[ ! -f "$source" || "$root/build/source.py" -nt "$source" || "$root/panel/memory-files.js" -nt "$source" || "$root/upstream.json" -nt "$source" ]]; then
   "$root/build/from-source.sh" local
   source="$local_build"
 fi

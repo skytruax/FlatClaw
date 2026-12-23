@@ -1,5 +1,7 @@
 import type { panelConfig } from "@/lib/flatcode/panel-config";
 import { sourceLabels } from "@/lib/flatcode/model-groups";
+import { refreshApprovals } from "./browser-approvals";
+import type { Exchange } from "./browser-turn";
 
 export type Root = { id: string; name: string; kind: "personal" | "flatcrate" | "shared"; files: "read" | "write" };
 export type Model = { id: string; name: string; tools: boolean; images: boolean; source: string };
@@ -78,6 +80,9 @@ export async function connect(account: string, agent: string, project: string, l
   const selected = models.find(m => `flatclaw/${m.id}` === model);
   if (!selected) throw new Error("The assigned model is unavailable.");
   const services = Object.keys(mcp).filter(id => validId.test(id) && mcp[id].enabled);
+  // For display only. Tool access is established by the current tools/list.
+  const builtins = services.includes("essentials") && Array.isArray(panel.builtInTools) ? panel.builtInTools : [];
+  const webTools = ["web_search", "web_fetch"].filter(name => builtins.includes(name));
   const names = new Map([["google", "Google Workspace"], ["jira", "Jira and Confluence"], ["fireflies", "Fireflies"],
     ["slack", "Slack"], ["figma", "Figma"]]);
   const connections = services.filter(id => id !== "essentials").map(id => ({
@@ -112,8 +117,10 @@ export async function connect(account: string, agent: string, project: string, l
 
   return {
     scopeKey: JSON.stringify([account, agent, project]), active, projects, roots: visible, models,
-    defaultModel: selected, services, connections, revision, instructions: panel.instructions, files, rpc,
+    defaultModel: selected, services, connections, webTools, revision, instructions: panel.instructions, files, rpc,
     revalidate: (signal?: AbortSignal) => session(project, revision, signal),
+    refreshApprovals: (thread: Exchange[], signal: AbortSignal) =>
+      refreshApprovals(thread, account, agent, AbortSignal.any([lifetime, signal]), stale),
     complete: (body: object, signal: AbortSignal) => {
       const json = JSON.stringify(body);
       if (new TextEncoder().encode(json).length > maxBytes) throw new Error("Start a new chat or send fewer attachments. Requests are limited to 8 MiB.");

@@ -34,6 +34,19 @@ fn summaries(items: &Value, resolved: bool) -> Result<Vec<Value>, String> {
                     .filter(|s| matches!(*s, "approved" | "denied" | "done" | "expired" | "failed"))
                     .ok_or(BAD_REPLY)?;
                 entry["decision"] = json!(decision);
+                if source == "gateway" && decision == "failed" && service == "jira" {
+                    if let Some(reason) = crate::turn::jira_rejection(&item["rejection"]) {
+                        entry["reason"] = json!(reason);
+                    }
+                }
+                if source == "gateway" && decision == "done" && service == "jira" {
+                    if let Some(text) = item["executionSummary"]
+                        .as_str()
+                        .filter(|s| crate::turn::jira_confirmation(s))
+                    {
+                        entry["executionSummary"] = json!(text);
+                    }
+                }
             }
             Ok(entry)
         })
@@ -59,7 +72,7 @@ fn run_id(id: &str) -> bool {
 }
 
 impl Client {
-    // This is intentionally a GET-only projection. Decisions are never IPC actions.
+    // The device projection is always GET-only. Decisions require a separate human session.
     pub async fn approval_list(&self) -> Result<Value, String> {
         let response = self.send(Method::GET, "/approvals", 30, |req| req).await?;
         let reply = self.read_json(response).await?;

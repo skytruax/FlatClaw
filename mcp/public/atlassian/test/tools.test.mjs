@@ -89,6 +89,32 @@ for (const auth of ["form", "oauth"]) test(`compiled stdio server with offline $
       assert.doesNotMatch(JSON.stringify(r), /synthetic-|Authorization|Bearer/);
     }));
   });
+  await t.test("issue creation reviews canonical fields and refuses conflicting or malformed inputs", async () => {
+    for (const name of ["create_issue", "jira_create_issue"]) {
+      const args = { project_key: " test ", issue_type: 10022, summary: " Example " };
+      const result = await call(name, { ...args, priority_name: "High", labels: "one, two", components: ["API", { id: 31 }],
+        assignee: "accountid:acct", parent_key: "TEST-7", additional_fields: { fixVersions: ["2026", { id: "4" }], customfield_1: 0 } });
+      assert.ok(!result.isError);
+      assert.deepEqual(JSON.parse(result.content[0].text).composedRequest.args, {
+        project_key: "TEST", issue_type: "10022", fields: { summary: "Example", priority: { name: "High" }, labels: ["one", "two"],
+          components: [{ name: "API" }, { id: "31" }], assignee: { accountId: "acct" }, parent: { key: "TEST-7" },
+          fixVersions: [{ name: "2026" }, { id: "4" }], customfield_1: 0 },
+      });
+      for (const change of [
+        { project_key: "123" }, { issue_type: " " }, { issue_type: 1.5 }, { issue_type: "9".repeat(25) }, { summary: "a\nb" },
+        { labels: ["two words"] }, { components: "api,,ops" }, { priority: "Low", priority_name: "High" },
+        { parent_key: "0" }, { parent_key: "TEST-0" }, { components: Array(101).fill("API").join(",") },
+        { assignee: "accountid:acct", assignee_account_id: null }, { parent_key: "TEST-7", additional_fields: { parent: "TEST-9" } },
+        { additional_fields: '{"project":{"key":"OTHER"}}' }, { additional_fields: { issuetype: { id: "2" } } },
+        { additional_fields: { summary: "private-marker" } }, { additional_fields: { priority: { id: "1", name: "High" } } },
+        { additional_fields: { description: { type: "doc", content: [] } } }, { additional_fields: { customfield_1: { url: "private-marker" } } },
+      ]) {
+        const bad = await call(name, { ...args, ...change });
+        assert.equal(bad.isError, true, name);
+        assert.doesNotMatch(JSON.stringify(bad), /private-marker|PENDING_HUMAN_APPROVAL/);
+      }
+    }
+  });
   await t.test("deny proxies, hostile IDs, uploads, redirects, credential echoes, oversized responses and forged approvals", async () => {
     for (const [name, args] of [
       ["jira_request", {}], ["jira_call", {}], ["attach_file_to_issue", {}], ["download_attachment", { ...attachment, out_path: "unsafe" }],

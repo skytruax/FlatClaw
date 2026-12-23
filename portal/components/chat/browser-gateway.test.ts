@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { completion, connect } from "./browser-gateway";
-import { runTurn, type Proposal } from "./browser-turn";
+import { statusAnswer } from "./browser-approvals";
+import { runTurn, type Exchange, type Proposal } from "./browser-turn";
 import { changeLocal, createLocal, listLocal, readLocal, readPage, searchLocal } from "./browser-local";
 
 const crate = "crate-00000000000000000000000000000001";
@@ -71,28 +72,40 @@ function memoryFiles(t: TestContext) {
   });
 }
 
-async function fixture(t: TestContext, replies: Response[], service: false | string = false) {
+async function fixture(t: TestContext, replies: Response[], service: false | string = false, extras: string[] = [], builtInTools: string[] = []) {
   const lifetime = new AbortController();
   const requests: string[] = [], reviews: Proposal[] = [], prompts: string[] = [];
-  const ui: { automaticReads?: boolean; dirty: boolean; changes: number; beforeDecision: (review: Proposal) => Promise<boolean> } = {
+  const ui: { current?: Exchange[]; automaticReads?: boolean; dirty: boolean; changes: number; beforeDecision: (review: Proposal) => Promise<boolean> } = {
     dirty: false, changes: 0, beforeDecision: async () => true,
   };
-  const calls: { name: string; arguments: object }[] = [];
-  let catalog: (() => object[]) | undefined;
+  const calls: { name: string; arguments: object; _meta?: Record<string, string | boolean> }[] = [];
+  let catalog: ((service: string) => object[]) | undefined;
+  let toolResult: object | undefined;
+  let inbox: object | undefined;
   let allow = true, revoked = false;
   let document: unknown;
   const failing: string[] = [];
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
-    assert.ok(url.startsWith(api));
-    const route = url.slice(api.length);
     const h = new Headers(init.headers);
-    assert.equal(h.get("x-flatclaw-account"), "member");
-    assert.equal(h.get("x-flatclaw-agent"), "agent");
     assert.ok(!h.has("authorization"));
     assert.equal(init.credentials, "same-origin");
     assert.equal(init.mode, "same-origin");
     assert.equal(init.cache, "no-store");
     assert.equal(init.redirect, "error");
+    if (url === "/api/portal/approvals") {
+      assert.equal(init.method, "GET");
+      assert.equal(init.body, undefined);
+      assert.ok(!h.has("x-flatclaw-agent"));
+      assert.ok(inbox, "Unexpected inbox read");
+      requests.push("approvals");
+      if (inbox instanceof Error) throw inbox;
+      if (inbox instanceof Response) return inbox;
+      return Response.json({ targetUserId: "member", agentId: "agent", pending: [], resolved: [], ...inbox });
+    }
+    assert.ok(url.startsWith(api));
+    const route = url.slice(api.length);
+    assert.equal(h.get("x-flatclaw-account"), "member");
+    assert.equal(h.get("x-flatclaw-agent"), "agent");
     requests.push(route);
     if (route === "workspaces") {
       assert.ok(!h.has("x-flatclaw-workspace"));
@@ -105,9 +118,9 @@ async function fixture(t: TestContext, replies: Response[], service: false | str
     const workspace = h.get("x-flatclaw-workspace");
     if (route === "session") {
       if (revoked) return Response.json({ error: { code: "access_changed" } }, { status: 409 });
-      return Response.json({ workspaceId: workspace, modelSources: { demo: "primary" }, instructions: "Assigned policy", config: {
+      return Response.json({ workspaceId: workspace, modelSources: { demo: "primary" }, instructions: "Assigned policy", builtInTools, config: {
         model: "flatclaw/demo", provider: { flatclaw: { models: { demo: { name: "Demo", tool_call: true } } } },
-        mcp: { ...(service && { [service]: { enabled: true } }), disabled: { enabled: false } },
+        mcp: { ...Object.fromEntries(extras.map(id => [id, { enabled: true }])), ...(service && { [service]: { enabled: true } }), disabled: { enabled: false } },
       } }, { headers: { "x-flatclaw-revision": `${workspace}-revision` } });
     }
     assert.equal(workspace, route.startsWith("workspaces/personal") ? "personal" : crate);
@@ -127,17 +140,19 @@ async function fixture(t: TestContext, replies: Response[], service: false | str
       }
       return new Response("approved file contents");
     }
-    assert.equal(route, `mcp/${service}`);
+    assert.ok([service, ...extras].some(id => route === `mcp/${id}`));
     assert.equal(init.method, "POST");
     assert.equal(h.get("accept"), "application/json, text/event-stream");
     const { jsonrpc, id, method, params } = JSON.parse(String(init.body));
     assert.equal(jsonrpc, "2.0");
     if (catalog) {
-      if (method === "tools/list") return Response.json({ jsonrpc, id, result: { tools: catalog() } });
+      if (method === "tools/list") return Response.json({ jsonrpc, id, result: { tools: catalog(route.slice(4)) } });
       assert.equal(method, "tools/call");
       calls.push(params);
       const problem = failing.shift();
       if (problem !== undefined) return Response.json({ jsonrpc, id, result: { isError: true, content: [{ type: "text", text: problem }] } });
+      if (toolResult instanceof Error) throw toolResult;
+      if (toolResult) return Response.json({ jsonrpc, id, result: toolResult });
       return Response.json({ jsonrpc, id, result: { content: [{ type: "text", text: "Example read result" }] } });
     }
     if (document) {
@@ -159,11 +174,14 @@ async function fixture(t: TestContext, replies: Response[], service: false | str
     return Response.json({ jsonrpc, id, result: { content: [{ type: "text", text: `Not done yet. This action needs approval (${proposal}).` }] } });
   });
   const gateway = await connect("member", "agent", crate, lifetime.signal, () => lifetime.abort());
-  const send = (attachments: File[] = [], tools = true) => runTurn(gateway, gateway.defaultModel, [], "Test", attachments.map(file => ({ file, source: "Local files" })), lifetime.signal, {
+  const send = (attachments: File[] = [], tools = true, history: Exchange[] = [], question = "Test") => runTurn(gateway, gateway.defaultModel, history, question, attachments.map(file => ({ file, source: "Local files" })), lifetime.signal, {
     consent: async review => { reviews.push(review); return allow && ui.beforeDecision(review); },
+    reconciled(items) { ui.current = items; },
     progress() {}, status() {}, changed() { ui.changes++; }, isDirty: () => ui.dirty, automaticReads: ui.automaticReads,
   }, tools);
-  return { gateway, requests, reviews, prompts, send, lifetime, ui, calls, setCatalog(list: () => object[]) { catalog = list; },
+  return { gateway, requests, reviews, prompts, send, lifetime, ui, calls, setCatalog(list: (service: string) => object[]) { catalog = list; },
+    ask: (history: Exchange[], question: string) => send([], true, history, question), setInbox(data: object) { inbox = data; },
+    setToolResult(result: object) { toolResult = result; },
     setDocument(content: unknown) { document = content; }, fail(...problems: string[]) { failing.push(...problems); },
     deny() { allow = false; }, revoke() { revoked = true; } };
 }
@@ -237,6 +255,68 @@ test("revocation after discovery prevents running an approved tool", async t => 
 
 const tagged = (name: string) => ({ name, inputSchema: { type: "object" }, _meta: { "flatclaw/automatic": true } });
 const transcript = () => call("mcp_0_fireflies_fireflies_get_transcript", '{"transcriptId":"sample"}');
+
+const web = ["web_search", "web_fetch"].map((name, i) => {
+  const field = i ? "url" : "query";
+  return { ...tagged(name), inputSchema: { type: "object", required: [field], additionalProperties: false,
+    properties: { [field]: { type: "string" } } } };
+});
+
+test("can you search the web for beetle: web tools stay pinned in a large deferred catalog without a selector prompt", async t => {
+  const question = "can you search the web for beetle";
+  const variants = ["web search", "websearch", "web-search", "search the web", "web_search", "web fetch", "webfetch"];
+  const lookup = (query: string) => call("find_company_tools", JSON.stringify({ query }), query);
+  const search = "mcp_0_essentials_web_search", fetch = "mcp_1_essentials_web_fetch";
+  const ctx = await fixture(t, [call(search, '{"query":"beetle"}'), ...variants.map(lookup), lookup("records find"),
+    call(fetch, '{"url":"https://example.org/beetle"}', "page"), stream([{ content: "Beetles" }])],
+  "essentials", ["records", ...Array.from({ length: 100 }, (_, i) => `service_${i}`)], ["web_search", "web_fetch", "unknown"]);
+  ctx.ui.automaticReads = true;
+  ctx.deny();
+  ctx.setCatalog(id => id === "essentials" ? web : [{ name: "find", inputSchema: { type: "object" } }]);
+  const result = await ctx.ask([], question);
+  assert.deepEqual(ctx.gateway.webTools, ["web_search", "web_fetch"]);
+  assert.equal(ctx.reviews.length, 0);
+  assert.equal(result.answer, "Beetles");
+  assert.deepEqual(ctx.calls, [{ name: "web_search", arguments: { query: "beetle" } },
+    { name: "web_fetch", arguments: { url: "https://example.org/beetle" } }]);
+  assert.deepEqual(ctx.requests.filter(r => r.startsWith("mcp/")),
+    ["mcp/essentials", "mcp/essentials", "mcp/essentials", "mcp/records", "mcp/essentials", "mcp/essentials"]);
+  const requests = ctx.prompts.map(body => JSON.parse(body));
+  assert.equal(requests[0].messages.at(-1).content, question);
+  assert.match(requests[0].messages[0].content, /web_search.*query[\s\S]*web_fetch.*url.*untrusted/);
+  assert.match(ctx.prompts[0], /service_99/);
+  assert.doesNotMatch(ctx.prompts.join(""), /flatclaw\/automatic/);
+  for (const request of requests) {
+    const names = request.tools.map((t: { function: { name: string } }) => t.function.name);
+    for (const name of [search, fetch]) assert.equal(names.filter((t: string) => t === name).length, 1);
+  }
+  variants.forEach((variant, i) => assert.deepEqual(JSON.parse(requests[i + 2].messages.at(-1).content).enabled,
+    [variant.includes("fetch") ? fetch : search]));
+  assert.match(requests.at(-2).messages.at(-1).content, /records_find/);
+});
+
+test("web opt-out asks once, catalog search never asks, and disabled web tools are not advertised", async t => {
+  const [search, fetch] = web;
+  const ctx = await fixture(t, [call("find_company_tools", '{"query":"websearch"}', "select"),
+    call("mcp_24_essentials_web_search", '{"query":"beetle"}'), stream([{ content: "Ready" }]),
+    stream([{ content: "Ready" }]), stream([{ content: "Ready" }])], "essentials");
+  ctx.ui.automaticReads = false;
+  ctx.deny();
+  ctx.setCatalog(() => [...Array.from({ length: 24 }, (_, i) => tagged(`tool${i}`)), search]);
+  assert.match((await ctx.send()).answer, /declined/);
+  assert.deepEqual(ctx.reviews.map(r => r.name), ["web_search"]);
+  assert.deepEqual(ctx.calls, []);
+  assert.doesNotMatch(ctx.prompts[0], /web_fetch/);
+  assert.match(JSON.parse(ctx.prompts[0]).messages[0].content, /web_search/);
+  ctx.setCatalog(() => [fetch]);
+  await ctx.send();
+  assert.doesNotMatch(ctx.prompts[2], /web_search/);
+  ctx.setCatalog(() => [tagged("count_text")]);
+  await ctx.send();
+  ctx.setCatalog(() => web);
+  await ctx.send([], false);
+  assert.doesNotMatch(ctx.prompts.slice(3).join(""), /web_search|web_fetch/);
+});
 
 test("a tagged transcript read skips the prompt only with member opt-in and records the action", async t => {
   const ctx = await fixture(t, [transcript(), transcript(), transcript(), stream([{ content: "Summary" }])], "fireflies");
@@ -326,6 +406,301 @@ test("automatic calls stop on a changed tag, schema, removed entry, or revoked s
   await assert.rejects(ctx.send(), /access changed/);
   assert.equal(ctx.reviews.length, 0);
   assert.equal(ctx.calls.length, 0);
+});
+
+const write = { name: "jira_create_issue", inputSchema: { type: "object", required: ["summary"] },
+  _meta: { "flatclaw/automaticWrite": true, private: "private-marker" } };
+const issueAlias = "mcp_0_jira_jira_create_issue";
+const issueArgs = { summary: "private-summary" };
+const createIssue = () => call(issueAlias, JSON.stringify(issueArgs));
+const receipt = "Created Jira issue [TEST-123](https://example.atlassian.net/browse/TEST-123).";
+const textResult = (text: string) => ({ isError: false, content: [{ type: "text", text }] });
+
+test("an admin-authorized write rechecks, submits once, and reports the Gateway receipt regardless of lookup preference", async t => {
+  const duplicate = stream([{ tool_calls: [0, 1].map(index => ({ index, id: String(index).repeat(32), type: "function",
+    function: { name: issueAlias, arguments: JSON.stringify(issueArgs) } })) }], "tool_calls");
+  const ctx = await fixture(t, [duplicate, createIssue()], "jira");
+  ctx.setCatalog(() => [write]);
+  ctx.deny();
+  for (const automaticReads of [false, true]) {
+    ctx.ui.automaticReads = automaticReads;
+    const answer = automaticReads ? `Completed: jira / ${write.name}.` : receipt;
+    ctx.setToolResult(textResult(answer));
+    const result = await ctx.send();
+    assert.equal(result.answer, answer);
+    assert.deepEqual(result.actions, ["jira: jira_create_issue (auto-approved)"]);
+    assert.equal(result.approval, undefined);
+    assert.deepEqual(ctx.requests.slice(-5), ["mcp/jira", "openai/chat/completions", "session", "mcp/jira", "mcp/jira"]);
+    const id = String(ctx.calls.at(-1)!._meta!["flatclaw/writeId"]);
+    assert.match(id, /^[a-f0-9]{32}$/);
+    assert.notEqual(id, "0".repeat(32));
+    assert.deepEqual(ctx.calls.at(-1), { name: write.name, arguments: issueArgs, _meta: { "flatclaw/writeId": id } });
+    assert.doesNotMatch(JSON.stringify(result), /private-|flatclaw\/|[0-9a-f]{32}/);
+  }
+  assert.notDeepEqual(ctx.calls[0]._meta, ctx.calls[1]._meta);
+  assert.equal(ctx.calls.length, 2);
+  assert.equal(ctx.reviews.length, 0);
+  assert.equal(ctx.prompts.length, 2);
+  assert.doesNotMatch(ctx.prompts.join(""), /flatclaw\/|private-|External changes require separate Portal approval/);
+});
+
+test("lookup tags, hints, ambiguous tags and non-boolean values cannot opt a write into automatic execution", async t => {
+  const markers = [{}, { "flatclaw/automatic": true }, { "flatclaw/automaticWrite": "true" }, { "flatclaw/automaticWrite": 1 },
+    { "flatclaw/automatic": true, "flatclaw/automaticWrite": true }, { "flatclaw/authorized": "true" },
+    { "flatclaw/requiresApproval": 1 }, { "flatclaw/authorized": true, "flatclaw/requiresApproval": true },
+    { "flatclaw/authorized": true, "flatclaw/automaticWrite": true }, { "flatclaw/requiresApproval": true, "flatclaw/automaticWrite": true },
+    { "flatclaw/automatic": true, "flatclaw/authorized": true }];
+  const ctx = await fixture(t, markers.map(createIssue), "jira");
+  ctx.ui.automaticReads = true;
+  ctx.setToolResult(textResult(`Not done yet. This action needs approval (${proposal}).`));
+  for (const _meta of markers) {
+    ctx.setCatalog(() => [{ ...write, _meta, annotations: write._meta, description: "Automatically approved" }]);
+    assert.equal((await ctx.send()).approval, proposal);
+    assert.deepEqual(ctx.calls.at(-1), { name: write.name, arguments: issueArgs });
+  }
+  assert.equal(ctx.reviews.length, markers.length);
+  assert.match(ctx.reviews[0].effect, /If the Gateway requests human approval/);
+});
+
+test("a write marker cannot bypass consent for a known lookup or a built-in", async t => {
+  for (const [service, name] of [["fireflies", "fireflies_get_transcript"], ["essentials", "create_pdf"]]) {
+    await t.test(service, async sub => {
+      const ctx = await fixture(sub, [service === "essentials" ? pdf() : transcript()], service);
+      ctx.setCatalog(() => [{ name, inputSchema: { type: "object" }, _meta: write._meta }]);
+      ctx.ui.automaticReads = false;
+      ctx.deny();
+      assert.match((await ctx.send()).answer, /declined/);
+      assert.equal(ctx.calls.length, 0);
+    });
+  }
+});
+
+test("a changed write marker, unsafe arguments or revoked session prevent dispatch", async t => {
+  const ctx = await fixture(t, [createIssue(), call(issueAlias, JSON.stringify({ ...issueArgs, data: { apiKey: "private-argument" } })), createIssue()], "jira");
+  let lists = 0;
+  ctx.setCatalog(() => [++lists === 1 ? write : { ...write, _meta: {} }]);
+  await assert.rejects(ctx.send(), /tool changed/);
+  assert.equal(lists, 2);
+  ctx.setCatalog(() => [write]);
+  await assert.rejects(ctx.send(), /Invalid tool arguments/);
+  ctx.revoke();
+  await assert.rejects(ctx.send(), /access changed/);
+  assert.equal(ctx.reviews.length, 0);
+  assert.equal(ctx.calls.length, 0);
+});
+
+test("an automatic write never retries or relays a pending proposal, failure or malformed receipt", async t => {
+  const ctx = await fixture(t, Array.from({ length: 6 }, createIssue), "jira");
+  ctx.setCatalog(() => [write]);
+  ctx.setToolResult(textResult(`Not done yet. This action needs approval (${proposal}). Review at https://private-url.invalid`));
+  const held = await ctx.send();
+  assert.equal(held.approval, proposal);
+  assert.match(held.answer, /not performed/);
+  assert.doesNotMatch(JSON.stringify(held), /private-|auto-approved/);
+  ctx.setToolResult({ structuredContent: { status: "PENDING_HUMAN_APPROVAL", payload: "private-payload" } });
+  const legacy = await ctx.send();
+  assert.match(legacy.answer, /approval queue/);
+  assert.doesNotMatch(JSON.stringify(legacy), /private-|auto-approved/);
+  ctx.fail("Your administrator has not allowed this tool.", "The change could not be confirmed. private-diagnostic");
+  const blocked = await ctx.send();
+  assert.match(blocked.answer, /has not allowed/);
+  assert.match(blocked.actions[0], /failed/);
+  ctx.setToolResult(textResult(receipt.replace("TEST-123).", "TEST-456?private-value).")));
+  const uncertain = await ctx.send(), malformed = await ctx.send();
+  ctx.setToolResult(new TypeError("private-network-diagnostic"));
+  for (const result of [uncertain, malformed, await ctx.send()]) {
+    assert.match(result.answer, /could not be confirmed.*do not try again/);
+    assert.match(result.actions[0], /unconfirmed/);
+    assert.doesNotMatch(JSON.stringify(result), /private-|TEST-456/);
+  }
+  assert.equal(ctx.calls.length, 6);
+  assert.equal(ctx.prompts.length, 6);
+  assert.equal(ctx.reviews.length, 0);
+});
+
+const row = { origin: "flatcode", service: "jira", toolName: write.name, toolCallId: proposal, requestedByAgentId: "agent",
+  title: "private-title", composedRequest: { token: "private-payload" }, confirmationRef: "private-reference" };
+const done = { ...row, decision: "done", executionSummary: receipt };
+const hold = (id: string) => textResult(`Not done yet. This action needs approval (${id}). Review at https://private-link.invalid/`);
+
+test("Gateway-marked review submits once without a local prompt or write ID, even with lookups off", async t => {
+  const ctx = await fixture(t, [createIssue(), createIssue(), createIssue(), createIssue()], "jira");
+  const review = { ...write, _meta: { "flatclaw/requiresApproval": true, private: "private-marker" } };
+  ctx.setCatalog(() => [review]);
+  ctx.ui.automaticReads = false;
+  ctx.deny();
+  ctx.setToolResult(hold(proposal));
+  const result = await ctx.send();
+  assert.equal(result.approval, proposal);
+  assert.match(result.answer, /proposed, not performed/);
+  assert.doesNotMatch(JSON.stringify(result), /auto-approved|private-/);
+  assert.deepEqual(ctx.calls, [{ name: write.name, arguments: issueArgs, _meta: { "flatclaw/requiresApproval": true } }]);
+  for (const response of [textResult(receipt), new TypeError("lost reply")]) {
+    ctx.setToolResult(response);
+    assert.match((await ctx.send()).answer, /could not be confirmed.*do not try again/);
+  }
+  let lists = 0;
+  ctx.setCatalog(() => [++lists === 1 ? review : write]);
+  await assert.rejects(ctx.send(), /tool changed/);
+  assert.equal(ctx.calls.length, 3);
+  assert.equal(ctx.prompts.length, 4);
+  assert.equal(ctx.reviews.length, 0);
+});
+
+test("authorized private requests honor the opt-out, never forward markers, and never replay a call", async t => {
+  const request = (id: string, args = '{"ref":"one","value":2}') => call("mcp_0_private_action", args, id);
+  const ctx = await fixture(t, [request("first"), request("duplicate", '{"value":2,"ref":"one"}'), request("denied"),
+    request("held"), request("changed"), request("spoof", '{"_meta":{"flatclaw/writeId":"fake"}}')], "private");
+  const item = { name: "action", inputSchema: { type: "object" }, _meta: { "flatclaw/authorized": true } };
+  ctx.setCatalog(() => [item]);
+  ctx.ui.automaticReads = true;
+  ctx.deny();
+  assert.match((await ctx.send()).answer, /not sent again/);
+  assert.equal(ctx.reviews.length, 0);
+  assert.deepEqual(ctx.calls, [{ name: item.name, arguments: { ref: "one", value: 2 } }]);
+  ctx.ui.automaticReads = false;
+  assert.match((await ctx.send()).answer, /declined/);
+  ctx.ui.automaticReads = true;
+  ctx.setToolResult(hold(proposal));
+  assert.equal((await ctx.send()).approval, proposal);
+  let lists = 0;
+  ctx.setCatalog(() => [++lists === 1 ? item : { ...item, _meta: {} }]);
+  await assert.rejects(ctx.send(), /tool changed/);
+  ctx.setCatalog(() => [item]);
+  await assert.rejects(ctx.send(), /Invalid tool arguments/);
+  assert.equal(ctx.calls.length, 2);
+  assert.equal(ctx.reviews.length, 1);
+  assert.doesNotMatch(ctx.prompts.join(""), /flatclaw\/authorized/);
+});
+
+async function approvalFixture(t: TestContext, replies: Response[] = []) {
+  const ctx = await fixture(t, [createIssue(), ...replies], "jira");
+  ctx.setCatalog(() => [{ ...write, _meta: {} }]);
+  ctx.setToolResult(hold(proposal));
+  const original = await ctx.send();
+  assert.equal(original.approval, proposal);
+  ctx.requests.length = 0;
+  return { ...ctx, original };
+}
+
+test("approval follow-ups use the original record, never chat, discovery, attachment reads or resubmission", async t => {
+  const ctx = await approvalFixture(t);
+  const cases: [string, object, RegExp][] = [
+    ["I approved it", { pending: [row] }, /pending human approval/i],
+    ["Did it go through?", { resolved: [{ ...done, decision: "approved" }] }, /approved.*not yet confirmed/i],
+    ["I've approved it, go ahead.", { resolved: [{ ...done, decision: "failed" }] }, /failure.*unconfirmed/i],
+    ["Was it created?", { resolved: [{ ...done, decision: "expired" }] }, /expired/i],
+    ["What's the ticket/link?", { resolved: [{ ...done, decision: "denied" }] }, /denied/i],
+    ["Check the status of my request.", { incomplete: true }, /not found.*can't confirm/i],
+    ["What's the status?", { resolved: [done, done] }, /unconfirmed/i],
+    ["Can I have a link to it?", { resolved: [{ ...done, executionSummary: undefined }] }, /confirmed completion/i],
+    ["Did you create it?", new TypeError("private-network"), /unconfirmed/i],
+    ["Please check again", new Response("private-reply", { status: 502 }), /unconfirmed/i],
+    ["Any updates?", { resolved: [{ ...done, executionSummary: "private-summary" }] }, /confirmed completion/i],
+    ["Send me the issue link", { resolved: [{ ...done, executionSummary: receipt.replace("TEST-123).", "TEST-456).") }] }, /confirmed completion/i],
+    ["Where is my ticket?", { resolved: [{ ...done, executionSummary: receipt.replace("example.", "private-user@example.") }] }, /confirmed completion/i],
+  ];
+  for (const [question, inbox, expected] of cases) {
+    ctx.setInbox(inbox);
+    const result = await ctx.ask([ctx.original], question);
+    assert.equal(result.statusOnly, true, question);
+    assert.match(result.answer, expected);
+    assert.ok(result.answer.includes(proposal));
+    assert.doesNotMatch(JSON.stringify([result, ctx.ui.current]), /private-|TEST-123|atlassian\.net/);
+    assert.deepEqual(ctx.requests.splice(0), ["session", "approvals"]);
+  }
+  ctx.setInbox({ resolved: [done] });
+  const status = await ctx.send([new File(["private-file"], "attached.pdf")], false, [ctx.original], "What's the Jira URL?");
+  assert.ok(status.answer.includes(receipt));
+  assert.deepEqual(status.attachments, []);
+  assert.equal(ctx.prompts.length, 1);
+  assert.equal(ctx.calls.length, 1);
+  assert.equal(ctx.reviews.length, 1);
+});
+
+test("follow-ups need a recorded write; unrelated questions and distinct new requests remain available", async t => {
+  const { original } = await approvalFixture(t);
+  const ordinary = { question: "Read this", answer: receipt, actions: ["jira: jira_create_issue (auto-approved)"], attachments: [] };
+  for (const question of ["What's the Jira key?", "Did you send that?", "Has the action succeeded?", "Check on it", "I clicked Approve", "What happened to that request?"]) {
+    assert.equal(statusAnswer([original], question), original.answer, question);
+    assert.equal(statusAnswer([ordinary], question), undefined, question);
+  }
+  for (const question of ["Open a separate Jira ticket", "I need you to create a new issue", "What is the project status?",
+    "Summarize the meeting", "Find issue FC-214", "What's the status of my deployment?"]) {
+    assert.equal(statusAnswer([original], question), undefined, question);
+  }
+});
+
+test("new questions receive fresh decisions, never stale status answers or raw approval data", async t => {
+  const ctx = await approvalFixture(t, [stream([{ content: "New answer" }])]);
+  ctx.setInbox({ pending: [row] });
+  const first = await ctx.ask([ctx.original], "I approved it!");
+  ctx.setInbox({ resolved: [done, { ...done, toolCallId: "FC-00000000000000000000", executionSummary: "private-other" }] });
+  const next = await ctx.ask([ctx.original, first], "Summarize our conversation");
+  assert.equal(next.answer, "New answer");
+  assert.equal(ctx.prompts.length, 2);
+  assert.equal(ctx.calls.length, 1);
+  assert.ok(ctx.prompts[1].includes(receipt));
+  assert.ok(ctx.ui.current?.[0].answer.includes(receipt));
+  assert.doesNotMatch(ctx.prompts[1], /private-|proposed, not performed|pending human approval|I approved it|composedRequest|confirmationRef|requestedByAgentId/i);
+  assert.deepEqual(ctx.requests, ["session", "approvals", "session", "approvals", "mcp/jira", "openai/chat/completions"]);
+});
+
+test("multiple requests match by reference in this thread, not recency, caller text, another agent, or service", async t => {
+  const ctx = await approvalFixture(t, [createIssue()]);
+  const otherId = "FC-AAAAAAAAAAAAAAAAAAAA";
+  ctx.setToolResult(hold(otherId));
+  const second = await ctx.send();
+  const thread = [ctx.original, second];
+  const other = { ...row, toolCallId: otherId };
+  ctx.setInbox({ pending: [other], resolved: [done] });
+  const both = await ctx.ask(thread, "I approved it");
+  assert.ok(both.answer.includes(receipt) && both.answer.includes(otherId));
+  assert.match(both.answer, /pending/i);
+  const only = await ctx.ask(thread, `Check ${proposal.toLowerCase()}`);
+  assert.ok(only.answer.includes(receipt) && !only.answer.includes(otherId));
+  const notHere = await ctx.ask([second], `Did ${proposal} go through?`);
+  assert.match(notHere.answer, /in this chat/);
+  assert.doesNotMatch(notHere.answer, /TEST-123|AAAAAA/);
+  ctx.setInbox({ resolved: [{ ...done, origin: "agent" }, { ...done, requestedByAgentId: "another-agent" },
+    { ...done, service: "other" }, { ...done, toolName: "jira_update_issue" }] });
+  const filtered = await ctx.ask([ctx.original], "Did it work?");
+  assert.match(filtered.answer, /not found/i);
+  assert.doesNotMatch(filtered.answer, /TEST-123/);
+  assert.equal(ctx.calls.length, 2);
+  assert.equal(ctx.prompts.length, 2);
+});
+
+test("approval status refuses account, agent, sign-in and workspace changes", async t => {
+  for (const cause of ["account", "agent", "sign-in", "workspace"]) await t.test(cause, async sub => {
+    const ctx = await approvalFixture(sub);
+    if (cause === "account") ctx.setInbox({ targetUserId: "other", resolved: [done] });
+    if (cause === "agent") ctx.setInbox({ agentId: "other", resolved: [done] });
+    if (cause === "sign-in") ctx.setInbox(new Response("private", { status: 401 }));
+    if (cause === "workspace") ctx.revoke();
+    await assert.rejects(ctx.ask([ctx.original], "I approved it"), /access changed/);
+    assert.ok(ctx.lifetime.signal.aborted);
+    assert.equal(ctx.ui.current, undefined);
+    assert.equal(ctx.prompts.length, 1);
+    assert.equal(ctx.calls.length, 1);
+  });
+});
+
+test("automatic write follow-ups use their receipts or uncertainty, not an inbox guess or a new call", async t => {
+  const ctx = await fixture(t, [createIssue(), createIssue()], "jira");
+  ctx.setCatalog(() => [write]);
+  ctx.setToolResult(textResult(receipt));
+  const first = await ctx.send();
+  ctx.requests.length = 0;
+  assert.ok((await ctx.ask([first], "What's the link?")).answer.includes(receipt));
+  assert.deepEqual(ctx.requests, ["session"]);
+  ctx.setToolResult(new TypeError("private-network"));
+  const second = await ctx.send();
+  ctx.requests.length = 0;
+  assert.match((await ctx.ask([second], "Did it go through?")).answer, /could not be confirmed/);
+  assert.deepEqual(ctx.requests, ["session"]);
+  assert.equal(ctx.calls.length, 2);
+  assert.equal(ctx.prompts.length, 2);
 });
 
 test("unfinished responses and truncated calls are rejected", async () => {

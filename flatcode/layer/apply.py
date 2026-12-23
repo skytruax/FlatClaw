@@ -89,6 +89,98 @@ def prompt_fast_path(text: str) -> str:
     return text
 
 
+def native_prompt(text: str) -> str:
+    # Only PromptInput has both a paste segmenter and the adjacent highlight overlay.
+    wrapper = 'class=prompt-input-highlight-overlay aria-hidden=true dir=auto></div><textarea class=prompt-input rows=1 dir=auto>'
+    segments = re.findall(r'get each\(\)\{return ([\w$]+)\.segments\(([\w$]+)\(\),([\w$]+)\(\)\)\},children:', text)
+    if text.count(wrapper) != 1 or len(segments) != 1:
+        raise RuntimeError("STOP: the prompt overlay or segmenter has moved")
+    paste, value, mentions = segments[0]
+    rich = f'({value}().includes("@")||{paste}.pastes().length>0)'
+
+    def replace(label, pattern, replacement):
+        nonlocal text
+        text, count = re.subn(pattern, replacement, text)
+        if count != 1:
+            raise RuntimeError(f"STOP: expected one prompt {label}, found {count}")
+
+    # Leave the mirror empty for native text, including a final blank line.
+    each = f'{paste}.segments({value}(),{mentions}())'
+    newline = f'get when(){{return {value}().endsWith(`\n`)'
+    replace("overlay", re.escape(each), f'{rich}?{each}:[]')
+    replace("trailing line", re.escape(newline), newline + '&&' + rich)
+    # Reading scrollTop after changing the text forces layout. The scroll event
+    # already saves real changes. Only a visible mirror needs immediate sync.
+    replace("scroll sync", re.escape(paste) + r'(\.afterInput\(\),[\w$]+=null,[\w$]+=null,[\w$]+\(\),)([\w$]+\(\))(,[\w$]+\.reset\(\),)',
+            rf'{paste}\g<1>{rich}&&\g<2>\g<3>')
+    # Keep the Solid binding for external changes, not writes back into a native edit.
+    replace("value binding", r'\(\(\)=>([\w$]+)\.value=' + re.escape(value) + r'\(\)\)(?=,[\w$]+\}\)\(\)\};[\w$]+\(\["beforeinput")',
+            rf'(()=>{{if(\1.value!=={value}())\1.value={value}()}})')
+    found["native prompt"] += 1
+    return text
+
+
+def stream_updates(text: str) -> str:
+    # Keep the queue's original 100 ms deadline, immediate control-message flush
+    # and hidden-panel path. Yield the frame even if input arrived after scheduling.
+    queue = re.compile(r'function [\w$]+' + re.escape(
+        '(e,t=()=>!0){let n=[],r,a,i=()=>{r!==void 0&&typeof cancelAnimationFrame=="function"&&cancelAnimationFrame(r),'
+        'a!==void 0&&clearTimeout(a),r=void 0,a=void 0},o=()=>{i(),n.length!==0&&e(n.splice(0))},'
+        's=()=>{if(r!==void 0||a!==void 0)return;let l=typeof document<"u"&&document.visibilityState==="hidden";'
+        'typeof requestAnimationFrame=="function"&&!l&&(r=requestAnimationFrame(o)),a=setTimeout(o,l?0:100)};'
+        'return{push(l){if(!t(l)){o(),e([l]);return}n.push(l),s()},flush:o,cancel(){i(),n.length=0},get size(){return n.length}}}'))
+    def prioritize(match):
+        listen = ('let flatcodeEditingUntil=0;document.addEventListener("input",event=>{'
+                  'if(event.target.matches?.("textarea.prompt-input"))flatcodeEditingUntil=performance.now()+160},true);')
+        return listen + match[0].replace('requestAnimationFrame(o)',
+                                         'requestAnimationFrame(()=>{if(performance.now()>=flatcodeEditingUntil)o()})')
+
+    text, count = queue.subn(prioritize, text)
+    if count != 1:
+        raise RuntimeError(f"STOP: expected one stream frame queue, found {count}")
+
+    # The shared HTML cache only holds 200 blocks. Use Solid's previous resource
+    # result for unchanged, complete prose, without retaining a second cache.
+    # The short names are the minifier's and differ from bundle to bundle and from build to build, so they are
+    # taken from the code. The shape must be exactly this one, and the block must belong to this resource.
+    name = r'[\w$]+'
+    resource = re.compile(rf'(projection:{name}\(\),streaming:{name}\.streaming\?\?!1\}}\),)async ({name})=>\{{')
+    sources = resource.findall(text)
+    if len(sources) != 1:
+        raise RuntimeError(f"STOP: expected one streaming Markdown resource, found {len(sources)}")
+    source = re.escape(sources[0][1])
+    text = resource.sub(r'\1async(\2,{value:prior})=>{', text)
+    block = re.compile(rf'{source}\.projection\.blocks\.map\(async\((?P<item>{name}),(?P<index>{name})\)=>\{{'
+                       rf'let {name}=(?P<base>{name})\?`\$\{{(?P=base)\}}:\$\{{(?P=index)\}}:\$\{{(?P=item)\.mode\}}`:void 0,'
+                       rf'(?P<key>{name})={name}\({name},{source}\.key,(?P=index),(?P=item)\.mode\);'
+                       r'(?=if\((?P=item)\.mode==="code"\))')
+    text, count = block.subn(r'\g<0>if(\g<item>.mode==="full"){let old=prior?.blocks[\g<index>];'
+                             r'if(old?.key===\g<key>&&old.mode==="full"&&old.raw===\g<item>.raw)return old}', text)
+    if count != 1:
+        raise RuntimeError(f"STOP: expected one streaming Markdown block renderer, found {count}")
+    return text
+
+
+def memory_project(text: str) -> str:
+    # Settings is a page of its own. In a window with several folders it has a project only while a file tab is
+    # focused, and then that file's folder. The chat always works in the first folder, so the memory controls of the
+    # plain Settings page use that one too. Settings opened for an Agent Manager project keeps that project, and a
+    # window without a folder still has none.
+    text, count = re.subn(
+        r'dir:(\w+)=>this\.getProjectDirectory\(\1\),post:',
+        r'dir:\1=>this.opts.settingsPanel&&!this.opts.settingsPanel().projectId&&require("vscode").workspace.workspaceFolders?.length'
+        r'?this.getWorkspaceDirectory(\1):this.getProjectDirectory(\1),post:', text)
+    if count != 1:
+        raise RuntimeError(f"STOP: expected one memory directory resolver, found {count}")
+    # The same answer decides which memory events reach the page. Otherwise it keeps an old state after a change in the chat.
+    text, count = re.subn(r'sameDirectory\((\w+),this\.getProjectDirectory\((\w+)\)\?\?this\.getWorkspaceDirectory\(\2\)\)',
+                          r'sameDirectory(\1,this.memory.input.dir(\2)??this.getWorkspaceDirectory(\2))', text)
+    if count != 1:
+        raise RuntimeError(f"STOP: expected one memory event filter, found {count}")
+    found["memory project"] += 1
+    return text
+
+
 def account_free(bundle: str, text: str) -> str:
     """Settings ships both inline and split into lazy modules with generated filenames."""
     def replace(label, pattern, replacement, expected=1):
@@ -99,6 +191,24 @@ def account_free(bundle: str, text: str) -> str:
 
     if bundle == "extension.js":
         found["account host"] += 1
+        text = memory_project(text)
+        replace("memory picker", r'async handle\((\w+)\)\{if\(\1.type==="requestMemory"\)',
+                r'''async handle(\1){if(\1.type==="memoryShow"&&\1.choice){
+                  const sid=typeof \1.sessionID==="string"?\1.sessionID:undefined,ui=require("vscode");
+                  await this.serial(async()=>{
+                    try{await require("../flatcode/memory.js").choose(this.input,sid,\1.choice,ui)}
+                    catch(err){ui.window.showErrorMessage("Could not change project memory. "+(err?.message||"Check the selected notes and try again."))}
+                    await this.load(sid)
+                  });return true}if(\1.type==="requestMemory")''')
+        replace("memory storage label", r'\{label:"Storage",detail:(\w+)\.root\}',
+                r'{label:"Storage",detail:\1.location||\1.root}')
+        replace("memory reveal", r'"revealFileInOS",(vscode\d*\.Uri\.file)\((\w+)\.root\)',
+                r'"revealFileInOS",\1(\2.location||\2.root)')
+        replace("memory save result", r'(let (\w+)=await this\.action\(\w+,\w+,(\w+)\)),',
+                r'''\1;if(\2?.skipped?.length&&!\2.operationCount)throw new Error("Note not saved. Use a project fact without personal preferences or secrets.");
+                if(\3.operation==="forget"&&!\2?.removed)throw new Error("No saved note matched. Edit original file text directly.");let ''')
+        replace("memory show error", re.escape('console.error("[Kilo New] KiloProvider: Failed to show memory:",'),
+                'require("vscode").window.showErrorMessage("Could not read project memory. Check the location in Settings > Context."),console.error("[Kilo New] KiloProvider: Failed to show memory:",')
         replace("agent manager state", r'this\.file=(path\d*\.join\((root\d*),KILO_DIR,STATE_FILE\))',
                 rf'this.file={ENGINE}.managerState(\2,\1)')
         # Use the same local SDK client as the chat. Never pass the client to the webview.
@@ -214,6 +324,9 @@ def script(text: str) -> str:
           if(\g<mode>==="show"&&items.length===0){\g<window>.showInformationMessage("Project memory is on. Save your first note with /memory remember followed by a project fact.");return}''',
         text,
     )
+    # VS Code filters the supplied list locally. Slicing it first makes later notes unsearchable.
+    text = edit("project memory list", re.escape('let shown=items.slice(0,STORED_LIMIT);entries.push({label:"Stored memory",'),
+                'let shown=items;entries.push({label:"Stored memory",', text)
     text = edit(
         "welcome message",
         re.escape("Kilo Code is an AI coding assistant. Ask it to build features, fix bugs, or explain your codebase."),
@@ -347,6 +460,8 @@ def main() -> None:
             data = (HERE / "icons" / Path(name).name).read_bytes()
         elif re.match(r"extension/dist/(?!node_modules/|.*worker).*\.js$", name):
             text = script(account_free(Path(name).name, kilo.read(item).decode("utf8")))
+            if name in ("extension/dist/webview.js", "extension/dist/agent-manager.js"):
+                text = stream_updates(native_prompt(text))
             hooks -= {h for h in hooks if h in text}
             left |= set(re.findall(r"kilo-code\.new|(?:api|ai-gateway)\.kilo\.ai|kiloapps\.io|kilosessions\.ai", text))
             data = text.encode("utf8")
@@ -369,10 +484,12 @@ def main() -> None:
     if out:
         out.close()
     missing = [k for k in MUST if not found[k]]
-    for label, count in {"account host": 1, "profile button": 1, "model settings": 2, "provider settings": 3, "sharing settings": 3,
+    for label, count in {"native prompt": 2, "account host": 1, "memory project": 1, "profile button": 1, "model settings": 2, "provider settings": 3, "sharing settings": 3,
                          "indexing settings": 3, "embedding catalog requests": 5, "chat account errors": 2, "model timer search": 3}.items():
         if found[label] != count:
             missing.append(f"{label} (expected {count}, found {found[label]})")
+    if found["project memory list"] != 1:
+        missing.append("exactly one project memory list")
     if found["project memory"] != 1:
         missing.append("exactly one project memory prompt")
     missing += [f"{h} (hide.css)" for h in sorted(hooks)] + [f"still there: {x}" for x in sorted(left)]

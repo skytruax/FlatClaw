@@ -74,6 +74,9 @@ def check(path: str, links: bool, indexing_only: bool) -> list:
     engine = f"extension/bin/kilo{'.exe' if target.startswith('win32') else ''}"
     b = z.read(engine)
     need(local_indexing(b), f"the engine lacks FlatCode's local indexing changes. Rebuild with ./build/from-source.sh {target}")
+    # The second text is in the reader that leaves an unusable note out and names it. Settings relies on that list.
+    need(all(any(mark.encode(encoding) in b for encoding in ("utf-16le", "utf-8")) for mark in ("flatcode-location.json", "more files are over the limit of")),
+         f"the engine lacks selectable project memory. Rebuild with ./build/from-source.sh {target}")
     if indexing_only:
         if bad:
             print(f"STOP: {Path(path).name}: {bad[0]}", file=sys.stderr)

@@ -43,8 +43,8 @@ function ToolLists({ item, query, canPropose }: { item: Integration; query: stri
       })}
     </div>
     {open && <div className="mt-2 space-y-2 rounded-md bg-[hsl(var(--fc-bg-soft))] p-3">
-      {open === "actions" && <p>{canPropose ? "You can propose changes in this team. Each change needs approval."
-        : "Preview only. Actions require a team write grant and approval for each change."}</p>}
+      {open === "actions" && <p>{canPropose ? "You have write access in this team. Selected tools may require approval."
+        : "Preview only. Actions require a team write grant."}</p>}
       {searchable && <input type="search" className="fc-input min-w-0" aria-label={`Filter ${item.name} tools`}
         placeholder="Filter tools" value={filter} onChange={e => setLocalQuery(e.target.value)} />}
       {filter && <p role="status">{visible.length ? `${visible.length} of ${names.length} tools` : "No matching tools."}</p>}
@@ -106,7 +106,7 @@ export default function AddonLibrary({ items, teams = [], admin = false }: {
         <p className="mt-1 text-[hsl(var(--fc-fg-secondary))]">{admin
           ? "Choose read-only defaults for every personal workspace, including future members. Members use their own accounts. To assign team access instead, edit a FlatCrate above."
           : "Anything you add here is read-only, even in a team. Your administrator assigns private tools separately. Sign in once per account, then refresh Connections in your app."}</p>
-        <p className="mt-1 text-[hsl(var(--fc-fg-secondary))]">Only an explicit team write grant lets a member propose changes. Each change needs approval.
+        <p className="mt-1 text-[hsl(var(--fc-fg-secondary))]">Changes require a team write grant. Admins can require human review for individual tools in a FlatCrate.
           Browser sign-in and API tokens can expose different tools. Provider permissions and admin policy still apply.</p>
       </div>
       {!admin && !!teams.length && <label className="min-w-0 max-w-full space-y-1 font-semibold">Workspace

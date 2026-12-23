@@ -44,5 +44,5 @@
     "get_form_response", "list_form_responses", "list_spaces", "get_messages", "search_messages", "download_chat_attachment",
     "get_task", "get_task_list", "list_tasks", "list_task_lists"
   ],
-  "essentials": ["count_text", "summarize_numbers", "run_python"]
+  "essentials": ["count_text", "summarize_numbers", "run_python", "web_search", "web_fetch"]
 }

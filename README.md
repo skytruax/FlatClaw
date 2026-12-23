@@ -20,15 +20,17 @@
 
 **FlatClaw is an open-source Private AI Platform.** Run the Portal, OpenClaw agents and inference in your own cloud account or on your own hardware. Give people access to models, tools and shared files from the browser, VS Code or a native desktop app. You choose which services can receive data, including whether to use hosted inference.
 
-## v0.4.16 release scope
+## v0.4.17 release scope
 
-**December 22, 2026.** Routine connection refreshes now preserve chats and pending approvals. [Browser chat](portal/README.md#browser-chat) can continue when one service is unavailable. FlatCoworker adds web search on Windows and macOS, and FlatCode keeps watching unfinished tasks across follow-ups.
+**December 23, 2026, preview.** The Gateway includes 121 public integrations, web search and page reading. Teams can require human review for individual tools. FlatCoworker adds inline approval decisions and an isolated Linux desktop for one reply.
+
+**Before upgrading:** [Migration 0016](portal/README.md#upgrade-and-migration) starts with team reviews off. Existing write grants can take effect immediately. Before restoring traffic, select sensitive, destructive or paid operations under **Admin > FlatCrates > Edit FlatCrate > Team tool reviews** and check whether to allow public web access.
 
 | Component | Get started |
 |---|---|
-| **Portal 0.4.16 and FlatClaw Gateway** | [Upgrade the control service](portal/README.md#upgrade-and-migration), check [member permissions](portal/README.md#flatcrate-permissions) and review [service setup](portal/README.md#service-setup) and [built-in tools](portal/README.md#built-in-tools). |
-| **FlatCoworker 0.3.6** | [Build the native desktop preview from source](flatcoworker/README.md#build-from-source). See [project tools by platform](flatcoworker/README.md#project-tools). Unsigned installers remain private. |
-| **FlatCode for VS Code** | 7.9.7 preview on Linux x64, 7.9.5 on other listed platforms. See the [VS Code guide](flatcode/README.md). Check the [VSIX version and SHA-256](https://flatclaw.org/flatcode/#download) before installing. Use VS Code 1.105.1 or later. |
+| **Portal 0.4.17 and FlatClaw Gateway** | [Upgrade the control service](portal/README.md#upgrade-and-migration), check [member permissions](portal/README.md#flatcrate-permissions) and review [service setup](portal/README.md#service-setup) and [built-in tools](portal/README.md#built-in-tools). |
+| **FlatCoworker 0.3.7** | [Build the native desktop preview from source](flatcoworker/README.md#build-from-source). See [project tools by platform](flatcoworker/README.md#project-tools). Unsigned installers remain private. |
+| **FlatCode for VS Code** | See the [VS Code guide](flatcode/README.md). Check the [VSIX version and SHA-256 for your platform](https://flatclaw.org/flatcode/#download) before installing. Use VS Code 1.105.1 or later. |
 
 **First use:** start with a non-sensitive project and a read-only task. Check the model provider and workspace before sending files. Direct connections use the provider's own credentials, terms and billing, outside Gateway policies. Never paste a key into chat or disable operating system protections to run a preview.
 
@@ -41,7 +43,7 @@ FlatClaw Gateway is the **Portal API for managed chat**, not a model, a separate
 3. **Choose Personal or a FlatCrate.** Check your permissions under **My FlatCrates**. Members share uploads, not chats or credentials. A team does not isolate local files or limit a connected account to records about that team. Use provider-side access controls too.
 4. **Check the starting model.** An administrator assigns models and stars one default per person. Switch among allowed models in the same project and chat. The next request may send earlier context, attachments and tool results to the new provider. To avoid carrying over the conversation, start a new chat and check project memory and attachments. There is no automatic provider failover.
 
-**Check what can run automatically.** In browser chat and FlatCoworker, selected service lookups and calculations can run without prompting by default. Results go to the model. Turn off automatic lookups to review them first. A local **Allow once** is not a [human approval](portal/README.md#human-approvals). Supported changes through public integrations wait for a signed-in reviewer. Custom connectors can act directly. [Compare service permissions](mcp/public/README.md).
+**Check what can run automatically.** The Gateway enforces the member's grants, tool policy and any [human review rules](portal/README.md#human-approvals). An authorized operation can run immediately unless selected for review or held by the connector. Browser chat and FlatCoworker let you turn off automatic lookups before sending results to the model. Local file and computer permissions remain separate. [Compare service permissions](mcp/public/README.md).
 
 **Keep local files separate from uploads.** Gateway browser chats last only in the tab. **Local files** persist in that browser profile, not in the server workspace. Attaching a file sends it to the model with the message. Uploading to a FlatCrate shares it with current and future members. **OpenClaw history** shows earlier agent conversations read-only for Gateway members.
 
@@ -68,7 +70,7 @@ FlatCode is a preview built from [Kilo Code](https://github.com/Kilo-Org/kilocod
 
 ## FlatCoworker: shared files and company tools
 
-In the [native desktop preview](flatcoworker/README.md), choose **Quick chat** without project files where available, open a local folder or select a FlatCrate under **Team Projects**. You can edit offline, use a direct provider or link a local folder alongside a team workspace. Local edits do not sync to the team.
+In the [native desktop preview](flatcoworker/README.md), choose **Chat** without project files, open a local folder or select a FlatCrate under **Team Projects**. You can edit offline, use a direct provider or link a local folder alongside a team workspace. Local edits do not sync to the team.
 
 While a reply is running, queue up to ten follow-ups per chat. **Stop**, interruptions and pending approvals pause the queue. These messages stay in memory, unlike scheduled tasks that run on the server. [Direct chat history and saved keys](flatcoworker/README.md#models-and-privacy) have separate storage rules.
 
@@ -237,7 +239,7 @@ It is the SGLang base plus a single `entrypoint.sh` layer, built registry-to-reg
 
 ## Verification
 
-For v0.4.16, follow the [Portal checks](portal/README.md#local-development), [FlatCode instructions](flatcode/README.md#build-it-yourself) and [native desktop guide](flatcoworker/README.md). Use disposable accounts and synthetic files. Check that a routine token refresh preserves a pending approval and that revoking access still blocks the action. Check the project tools offered by each system. Run the live sandbox test on both Apple silicon and Intel Macs before distributing a macOS build. A local fixture is not evidence of live provider or cross-platform support.
+For v0.4.17, follow the [Portal checks](portal/README.md#local-development), [FlatCode instructions](flatcode/README.md#build-it-yourself) and [native desktop guide](flatcoworker/README.md). Use disposable accounts and synthetic files. Test a permitted operation, a review hold and revoked access. Confirm that checking a request's status never repeats the action. Check the project tools offered by each system. Run the live sandbox test on both Apple silicon and Intel Macs before distributing a macOS build. A local fixture is not evidence of live provider or cross-platform support.
 
 ### Historical checks
 
@@ -313,7 +315,13 @@ These notes describe the indicated versions only, not the current release.
 - **Four model classes, and a build for each.** Small, mid, flagship and frontier, as the Managed Service Subscription has them. The builds page carries a machine to buy and a cloud node for each class, hardware prices with the date they were read, and estimates at the on-demand list prices of Azure and AWS read from the providers' own price lists.
 - **Amazon Ergo is the frontier model.** It replaces GLM-5.2. Its weights as released are 626 GB, so the frontier footprint is eight H200-class or B200-class GPUs.
 
-### v0.4.16 (this release)
+### v0.4.17 (this release)
+
+- **Portal and Gateway** use per-member grants and optional team reviews for exact tools. The catalog covers 121 public integrations. Administrators can disable web search and page reading independently. Jira issue creation reports a validated issue link or distinguishes a known rejection from an uncertain result.
+- **FlatCoworker 0.3.7 source preview** keeps local and team projects separate, shows tool activity and lets signed-in users decide held requests inline. On Linux, opt-in computer use can resume a private app within one reply without controlling the host desktop.
+- **FlatCode** adds a project memory file or folder picker. Check the [download manifest](web/data/flatcode.json) for the package available on each platform.
+
+### v0.4.16
 
 - **Portal and Gateway** distinguish a token refresh from new consent, recover pending approvals when services are busy and report tool failures without passing provider messages to the model. Loading the Python interpreter has a separate time limit from running a calculation.
 - **FlatCoworker 0.3.6 source preview** keeps local projects through temporary connection failures, protects existing Git worktree pointers on Linux and adds web search on Windows and macOS. Experimental macOS commands require the system sandbox. Windows commands remain off. Chrome and computer use are Linux only.

@@ -1,8 +1,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{
-    webview::NewWindowResponse, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-    WindowEvent,
+    webview::{NewWindowResponse, PageLoadEvent},
+    Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
+mod portal;
+pub use portal::Portal;
 
 const REVIEW: &str = "approval-review";
 const FAILED: &str = "Could not open the private account window. Use your Portal instead.";
@@ -98,12 +100,13 @@ async fn private_profile(review: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
-// A private, capability-free webview signs in as the human. Never send the
-// device bearer, login cookies or request contents across the webview boundary.
+// A private, capability-free webview signs in as the human. Only the native
+// host can read its HttpOnly session. Older Portal views work independently.
 pub async fn open(
     main: &WebviewWindow,
     client: &crate::client::Client,
     page: Page<'_>,
+    login: Option<uuid::Uuid>,
 ) -> Result<(), String> {
     let origin = Url::parse(&client.address).map_err(|_| FAILED)?;
     let account = client.portal_account().ok_or(
@@ -133,12 +136,14 @@ pub async fn open(
         // successful logins to the home page instead of accepting a return URL.
         let tasks = AtomicBool::new(matches!(page, Page::Tasks));
         let app = main.app_handle().clone();
+        let owner = main.clone();
+        let site = origin.clone();
         let blank = Url::parse("about:blank").map_err(|_| FAILED)?;
         let guard = include_str!("portal-session.js").replace("__ACCOUNT__", account);
         let builder = WebviewWindowBuilder::new(
             main.app_handle(),
             REVIEW,
-            WebviewUrl::External(blank.clone()),
+            WebviewUrl::External(blank),
         )
         .title(&title)
         .initialization_script(guard)
@@ -148,7 +153,38 @@ pub async fn open(
         .incognito(true)
         .general_autofill_enabled(false)
         .disable_drag_drop_handler()
+        .on_page_load(move |view, event| {
+            let Some(login) = login else { return; };
+            if event.event() != PageLoadEvent::Finished || !same_origin(&site, event.url())
+                || !matches!(event.url().path(), "/desktop/approvals" | "/me/approvals") { return; }
+            let main = owner.clone();
+            tauri::async_runtime::spawn(async move {
+                let host = main.state::<crate::Host>();
+                let mut workspace = host.session.lock().await;
+                if workspace.portal.login != Some(login) { return; }
+                let result = workspace.finish_login(view.clone()).await;
+                let problem = match result {
+                    Ok(()) => {
+                        workspace.portal.login = None;
+                        view.destroy().err().map(|_| "Signed in. Close the Portal window.".to_owned())
+                    }
+                    Err(message) => Some(message),
+                };
+                let connection = workspace.client.as_ref().map(|c| &c.view["connection"]);
+                if crate::notify(&main, serde_json::json!({"portalChanged":true,"connection":connection,"problem":problem})).is_err() {
+                    eprintln!("Could not refresh Approvals after sign-in.");
+                }
+            });
+        })
         .on_navigation(move |url| {
+            if same_origin(&origin, url) && url.path() == "/desktop/approvals/close" {
+                if let Some(window) = app.get_webview_window(REVIEW) {
+                    tauri::async_runtime::spawn(async move {
+                        if window.destroy().is_err() { eprintln!("Could not close the Portal window."); }
+                    });
+                }
+                return false;
+            }
             if allowed(&origin, url) {
                 match url.path() {
                     "/me/scheduled" => tasks.store(true, Ordering::Relaxed),
@@ -184,20 +220,7 @@ pub async fn open(
         .on_download(|_, _| false);
         #[cfg(target_os = "macos")]
         let builder = builder.allow_link_preview(false);
-        let review = builder.build().map_err(|_| FAILED)?;
-        let view = review.clone();
-        review.on_window_event(move |event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                // Retain the private cookie jar, not an active inbox polling in the background.
-                if view.hide().is_ok() {
-                    api.prevent_close();
-                    if view.navigate(blank.clone()).is_err() {
-                        eprintln!("Could not stop the account page.");
-                    }
-                }
-            }
-        });
-        review
+        builder.build().map_err(|_| FAILED)?
     };
     #[cfg(windows)]
     if let Err(error) = private_profile(&review).await {

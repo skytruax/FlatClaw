@@ -28,7 +28,7 @@ async function scenario(address, key) {
     el('send').click();
   };
   await wait(() => el('welcome').open && !el('sign-in').disabled);
-  if (el('remember').checked || el('show-tools').checked || el('show-summaries').checked) return;
+  if (el('remember').checked || !el('show-tools').checked || !el('show-summaries').checked) return;
   el('address').value = address;
   el('key').value = key;
   el('sign-in').click();

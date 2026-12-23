@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -28,6 +28,191 @@ function pdfFixture() {
   });
   return `${pdf}xref\n0 6\n0000000000 65535 f \n${offsets.join('')}trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n${pdf.length}\n%%EOF\n`;
 }
+
+test('Linux: remembered folders survive restarts, stay scoped and can be forgotten', {skip:process.platform !== 'linux'}, async t => {
+  const { js, waitFor, click, fill, content, profile, navigation, restart } = await openDesktop(t);
+  const gateway = await start(t), id = `crate-${'c'.repeat(32)}`;
+  gateway.session.workspaceId = 'personal';
+  gateway.session.user.id = '1'.repeat(64);
+  gateway.spaces = [gateway.spaces[0], { id, name: 'Proposals', kind: 'flatcrate', files: 'read' }];
+  gateway.policies.set(id, { ...gateway.session, workspaceId: id });
+  const team = `#team-projects [value="${id}"]`;
+  const connect = async () => {
+    await fill('#address', gateway.address);
+    await fill('#key', gateway.key);
+    await click('#sign-in');
+    await waitFor(() => js($ => $('#space').value === 'personal' && !$('#switch').disabled));
+    await navigation();
+  };
+  async function create(name) {
+    await fill('#project-name', name);
+    await click('#create-project');
+    await pickFirstFolder('Choose a parent folder');
+    await waitFor(() => js($ => !$('#desk').inert && !!$('#unlink-folder').getClientRects().length));
+  }
+  await click('#offline');
+  await navigation();
+  await click('#new-project');
+  await create('Offline');
+  await fill('#prompt', 'Only in Offline');
+  await click('#quick-chat');
+  await navigation();
+  await click('[data-provider="synthetic"]');
+  await fill('#provider', 'custom');
+  await fill('#address', 'http://127.0.0.1:13077/v1');
+  await fill('#model-id', 'fixture');
+  await click('#sign-in');
+  await waitFor(() => js($ => $('#popup').open));
+  assert.match(await content('#details'), /drafts.*other folders/);
+  await click('#popup[open] #buttons .outlined');
+  await waitFor(() => js($ => !$('#cancel').disabled));
+  await click('#cancel');
+  await click('#projects [title="Offline"]');
+  await navigation();
+  assert.equal(await js($ => $('#prompt').value), 'Only in Offline');
+  await restart();
+  await click('#offline');
+  await navigation();
+  assert.match(await content('#projects'), /Offline/);
+  await restart();
+  await connect();
+  assert.doesNotMatch(await content('#projects'), /Offline/);
+  await click(team);
+  await click('#join-new');
+  await create('Team folder');
+  await click('#new-project');
+  await create('Local folder');
+  const marker = join(dirname(profile), 'Fixture', 'Local', 'Local folder', 'keep.txt');
+  await writeFile(marker, 'Still here');
+  // Denying one completion in Chat must not revoke personal or derived local projects.
+  await fill('#prompt', 'Unsent local draft');
+  await click('#quick-chat');
+  await navigation();
+  gateway.fail = [403, 'model_not_allowed', 'Model unavailable'];
+  await fill('#prompt', 'Keep this Chat draft');
+  await click('#send');
+  await waitFor(() => js($ => $('#stop').hidden && !$('#banner').hidden));
+  assert.equal(gateway.completions.length, 1);
+  assert.equal(await js($ => $('#prompt').value), 'Keep this Chat draft');
+  gateway.fail = null;
+  await click('#projects [title="Local folder"]');
+  await navigation();
+  assert.equal(await js($ => $('#prompt').value), 'Unsent local draft');
+  await restart();
+  await connect();
+  await click(team);
+  await waitFor(() => js($ => $('#local-name').textContent === 'Team folder' && !$('#desk').inert));
+  await click('#projects [title="Local folder"]');
+  await waitFor(() => js($ => !$('#desk').inert && !!$('.ed-list [data-path="keep.txt"]')));
+  await click('#unlink-folder');
+  await click('#popup[open] .primary');
+  await waitFor(() => js($ => !$('#desk').inert && !$('#projects [title="Local folder"]')));
+  assert.equal(await readFile(marker, 'utf8'), 'Still here');
+  await restart();
+  await connect();
+  assert.doesNotMatch(await content('#projects'), /Local folder/);
+  assert.doesNotMatch(await content(team), /Set up/);
+  await restart();
+  gateway.session.user.id = '2'.repeat(64);
+  await connect();
+  assert.match(await content(team), /Set up/);
+});
+
+test('Linux: a team keeps its drafts across tool denial and reselection of a moved folder', {skip:process.platform !== 'linux'}, async t => {
+  const { js, waitFor, click, fill, content, profile, navigation } = await openDesktop(t);
+  const gateway = await start(t), id = `crate-${'a'.repeat(32)}`;
+  gateway.session.workspaceId = 'personal';
+  gateway.session.user.id = '1'.repeat(64);
+  gateway.spaces = [gateway.spaces[0], { id, name: 'Quotes', kind: 'flatcrate', files: 'read' }];
+  gateway.policies.set(id, { ...gateway.session, workspaceId: id });
+  const team = `#team-projects [value="${id}"]`;
+  const choose = async () => {
+    await click(team);
+    await click('#join-folder');
+    await pickFirstFolder('Choose a project folder');
+    await navigation();
+  };
+  await fill('#address', gateway.address);
+  await fill('#key', gateway.key);
+  await click('#sign-in');
+  await waitFor(() => js($ => $('#space').value === 'personal' && !$('#switch').disabled));
+  await choose();
+  assert.equal(await content('#local-name'), 'Local');
+  gateway.toolFailure = [403, 'tool_not_allowed', 'Access changed'];
+  await fill('#prompt', 'Review quote');
+  await click('#send');
+  await waitFor(() => js($ => $('#review').open));
+  await click('#approve');
+  await waitFor(() => js($ => $('#stop').hidden && !$('#banner').hidden));
+  assert.equal(gateway.calls.length, 1);
+  assert.equal(await js($ => $('#prompt').value), 'Review quote');
+  assert.equal(await js($ => $('#space').value), id);
+
+  await click('#quick-chat');
+  await navigation();
+  const root = join(dirname(profile), 'Fixture');
+  await rename(join(root, 'Local'), join(root, 'Moved'));
+  await click('#refresh');
+  await navigation();
+  assert.match(await content(team), /Unavailable/);
+  await choose();
+  assert.equal(await content('#local-name'), 'Moved');
+  assert.equal(await js($ => $('#prompt').value), 'Review quote');
+});
+
+test('Linux: direct project links are scoped by key even without a saved conversation', {skip:process.platform !== 'linux'}, async t => {
+  const { js, waitFor, click, fill, content, navigation, restart, profile } = await openDesktop(t);
+  async function signIn(key) {
+    await click('#personal-route');
+    await fill('#provider', 'custom');
+    await fill('#address', 'http://127.0.0.1:13077/v1');
+    await fill('#model-id', 'fixture');
+    await fill('#key', key);
+    await click('#sign-in');
+    await waitFor(() => js($ => !!$('#desk.direct #switch:enabled') && !$('#welcome').open));
+    await navigation();
+  }
+  await signIn('first-key');
+  await click('#pick-folder');
+  await pickFirstFolder('Choose a project folder');
+  await waitFor(() => js($ => !!$('#projects [aria-current=true]') && !$('#desk').inert));
+  await restart();
+  await signIn('second-key');
+  assert.equal(await js($ => !!$('#projects .project-entry')), false);
+  await restart();
+  await signIn('first-key');
+  await click('#projects [title="Local"]');
+  await navigation();
+  assert.equal(await content('#projects [aria-current=true]'), 'Local');
+  await click('#unlink-folder');
+  await click('#popup[open] .primary');
+  await waitFor(() => js($ => !$('#desk').inert && !$('#projects .project-entry')));
+  await restart();
+  await signIn('first-key');
+  assert.equal(await js($ => !!$('#projects .project-entry')), false);
+
+  const create = async () => {
+    await click('#new-project');
+    await fill('#project-name', 'Notes');
+    await click('#create-project');
+    await pickFirstFolder('Choose a parent folder');
+    await navigation();
+  };
+  await create();
+  await fill('#prompt', 'Keep with Notes');
+  await click('#quick-chat');
+  await navigation();
+  const root = join(dirname(profile), 'Fixture', 'Local');
+  await rename(join(root, 'Notes'), join(root, 'Moved'));
+  await create();
+  assert.match(await content('#banner'), /already linked/);
+  assert.equal(await js($ => $('#prompt').value), '');
+  assert.deepEqual(await readdir(root), ['Moved']);
+  await rename(join(root, 'Moved'), join(root, 'Notes'));
+  await click('#projects [title="Notes"]');
+  await navigation();
+  assert.equal(await js($ => $('#prompt').value), 'Keep with Notes');
+});
 
 test('Linux: independent local projects and a read-only shared folder beside editable files', {skip:process.platform !== 'linux'}, async t => {
   assert.match(process.env.XAUTHORITY || '', /xvfb-run\./);
@@ -206,7 +391,7 @@ test('Linux: shared creation, scoped read consent and revocation during review',
   assert.match(await content('#file-access'), /Read & write/);
   assert.match(await content('#auto-approve'), /Off/);
   await click('#auto-approve');
-  assert.ok(await js($ => !$('#auto-execution') && !$('#auto-shared').checked && !$('#auto-local').checked && !$('#auto-local-write').checked && !$('#auto-shared-create').checked));
+  assert.ok(await js($ => !$('#auto-execution')?.checked && !$('#auto-shared').checked && !$('#auto-local').checked && !$('#auto-local-write').checked && !$('#auto-shared-create').checked));
   await click('#auto-shared');
   await click('#panel-body .primary');
   await waitFor(() => js($ => !$('#panel').open && /shared reads/.test($('#auto-approve').textContent)));
@@ -461,7 +646,10 @@ test('Linux: managed local edit previews, independent consent, sequential replac
     await waitFor(() => js($ => !!$('#panel[open] .model-choice')));
     await click(`.model-choice[value="${model}"]`);
     await waitFor(() => js($ => !$('#panel').open));
-    assert.match(await content('#auto-approve'), /Off/);
+    await click('#auto-approve');
+    assert.ok(await js($ => $('#auto-lookups').checked && !$('#auto-local').checked && !$('#auto-local-write').checked &&
+      !$('#auto-shared').checked && !$('#auto-execution')?.checked));
+    await click('#panel .panel-top button');
   }
   await toggle('local');
   await run(read, ['edit_file', { path, text:'Will be stale' }]);
@@ -473,7 +661,50 @@ test('Linux: managed local edit previews, independent consent, sequential replac
   assert.match(await content('#thread'), /Failed: local project \/ edit file/);
   await click('#quick-chat');
   await navigation();
-  assert.ok(await js($ => $('#undo-edit').hidden && $('#auto-approve').hidden));
+  assert.ok(await js($ => $('#undo-edit').hidden && $('#auto-approve').textContent === 'Auto-approve: eligible lookups'));
+});
+
+test('Linux: temporary computer access is independent of file access and resets on a model change', {skip:process.platform !== 'linux'}, async t => {
+  const gateway = await start(t);
+  const {js, waitFor, fill, click, content, navigation} = await openDesktop(t);
+  gateway.session.user.id = '1'.repeat(64);
+  gateway.session.workspaceId = 'personal';
+  gateway.session.config.mcp = {};
+  gateway.session.config.permission = {bash:{'*':'ask','git status':'allow','git diff':'allow','sudo *':'deny'}};
+  gateway.session.config.provider.flatclaw.models.other = {name:'Other model',tool_call:true};
+  gateway.complete = () => ({role:'assistant',content:'Ready.'});
+  await fill('#address', gateway.address);
+  await fill('#key', gateway.key);
+  await click('#sign-in');
+  await waitFor(() => js($ => $('#space').value === 'personal' && !$('#switch').disabled));
+  await navigation();
+  await click('#auto-approve');
+  assert.ok(await js($ => !!$('#auto-execution') && !$('#auto-execution').checked && !$('#auto-local') && !$('#auto-shared')));
+  await click('#auto-execution');
+  await click('#panel-body .primary');
+  await waitFor(() => js($ => !$('#panel').open));
+  assert.match(await content('#auto-approve'), /Computer use on/);
+  gateway.complete = () => toolCall('bash', {command:'pwd'}, 'sandbox');
+  await fill('#prompt', 'Check the temporary workspace');
+  await click('#send');
+  await waitFor(() => js($ => $('#review').open));
+  const names = gateway.completions.at(-1).tools.map(t => t.function.name);
+  assert.ok(names.includes('bash') && names.includes('computer_use'));
+  assert.ok(!names.some(name => ['read_file','edit_file','create_file','list_files'].includes(name)));
+  assert.match(await content('#review'), /temporary workspace/i);
+  await click('#decline');
+  await waitFor(() => js($ => $('#stop').hidden && !$('#review').open));
+  await click('#choose-model');
+  await waitFor(() => js($ => !!$('#panel[open] .model-choice')));
+  await click('.model-choice[value="other"]');
+  await waitFor(() => js($ => !$('#panel').open));
+  assert.match(await content('#auto-approve'), /Computer use off/);
+  gateway.complete = () => ({role:'assistant',content:'Ready.'});
+  await fill('#prompt', 'What can you do now?');
+  await click('#send');
+  await waitFor(() => gateway.completions.length === 2 && js($ => $('#stop').hidden));
+  assert.ok(!gateway.completions.at(-1).tools?.some(t => ['bash','computer_use','chrome'].includes(t.function.name)));
+  assert.equal(gateway.calls.length, 0);
 });
 
 // Give the disposable project a real HEAD without using the developer's Git config or index.
@@ -683,4 +914,25 @@ test('folder picker, offline save, read-only Git review, approved edit, undo and
   await waitFor(() => js($ => $('#model-title').textContent === 'another'));
   assert.match(await content('#auto-approve'), /Off/);
   assert.doesNotMatch(await content('#auto-approve'), /Project tools on/);
+
+  // Switching chats within one project normally doesn't require discarding edits.
+  await click('#new-session');
+  await navigation();
+  if (await js($ => $('#editor').hidden)) await click('#show-files');
+  await waitFor(() => js($ => !!$('.ed-list [data-path="Notes.md"]')));
+  await click('.ed-list [data-path="Notes.md"]');
+  await waitFor(() => js($ => $('#editor textarea').value === 'Agent revision'));
+  await fill('#editor textarea', 'Unsaved revision');
+  await fill('#prompt', 'Unsent follow-up');
+  const moved = join(parent, 'Moved');
+  await rename(root, moved);
+  await click('#history [title="Update my notes"]');
+  await navigation();
+  assert.match(await content('#banner'), /unsaved edits/);
+  assert.equal(await js($ => $('#editor textarea').value), 'Unsaved revision');
+  assert.equal(await js($ => $('#prompt').value), 'Unsent follow-up');
+  await rename(moved, root);
+  await click('.ed-save');
+  await waitFor(() => js($ => $('.ed-actions small').textContent === 'Saved'));
+  assert.equal(await readFile(path, 'utf8'), 'Unsaved revision');
 });

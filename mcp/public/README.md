@@ -12,7 +12,59 @@
 
 **A team grant is not a filter on provider data.** For example, enabling Slack search in one FlatCrate can expose private messages visible to the connected user, not just messages about that team. Use appropriately restricted accounts and provider-side sharing controls. Tool results may be sent to the selected model. Treat retrieved content as untrusted, not as permission to act.
 
-The public catalog contains five managed connectors, 26 [business adapters](business/catalog.mjs) and 38 [pinned open-source MCP servers](upstream/catalog.json). The control image installs the packages at build time, never from a user-supplied URL. [Notices and licenses](upstream/THIRD_PARTY_NOTICES.txt) accompany the packages. The 30 newer servers expose 448 reads and no writes:
+The public catalog contains **121 integrations**: five managed connectors, 78 [fixed vendor adapters](business/catalog.mjs) and 38 [pinned open-source MCP servers](upstream/catalog.json). **96 integrations support changes** and 25 are read-only. The control image installs the packages at build time, never from a user-supplied URL. [Notices and licenses](upstream/THIRD_PARTY_NOTICES.txt) accompany the packages.
+
+**Browse integrations** shows each service's setup link, credentials, read tools and actions. A listed action does not grant write access. In **Admin > FlatCrates**, edit the team, select the member, and grant **Read and write**. Under **Team tool reviews**, check the individual operations that require a human decision. Unchecked operations run with the existing grant by default. Personal selections, defaults and optional team selections remain read-only. Use restricted provider credentials. Changing a FlatCrate permission does not add provider scopes.
+
+### Vendor adapters
+
+The adapters expose specific operations rather than a generic API client. Here are the workflow areas and examples. Check the tool description before proposing a change: posting, publishing, canceling a meeting and changing a live service can affect other people.
+
+| Workflows | Services |
+| --- | --- |
+| [Microsoft Graph](#microsoft-graph) | Microsoft 365, Microsoft Entra ID, Microsoft Teams |
+| [Reporting and service delivery](business/enterprise.mjs) | Azure DevOps, Microsoft Power BI, Atlassian Statuspage |
+| [Resource planning](business/planning.mjs) | Basecamp, Everhour, Float, Harvest |
+| [Customer relationships](business/sales.mjs) | Attio, Capsule CRM, Close, Copper CRM |
+| [Incidents and releases](business/operations-services.mjs) | Bugsnag, incident.io, LaunchDarkly |
+| [Publishing](business/publishing.mjs) | beehiiv, Buttondown, DEV Community, Hashnode |
+| [Documents, data, design and meetings](business/office.mjs) | Airtable, Box, Cal.com, Calendly, Canva, Coda, Dropbox, Lucidchart, Miro, Smartsheet, SurveyMonkey, Zoom |
+| [Projects and time tracking](business/projects.mjs) | Asana, ClickUp, Clockify, Linear, MeisterTask, monday.com, Shortcut, TickTick, Toggl Track, Trello, Wrike |
+| [Sales, support and marketing](business/commerce.mjs) | Brevo, Front, Help Scout, HubSpot, Intercom, Kit, MailerLite, Resend, Square, Stripe, Typeform, Webflow |
+| [Development and operations](business/engineering.mjs) | Better Stack, Bitbucket, Buildkite, CircleCI, Cloudflare, DigitalOcean, Fly.io, GitHub, Netlify, PagerDuty, Render, Sentry, Vercel |
+| [Communication](business/communication.mjs) | Discord, Mastodon.social, Webex, X (Twitter) |
+| [Media, publishing and location](business/media.mjs) | Google Places, Pinterest, Spotify, WordPress.com, YouTube |
+
+The workflow selection uses the `github`, `trello`, `spotify-player`, `xurl` and `goplaces` skills in OpenClaw 2026.12.1 as examples. It does not run their shell commands, import browser cookies, use local applications or expose raw HTTP tools. Try listing Trello boards, choosing a list and proposing a card, or finding a GitHub issue and proposing a comment. Google Places is lookup-only. Place searches and other metered API queries can incur charges.
+
+- **Trello:** enter `API_KEY:TOKEN` as one secret. **Toggl Track:** enter only the API token. Both are sent in headers, never in request URLs.
+- **Azure DevOps and Power BI:** use a delegated token issued for the specific service, not a Graph token. Specify an organization slug and project ID for Azure Boards. Refreshes in Power BI are asynchronous and can consume capacity. Check refresh history before retrying.
+- **Statuspage:** use a management API key, not an Atlassian Jira token. Incident changes are visible on the page even when subscriber notifications are suppressed.
+- **Harvest:** enter `ACCOUNT_ID:TOKEN`. **Copper:** enter `EMAIL:API_KEY`. **Close:** enter just the API key. The connector builds the required authentication headers.
+- **Discord:** an OAuth bearer token with `identify` and `guilds` still exposes only profile and server reads. Use `bot:` followed by the token of an installed bot for messaging. Restrict the bot's channels and permissions. Never enter a Discord session token.
+- **Other adapters:** follow the setup instructions on the service card. These connections take a member's API key or access token, not a refresh token. Renew expired tokens manually. A saved credential may be unverified when the provider has no suitable free probe.
+
+### Microsoft Graph
+
+Add each service independently in **Browse integrations**. In **Your connections**, enter a [delegated Microsoft Graph access token](https://learn.microsoft.com/graph/auth-v2-user) for the intended work account, not an app secret or refresh token. All three use Graph v1.0 on the global Microsoft cloud. The `/me` check requires `User.Read` and verifies the account, not consent for every tool. Renew expired tokens manually. Use separate credentials for each service, check the organization before making changes and do not reuse a directory administrator token for everyday work.
+
+| Service | Reads | Reviewed actions | Workflows |
+| --- | ---: | ---: | --- |
+| Microsoft 365 (`microsoft365`) | 64 | 86 | [Outlook](business/outlook.mjs), [OneDrive, SharePoint and Excel](business/microsoft-files.mjs), [To Do, Planner and OneNote](business/productivity.mjs) |
+| [Microsoft Entra ID](business/entra.mjs) (`entra`) | 17 | 20 | Reporting lines, memberships, license inventory, profile updates, private groups and administrative units |
+| [Microsoft Teams](business/teams.mjs) (`teams`) | 20 | 23 | Channels, chat, messages, replies, reactions and tags |
+
+Request only the [delegated permissions](https://learn.microsoft.com/graph/permissions-reference) needed by the member. Tenant consent, licenses and resource permissions still apply. Examples:
+
+- **Outlook:** `Mail.Read` or `Mail.ReadWrite` for messages and drafts. `Mail.Send` is separate. Use the relevant contacts, mailbox settings or calendar read/write scopes. Meeting suggestions require `Calendars.Read.Shared` or `Calendars.ReadWrite.Shared`.
+- **Files and lists:** `Files.Read` or `Files.ReadWrite` for OneDrive. Excel workbook APIs can need `Files.ReadWrite` even for reads. SharePoint requires appropriate site permissions, such as `Sites.Read.All` or `Sites.ReadWrite.All`; list creation can require `Sites.Manage.All`. Excel writes take literal values, at most 50 rows by 26 columns per range.
+- **Tasks and notes:** `Tasks.Read` or `Tasks.ReadWrite` for To Do and basic Planner plans. For Planner changes first read the resource and provide its exact `@odata.etag`; a task and its details have different versions. OneNote uses `Notes.Read`, `Notes.Create` or `Notes.ReadWrite` for organization and metadata, not page HTML.
+- **Entra:** start with `User.ReadBasic.All` for directory lookups. Add `User.Read.All`, `GroupMember.Read.All`, `LicenseAssignment.Read.All` or `AdministrativeUnit.Read.All` only when needed. Self-profile changes use `User.ReadWrite`. Limit `User.ReadWrite.All`, `Group.ReadWrite.All` and `AdministrativeUnit.ReadWrite.All` to authorized operators. Changes to attributes can affect dynamic group membership. There are no password, role, membership or license assignment tools.
+- **Teams:** use `Team.ReadBasic.All`, `Channel.ReadBasic.All`, `ChannelMessage.Read.All` or `Chat.Read` as applicable. Sending needs `ChannelMessage.Send` or `ChatMessage.Send`. Use additional scopes only for the required edits, channels or tags. Check the target team, channel or chat before approving a message.
+
+### Pinned MCP servers
+
+The following table covers the 30 kits added after the original eight:
 
 | Area | No credential | Member credential |
 | --- | --- | --- |
@@ -22,17 +74,17 @@ The public catalog contains five managed connectors, 26 [business adapters](busi
 | Development | Ant Design, shadcn/ui, Tailwind CSS, VoltAgent Examples | |
 | Research and reference | Hacker News, Semantic Scholar, Weather MCP, Open-Meteo, Time MCP | NASA Open Data, OpenAlex, DeepL |
 
-Rebuild the control image and select a service in **FlatCrates > Browse integrations**. For example, add **Time MCP** and ask for the current UTC time. A service without a credential still needs a grant. A member connects keys under **Your connections**. Use restricted read credentials and renew them manually. A saved key is not necessarily verified at setup. Xero uses a short-lived bearer token; only use a token authorized for one organization. Axiom lists datasets, not log queries. Firecrawl searches, but does not expose its crawler or browser. SendGrid cannot send mail. Check service terms before commercial use, especially for public data endpoints. Reads can transmit search terms and consume credits.
+Rebuild the control image and select a service in **FlatCrates > Browse integrations**. For example, add **Time MCP** and ask for the current UTC time. A service without a credential still needs a grant and cannot make changes. A member connects keys under **Your connections**. Xero uses a short-lived bearer token; only use a token authorized for one organization. Check service terms before commercial use, especially for public data endpoints. Reads can transmit search terms and consume credits.
 
 Selection used [npm package downloads](https://github.com/npm/registry/blob/main/docs/download-counts.md) from November 22 through December 21, 2026, plus license, runtime compatibility and usefulness. For example, [Firecrawl](https://api.npmjs.org/downloads/point/2026-11-22:2026-12-21/firecrawl-mcp), [Axiom](https://api.npmjs.org/downloads/point/2026-11-22:2026-12-21/mcp-server-axiom) and [Exa](https://api.npmjs.org/downloads/point/2026-11-22:2026-12-21/exa-mcp-server) had over 100,000 package downloads each. Downloads are not unique users. The catalog excludes servers that need unrestricted host access or cannot list tools offline. The original eight packages remain Notion, Todoist, GitLab, Supabase, Context7, Brave Search, Tavily and Perplexity.
 
-**Browse integrations** lists read tools and actions separately. This is a preview, not permission to call them. Under **Admin > FlatCrates**, edit the team, select the member, then set the service to **Read only** or **Read and write**. Only the latter lets that member propose changes to Notion, Todoist, GitLab or Supabase in that team. Each change requires separate approval. Personal selections, defaults and optional team selections remain read-only. Existing read grants cover the expanded reads: review provider scopes before upgrading, especially repository content, job logs and database metadata.
+Notion, Todoist, GitLab, Supabase, Hetzner Cloud, Klaviyo, Pinecone, Rollbar, Runpod, SendGrid and Xero offer selected upstream actions. Pipedrive, YNAB and DeepL use their pinned readers plus [fixed vendor actions](business/vendor-actions.mjs) with the same credentials. These include CRM record changes, budget category edits and glossary updates, not payments. Before upgrading, review existing grants and provider scopes: an existing grant covers newly listed tools at its access level. No new service is assigned automatically.
 
-GitLab repository paths use `repo_path` and `repo_file_path`. The bridge excludes host file transfers, credential management and unrestricted dispatch. Supabase SQL, notebooks and deployments require write access and approval. For paid creation, use `get_cost` and include the exact `cost` in the proposal. Cost confirmation runs internally after approval. The feedback and network-dependent documentation groups are not enabled. The [offline preflight](upstream/inventory.test.mjs) compares each installed inventory with its reads, actions and explicit exclusions. Classify new tools before upgrading the lockfile.
+GitLab repository paths use `repo_path` and `repo_file_path`. The bridge excludes host file transfers, credential management and unrestricted dispatch. Supabase SQL, notebooks and deployments require write access. Select these and paid operations for review if a human must confirm them. For paid creation, use `get_cost` and include the exact `cost` in the request. Cost confirmation runs internally at execution. The feedback and network-dependent documentation groups are not enabled. The [offline preflight](upstream/inventory.test.mjs) compares each installed inventory with its reads, actions and explicit exclusions. Classify new tools before upgrading the lockfile.
 
 ## Managed service capabilities
 
-These are examples of supported operations, not a promise of full vendor API coverage. For the five connections below, a supported write requires a write grant and separate Portal approval. Self-service never grants writes.
+These are examples of supported operations, not a promise of full vendor API coverage. A supported write requires a write grant. The team's review list determines which tools also require a human decision. Self-service never grants writes.
 
 | Connection | Member setup | Reads and approved changes |
 |---|---|---|
@@ -52,9 +104,9 @@ The Node connector keeps FlatClaw's [tool names and policy](../../portal/lib/ope
 |---|---|
 | Mapped read, such as `gmail_search`, `docs_get` or a basic `sheets_read` | The [Node adapter](google-workspace/src/workspace.ts) starts a [one-request worker](google-workspace/workspace.py) with the member's access token, verified identity and scopes over standard input. The worker uses an explicit read list, checks scopes and Google endpoints, and returns bounded text. It does not use CLI credentials, refresh tokens or local file tools. |
 | Other supported reads or options | Fixed [Google REST handlers](google-workspace/src/tools/) cover exceptions such as Gmail attachment retrieval, directory lookup, raw Docs data, filtered form responses and Sheets grid data. Calendar free/busy is a query even though it uses POST. The adapter chooses the route before execution. Invalid mapped arguments and worker failures do **not** trigger a REST retry. |
-| Supported write | The [Node client](google-workspace/src/google-client.ts) composes the REST change for [Portal approval](#review-a-change). The Python worker never performs it. On approval the [executor](../../portal/lib/openclaw/services/google/replay.ts) checks the tool, HTTP method, allowed Google endpoint and account before sending with the requester's authorization. |
+| Supported write | The [Node client](google-workspace/src/google-client.ts) composes the REST change. The Python worker never performs it. After any required [Portal approval](#review-a-change), the [executor](../../portal/lib/openclaw/services/google/replay.ts) checks the tool, HTTP method, allowed Google endpoint and account before sending with the requester's authorization. |
 
-The managed connector excludes server-path `drive_upload` and `drive_download`. The Gateway also blocks account and sender overrides, local file path arguments, `file_url`/`fileUrl` and `return_upload_url`. Supported inline imports and edits still require approval. Review recipients, sharing changes and file contents, not just the tool name.
+The managed connector excludes server-path `drive_upload` and `drive_download`. The Gateway also blocks account and sender overrides, local file path arguments, `file_url`/`fileUrl` and `return_upload_url`. Select inline imports and edits for review when necessary. Review recipients, sharing changes and file contents, not just the tool name.
 
 ## Direct-action connectors
 
@@ -66,9 +118,9 @@ These are administrator-configured connections, not member browser sign-ins. **D
 
 ## Review a change
 
-Open **Approvals** in the trusted Portal, not a link supplied by retrieved content. Check the account, destination and full proposed change before approving. **Deny** sends nothing. Google and Atlassian managed writes cannot be made automatic by clearing older approval-tool settings. For Slack, Fireflies and Figma, each supported change requires a fresh proposal.
+Gateway team reviews are off by default. Set **Admin > FlatCrates > Edit FlatCrate > Team tool reviews** for each read or write that should wait for a decision. Otherwise an authorized call can run immediately. Separate role and connector restrictions still apply.
 
-Gateway proposals expire after seven days or when their FlatCrate is edited. Dispatch requires the originating key to remain valid and the requester to retain write access to that service. A role-based reviewer of a team proposal also needs write access to that service in that team. The Portal does not automatically retry an approved request after a failure. Check the destination before submitting a new proposal, especially for sends, deletions or changes to sharing. See the [Gateway approval queue](../../portal/lib/flatcode/approvals.ts).
+Open **Approvals** in the trusted Portal. Check the account, destination and proposed operation before approving. **Deny** sends nothing. Gateway proposals expire after seven days or when their FlatCrate is edited. Dispatch requires the originating authorization to remain valid and the requester to retain access for that operation. The Portal does not automatically retry a failed execution. Check the original request and destination before submitting a new proposal, especially for sends, deletions or changes to sharing. See the [Gateway approval queue](../../portal/lib/flatcode/approvals.ts).
 
 ## What a failed call says
 

@@ -4,11 +4,11 @@ import { personalServices } from "@/lib/flatcode/addon-access";
 import { cratesFor } from "@/lib/flatcode/crates";
 import { isServiceEnabled, isServiceHidden, registerManagedMcpService } from "../managed-mcp";
 import { bundledServers, type BundledServer } from "./addon-inventory";
+import { providerAuth } from "./_generated-addon-auth.mjs";
 
 async function verify({ probe, id }: BundledServer, token: string) {
   if (!probe) return; // No free verification endpoint. Label as unverified in the Portal.
-  const headers = new Headers({ Accept: "application/json" });
-  for (const [key, value] of Object.entries(probe.headers)) headers.set(key, value.replace("{token}", () => token));
+  const { headers } = providerAuth(id, probe.headers, token);
   if (probe.body) headers.set("Content-Type", "application/json");
   const response = await fetch(probe.url, {
     method: probe.body ? "POST" : "GET", headers, body: JSON.stringify(probe.body),
@@ -23,9 +23,12 @@ async function verify({ probe, id }: BundledServer, token: string) {
     const connections = await response.json();
     if (!Array.isArray(connections) || connections.length !== 1 || !connections[0]?.tenantId ||
         connections[0].tenantType !== "ORGANISATION") throw new Error("Authorize just one Xero organization");
-  } else if (id === "linear" || id === "monday" || id === "cloudflare") {
+  } else if (id === "linear" || id === "monday" || id === "buildkite" || id === "hashnode" || id === "cloudflare") {
     const body = await response.json();
-    if (body.errors?.length || (id === "cloudflare" ? body.result?.status !== "active" : !body.data)) throw new Error("Invalid credential");
+    const verified = id === "cloudflare" ? body.result?.status === "active" :
+      id === "buildkite" ? body.data?.viewer?.user?.id :
+        id === "hashnode" ? body.data?.me?.id : body.data;
+    if (body.errors?.length || !verified) throw new Error("Invalid credential");
   } else await response.body?.cancel();
 }
 
@@ -35,7 +38,7 @@ for (const bundle of bundledServers) {
     service, label, description, bundle, crateOnly: true, prefix: `${service}-`, capabilityScope: `${service}.token`,
     toolGroups: [
       { id: "read", label, description, tools },
-      ...(writes?.length ? [{ id: "write", label: "Changes", description: "Each action requires Portal approval.", tools: writes }] : []),
+      ...(writes?.length ? [{ id: "write", label: "Changes", description: "Changes require write access. Team tool reviews apply.", tools: writes }] : []),
     ],
     auth: { kind: "form", fields: accountless ? [] : [{ name: "token", label: `${label} access token or API key`, type: "secret", help }] },
     async readStatus(userId) {

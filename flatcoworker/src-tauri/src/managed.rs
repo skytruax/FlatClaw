@@ -75,6 +75,13 @@ impl ManagedSessions {
         })
     }
 
+    pub fn turns_mut(&mut self, space: &str, id: &Value) -> Result<&mut [Value], String> {
+        Ok(match self.index(space, id)? {
+            Some(i) => &mut self.items[i].turns,
+            None => &mut [],
+        })
+    }
+
     pub fn list(&self, space: &str, query: &str) -> Reply {
         self.index(space, &Value::Null)?;
         let term = query.trim().to_lowercase();

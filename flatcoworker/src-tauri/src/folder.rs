@@ -1,10 +1,12 @@
 use crate::document::{is_pdf, pdf_text, PDF_LIMIT};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 use uuid::Uuid;
 
 const MIB: u64 = 1024 * 1024;
@@ -447,7 +449,58 @@ pub struct Folder {
     anchor: Arc<File>,
 }
 
+// Only native picker selections have a directory identity. A path from an old
+// conversation can label that project, but cannot identify a replacement.
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+pub struct Selection {
+    pub root: PathBuf,
+    id: Option<Id>,
+    created: Option<SystemTime>,
+}
+
+impl Selection {
+    pub fn legacy(root: &Path) -> Self {
+        Self {
+            root: root.to_owned(),
+            id: None,
+            created: None,
+        }
+    }
+
+    pub fn reopen(&self) -> Result<Folder, String> {
+        let changed = "Project folder unavailable or changed. Choose the folder again.";
+        let id = self.id.ok_or(changed)?;
+        let folder = Folder::from_picker(&self.root).map_err(|_| changed)?;
+        if folder.root().as_os_str() != self.root.as_os_str()
+            || native::info(&folder.anchor)?.id != id
+            || folder.created()? != self.created
+        {
+            return Err(changed.into());
+        }
+        Ok(folder)
+    }
+}
+
 impl Folder {
+    // Birth time helps distinguish recycled file IDs. Unlike mtime and ctime,
+    // editing the files inside a project does not change it.
+    fn created(&self) -> Result<Option<SystemTime>, String> {
+        match self.anchor.metadata().map_err(Error::from)?.created() {
+            Ok(time) => Ok(Some(time)),
+            Err(e) if e.kind() == io::ErrorKind::Unsupported => Ok(None),
+            Err(e) => Err(Error::from(e).into()),
+        }
+    }
+
+    pub fn selection(&self) -> Result<Selection, String> {
+        self.validate()?;
+        Ok(Selection {
+            root: self.root.clone(),
+            id: Some(native::info(&self.anchor)?.id),
+            created: self.created()?,
+        })
+    }
+
     pub(super) fn from_picker(path: &Path) -> Result<Self, String> {
         if !path
             .file_name()

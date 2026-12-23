@@ -16,15 +16,28 @@ const input = async (extension) => {
   }
 };
 const instrument = (locator) => locator.evaluate((textarea) => {
-  const state = { frames: [], events: [], longtasks: [], heightReads: 0, supportsFieldSizing: CSS.supports("field-sizing", "content") };
-  let prototype = HTMLTextAreaElement.prototype, descriptor;
-  while (prototype && !(descriptor = Object.getOwnPropertyDescriptor(prototype, "scrollHeight"))) prototype = Object.getPrototypeOf(prototype);
-  if (!descriptor?.get) throw new Error("Cannot measure textarea height reads");
-  Object.defineProperty(HTMLTextAreaElement.prototype, "scrollHeight", { ...descriptor, get() { if (this === textarea) state.heightReads++; return descriptor.get.call(this); } });
-  globalThis.__flatcodeRestoreHeight = () => Object.defineProperty(HTMLTextAreaElement.prototype, "scrollHeight", descriptor);
+  const state = { frames: [], queue: [], events: [], inputs: [], longtasks: [], heightReads: 0, scrollReads: 0, supportsFieldSizing: CSS.supports("field-sizing", "content") };
+  // Solid handles input at document level, after keydown. Measure through the bubbling window event.
+  let start;
+  textarea.addEventListener("input", () => { start = performance.now(); }, true);
+  window.addEventListener("input", (event) => {
+    if (event.target !== textarea) return;
+    if (event.inputType === "insertText" && event.data === "x") state.inputs.push(performance.now() - start);
+    start = undefined;
+  });
+  for (const property of ["scrollHeight", "scrollTop"]) {
+    const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, property);
+    Object.defineProperty(textarea, property, { ...descriptor, get() {
+      if (property === "scrollHeight") state.heightReads++;
+      else if (start !== undefined) state.scrollReads++;
+      return descriptor.get.call(this);
+    } });
+  }
+  globalThis.__flatcodeRestoreMetrics = () => { delete textarea.scrollHeight; delete textarea.scrollTop; };
   textarea.addEventListener("keydown", (event) => {
     if (event.key.length !== 1 || event.ctrlKey || event.metaKey || event.altKey) return;
     const start = event.timeStamp;
+    state.queue.push(performance.now() - start);
     requestAnimationFrame(() => state.frames.push(performance.now() - start));
   }, { capture: true });
   new PerformanceObserver((list) => {
@@ -50,30 +63,74 @@ const measure = async (name, extension) => {
   const { frame, locator } = await input(extension); await locator.evaluate(() => globalThis.__flatcodeLatency = null);
   const cdp = await page.context().newCDPSession(frame.page()); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
   await instrument(locator);
-  // Height and alignment must remain correct as the visible overlay and textarea grow, scroll and clear.
+  // Native text must remain visible without a second copy, including a final blank line.
   await locator.fill("Synthetic multiline sizing input used only by this test.\n".repeat(120)); await sleep(200);
+  const native = (textarea) => textarea.previousElementSibling.matches(":empty") && getComputedStyle(textarea).color !== "rgba(0, 0, 0, 0)";
+  if (name === "FlatCode" && !await locator.evaluate(native)) throw new Error("Plain multiline input is not painted natively");
+  for (let index = 0; index < 32; index++) { await locator.press("x"); await sleep(25); }
+  await sleep(200);
   const geometry = JSON.parse(await locator.evaluate((textarea) => {
     const overlay = document.querySelector(".prompt-input-highlight-overlay");
-    globalThis.__flatcodeGeometry = { longHeight: textarea.getBoundingClientRect().height, scrollDelta: Math.abs(textarea.scrollTop - overlay.scrollTop), sizing: textarea.style.fieldSizing };
+    globalThis.__flatcodeGeometry = { longHeight: textarea.getBoundingClientRect().height, mirrored: !overlay.matches(":empty"), sizing: textarea.style.fieldSizing };
     return JSON.stringify(globalThis.__flatcodeGeometry);
   }));
-  if (geometry.longHeight > 201 || geometry.scrollDelta > 1) throw new Error(`Prompt height or highlight alignment regressed: ${JSON.stringify(geometry)}`);
+  if (geometry.longHeight < 199 || geometry.longHeight > 201 || (name === "FlatCode" && geometry.mirrored)) throw new Error(`Prompt height or native rendering regressed: ${JSON.stringify(geometry)}`);
   await locator.fill(""); await sleep(100);
   geometry.emptyHeight = await locator.evaluate((textarea) => { const height = textarea.getBoundingClientRect().height; globalThis.__flatcodeGeometry.emptyHeight = height; return height; });
   if (geometry.emptyHeight > 70) throw new Error(`The empty prompt did not shrink after clearing: ${JSON.stringify(geometry)}`);
   const longPrompt = "stream: paced fixture\n" + "The same synthetic multiline input is used for every measurement.\n".repeat(120);
   await locator.fill(longPrompt); await locator.press("Enter");
   await frame.getByText(/Streamed sentence 1\./).first().waitFor({ state: "attached", timeout: 90_000 });
-  for (let index = 0; index < 32; index++) { await locator.press("x"); await sleep(25); }
-  await sleep(1000);
+  // Exercise a growing reply, not just the first few words. Avoid a Playwright
+  // locator round trip per key: it would wait for a busy renderer before typing.
+  await locator.focus();
+  await locator.evaluate(() => {
+    const counters = globalThis.__flatcodeLatency.stream = { updates: 0, mutations: 0 };
+    window.addEventListener("message", ({ data }) => {
+      if (data?.type === "partUpdated" || data?.type === "partsUpdated") counters.updates++;
+    });
+    const reply = [...document.querySelectorAll('[data-component="markdown"]')].find(node => node.textContent.includes("Streamed sentence 1."));
+    if (!reply) throw new Error("No streaming markdown");
+    new MutationObserver(() => counters.mutations++).observe(reply, { subtree: true, childList: true, characterData: true });
+  });
+  for (let index = 0; index < 120; index++) { await page.keyboard.press("x"); await sleep(40); }
+  if (!await locator.evaluate(textarea => textarea.value === "x".repeat(120))) throw new Error("Draft changed while streaming");
+  if (!await locator.evaluate(() => globalThis.__flatcodeLatency.stream.mutations > 1)) throw new Error("Streaming stopped while typing");
+  await sleep(300);
   const report = JSON.parse(await locator.evaluate(() => JSON.stringify({ ...globalThis.__flatcodeLatency, geometry: globalThis.__flatcodeGeometry, promptHeight: document.querySelector("textarea.prompt-input").getBoundingClientRect().height })));
-  await locator.evaluate(() => globalThis.__flatcodeRestoreHeight());
+  await locator.evaluate(() => globalThis.__flatcodeRestoreMetrics());
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }); await cdp.detach();
-  const stats = (values) => { const sorted = [...values].sort((a, b) => a - b); return { count: values.length, median: Math.round(sorted[Math.floor(sorted.length * 0.5)] ?? 0), p95: Math.round(sorted[Math.floor(sorted.length * 0.95)] ?? 0), max: Math.round(sorted.at(-1) ?? 0) }; };
+  const stats = (values) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    const at = (index) => Math.round((sorted.at(index) ?? 0) * 10) / 10;
+    return { count: values.length, median: at(Math.floor(sorted.length * 0.5)), p95: at(Math.floor(sorted.length * 0.95)), max: at(-1) };
+  };
+  console.log(`${name}: long draft input ms ${JSON.stringify(stats(report.inputs.slice(0, 32)))}, streaming input ms ${JSON.stringify(stats(report.inputs.slice(32)))}, synchronous scrollTop reads ${report.scrollReads}`);
   console.log(`${name}: frames ${JSON.stringify(stats(report.frames))}, event duration ${JSON.stringify(stats(report.events.map((entry) => entry.duration)))}, handlers ${JSON.stringify(stats(report.events.map((entry) => entry.processing)))}, long tasks ${JSON.stringify(stats(report.longtasks))}, textarea scrollHeight reads ${report.heightReads}, field sizing ${report.supportsFieldSizing}, prompt height ${Math.round(report.promptHeight)}`);
-  if (report.frames.length !== 32) throw new Error("The synthetic keystroke sequence was not fully measured");
+  console.log(`${name} streaming: key queue ms ${JSON.stringify(stats(report.queue.slice(32)))}, first 60 frames ${JSON.stringify(stats(report.frames.slice(32,92)))}, last 60 frames ${JSON.stringify(stats(report.frames.slice(92)))}, ${JSON.stringify(report.stream)}`);
+  if (report.frames.length !== 152 || report.inputs.length !== 152) throw new Error("The synthetic keystroke sequence was not fully measured");
+  await frame.getByText(/Streamed sentence 400\./).first().waitFor({ state: "attached", timeout: 30000 });
+  const intact = await frame.locator('[data-component="markdown"]').evaluateAll(nodes => {
+    const numbers = [...nodes.flatMap(node => [...node.textContent.matchAll(/Streamed sentence (\d+)\./g)])];
+    return numbers.length === 400 && numbers.every((match, i) => Number(match[1]) === i + 1);
+  });
+  if (!intact) throw new Error("Lost, reordered or duplicated stream content");
   if (report.promptHeight > 201) throw new Error("The prompt exceeded its 200px cap");
+  if (name === "FlatCode" && report.scrollReads !== 0) throw new Error("Plain input forced scroll layout");
   if (name === "FlatCode" && report.supportsFieldSizing && (report.heightReads !== 0 || report.geometry.sizing !== "content")) throw new Error(`Native prompt sizing was bypassed during typing: ${JSON.stringify({ reads: report.heightReads, geometry: report.geometry })}`);
+  // Switch into rich rendering in a scrolled draft, then delete the mention.
+  await locator.fill("Multiline fixture.\n".repeat(30));
+  await locator.press("Control+End");
+  await page.keyboard.insertText("@terminal ");
+  await frame.locator(".prompt-input-file-mention").first().waitFor({ timeout: 5000 });
+  const aligned = await locator.evaluate((textarea) => {
+    const mirror = textarea.previousElementSibling;
+    return getComputedStyle(textarea).color === "rgba(0, 0, 0, 0)" && mirror.textContent === textarea.value &&
+      textarea.scrollTop > 0 && Math.abs(textarea.scrollTop - mirror.scrollTop) <= 1;
+  });
+  if (!aligned) throw new Error("Mention text or scroll alignment regressed");
+  await locator.fill("plain text again");
+  if (name === "FlatCode" && !await locator.evaluate(native)) throw new Error("Removing a mention did not restore native text");
   return report;
 };
 try {

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth/config";
 import { publicOrigin } from "@/lib/http/public-origin";
+import { jiraReason } from "@/lib/openclaw/services/jira/rejection";
 import "@/lib/openclaw/services";
 import { decideApproval, isManagedApprovalId } from "@/lib/flatcode/approvals";
 import {
@@ -48,7 +49,7 @@ export async function POST(req: Request) {
       if (result.decision === "busy")
         return NextResponse.json({ ...result, ok: false, error: "This service is busy with another request. Nothing was sent. Decide again in a moment." }, { status: 409 });
       if (result.decision === "failed")
-        return NextResponse.json({ ...result, ok: false, error: "Execution could not be confirmed. Check the service before sending another request." }, { status: 502 });
+        return NextResponse.json({ ...result, ok: false, error: jiraReason(result.rejection) ?? "Execution could not be confirmed. Check the service before sending another request." }, { status: 502 });
       return NextResponse.json({ ok: true, ...result });
     }
 

@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -9,16 +10,20 @@ import unittest
 import zlib
 
 
-SCRIPT = (Path(__file__).resolve().parents[1] / "src-tauri/src/turn/computer.py").read_text()
+TURN = Path(__file__).resolve().parents[1] / "src-tauri/src/turn"
+SCRIPT = (TURN / "computer.py").read_text()
+BOOTSTRAP = (TURN / "sandbox.py").read_text()
 COMMAND = "/usr/bin/python3 -I demo.py"
 
 # A disposable project app. Only the test's X server sees these windows or events.
 APP = r'''
 import ctypes as C
-import os, sys, time
+import os, socket, sys, time
 
 assert os.getcwd() == '/project' and os.environ['DISPLAY'].startswith(':')
 assert 'WAYLAND_DISPLAY' not in os.environ and 'XAUTHORITY' not in os.environ
+assert os.environ['HOME'] == '/tmp/home' and not os.path.exists('/home')
+assert not os.path.exists('/run/user') and all(name == 'lo' for _, name in socket.if_nameindex())
 print('secret stdout', flush=True)
 print('secret stderr', file=sys.stderr)
 x = C.CDLL('libX11.so.6')
@@ -48,11 +53,19 @@ if 'noise' in sys.argv:
 event = (C.c_long * 24)()
 text = b''
 clicked = None
+wheel = []
 while True:
     x.XNextEvent(d, event)
     kind = C.c_int.from_buffer(event).value
     if kind == 4:
         clicked = time.monotonic()
+        # XButtonEvent.button follows the four coordinates and modifier state.
+        button = C.c_uint.from_buffer(event, C.sizeof(C.c_long) * 8 + 20).value
+        if button >= 4:
+            wheel.append(button)
+            if wheel == [5, 5, 4, 6, 7]:
+                x.XStoreName(d, w, b'Scrolled')
+                x.XFlush(d)
     if kind == 2 and clicked is not None and time.monotonic() - clicked >= 0.1:
         buf = C.create_string_buffer(8)
         size = x.XLookupString(event, buf, len(buf), None, None)
@@ -68,7 +81,7 @@ while True:
 
 
 class ComputerTest(unittest.TestCase):
-    def invoke(self, data, *, failure=False, server=None):
+    def invoke(self, data, *, failure=False, server=None, followups=()):
         args = [
             "/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--disable-userns", "--cap-drop", "ALL",
             "--new-session", "--die-with-parent", "--clearenv", "--ro-bind", "/usr", "/usr",
@@ -76,23 +89,32 @@ class ComputerTest(unittest.TestCase):
             "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--dir", "/tmp/home",
             "--ro-bind", "/etc/fonts", "/etc/fonts", "--dir", "/project", "--chdir", "/project",
         ]
-        if server:
-            args += ["--ro-bind", "/usr/bin/Xvfb", "/private-xvfb", "--perms", "0700",
-                     "--ro-bind-data", "0", "/usr/bin/Xvfb"]
-        else:
-            args += ["--file", "0", "/project/demo.py"]
-        args += ["--", "/usr/bin/python3", "-I", "-c", SCRIPT, data if isinstance(data, str) else json.dumps(data)]
-        result = subprocess.run(args, env={}, capture_output=True, input=(server or APP).encode(), timeout=25)
+        with os.fdopen(os.memfd_create("fixture"), "w+b") as fixture:
+            fixture.write((server or APP).encode())
+            fixture.seek(0)
+            fd = str(fixture.fileno())
+            if server:
+                args += ["--ro-bind", "/usr/bin/Xvfb", "/private-xvfb", "--perms", "0700",
+                         "--ro-bind-data", fd, "/usr/bin/Xvfb"]
+            else:
+                args += ["--file", fd, "/project/demo.py"]
+            args += ["--", "/usr/bin/python3", "-I", "-c", BOOTSTRAP, "computer_use", SCRIPT, "", ""]
+            steps = (data, *followups)
+            payload = "".join((s if isinstance(s, str) else json.dumps(s)) + "\n" for s in steps)
+            result = subprocess.run(args, env={}, capture_output=True, input=payload.encode(),
+                                    pass_fds=[fixture.fileno()], timeout=25)
         self.assertEqual(result.stderr, b"")
         self.assertNotIn(b"secret", result.stdout)
-        reply = json.loads(result.stdout)
-        self.assertEqual(reply.keys(), {"text", "image"})
+        replies = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertEqual(len(replies), len(steps))
+        for reply in replies:
+            self.assertEqual(reply.keys(), {"text", "image"})
         self.assertEqual(result.returncode, 2 if failure else 0, reply["text"])
         if failure:
             self.assertTrue(reply["text"].startswith("Computer use failed: "))
             self.assertEqual(reply["image"], "")
-            self.assertLess(len(result.stdout), 256)
-        return reply
+            self.assertLess(len(json.dumps(reply)), 256)
+        return replies if followups else reply
 
     def pixels(self, reply, width=1024, height=768):
         self.assertLessEqual(len(reply["image"]), 1024 * 1024)
@@ -134,6 +156,43 @@ class ComputerTest(unittest.TestCase):
         self.assertIn("double image coordinates", reply["text"])
         self.pixels(reply, 512, 384)
 
+    def test_same_private_app_survives_scrolling_typing_and_inspection(self):
+        scroll = [{"type": "scroll", "x": 60, "y": 50, "direction": direction, "amount": amount}
+                  for direction, amount in (("down", 2), ("up", 1), ("left", 1), ("right", 1))]
+        first, second, third, fourth = self.invoke({"command": COMMAND}, followups=[
+            {"actions": scroll, "capture": False},
+            {"actions": [{"type": "click", "x": 60, "y": 50}, {"type": "wait", "ms": 200},
+                         {"type": "type", "text": "Hi, X!+"}, {"type": "key", "key": "ctrl+a"},
+                         {"type": "key", "key": "Enter"}]},
+            {"actions": []},
+        ])
+        self.assertIn("Fixture", first["text"])
+        self.assertEqual(second["image"], "")
+        self.assertIn("Scrolled", second["text"])
+        for reply in (third, fourth):
+            self.assertIn("Received:", reply["text"])
+            self.assertEqual(self.pixels(reply), b"\x13\x8f\x44")
+
+    def test_missing_command_and_replacement_rejected_by_worker(self):
+        self.invoke({"actions": []}, failure=True)
+        replies = self.invoke({"command": COMMAND}, failure=True, followups=[{"command": COMMAND}])
+        self.assertIn("current display", replies[1]["text"])
+
+    def test_unsafe_tree_rechecked_before_next_step(self):
+        replies = self.invoke({"command": "mkfifo pipe && " + COMMAND}, failure=True,
+                              followups=[{"actions": []}])
+        self.assertIn("Fixture", replies[0]["text"])
+        self.assertIn("Unsafe project tree", replies[1]["text"])
+
+    def test_browser_key_names_and_missing_command(self):
+        result = self.invoke({"command": COMMAND, "actions": [
+            {"type": "key", "key": key} for key in
+            ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space", "Enter", "Backspace"]]})
+        self.assertIn("Completed 7 actions", result["text"])
+        result = self.invoke({"command": "unavailable-private-command"}, failure=True)
+        self.assertIn("Command not found", result["text"])
+        self.assertNotIn("unavailable-private-command", result["text"])
+
     def test_rejects_invalid_requests_before_launch(self):
         for invalid in ["secret", {}, {"command": "", "actions": []},
                         {"command": "x" * 8193, "actions": []},
@@ -143,6 +202,10 @@ class ComputerTest(unittest.TestCase):
         for actions in [
             None, [None], [{"type": "wait", "ms": 0}] * 17,
             [{"type": "click", "x": 1024, "y": 50}], [{"type": "click", "x": 0, "y": True}],
+            [{"type": "scroll", "x": 1, "y": 2, "amount": 3, "direction": "wrong"}],
+            [{"type": "scroll", "x": 1, "y": 2, "amount": 21, "direction": "down"}],
+            [{"type": "scroll", "x": 1, "y": 2, "amount": False, "direction": "down"}],
+            [{"type": "scroll", "x": -1, "y": 2, "amount": 2, "direction": "up"}],
             [{"type": "wait", "ms": -1}], [{"type": "wait", "ms": 5001}],
             [{"type": "wait", "ms": 4000}] * 3, [{"type": "wait", "ms": 0, "extra": 1}],
             [{"type": "type", "text": "a" * 513}] * 2, [{"type": "type", "text": "\x00"}],

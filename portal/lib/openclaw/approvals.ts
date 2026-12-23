@@ -67,6 +67,8 @@ export interface ResolvedApproval extends PendingApproval {
   confirmationRef?: string;
   /** Human summary of the real effect applied on approve (e.g. new balances). */
   executionSummary?: string;
+  /** Fixed Gateway diagnostic code only, never a provider error body. */
+  rejection?: string;
 }
 
 // ── role resolution (per approval-bearing demo service) ────────────────────

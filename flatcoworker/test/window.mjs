@@ -89,11 +89,14 @@ export async function openDesktop(t, { scale = 1, captureLinks = false } = {}) {
     await delay(50);
   }
   const started = performance.now();
-  const { sessionId } = await command('POST', '/session', {
-    capabilities: { alwaysMatch: { browserName: 'wry', 'webkitgtk:browserOptions': { binary } } },
-  });
-  assert.ok(sessionId);
-  session = `/session/${sessionId}`;
+  async function launch() {
+    const { sessionId } = await command('POST', '/session', {
+      capabilities: { alwaysMatch: { browserName: 'wry', 'webkitgtk:browserOptions': { binary } } },
+    });
+    assert.ok(sessionId);
+    session = `/session/${sessionId}`;
+  }
+  await launch();
   const js = (fn, ...args) => command('POST', `${session}/execute/sync`, {
     script: `return (${fn})(s => document.querySelector(s), ...arguments);`, args,
   });
@@ -154,5 +157,12 @@ export async function openDesktop(t, { scale = 1, captureLinks = false } = {}) {
   assert.ok(await js($ => !$('#address').value && !$('#key').value && !$('#remember').checked && $('#recover').hidden
     && $('#setup-theme').value === 'system'), 'A clean profile should start at an empty connection form');
   t.diagnostic?.(`WebDriver launch to enabled form: ${Math.round(performance.now() - started)} ms`);
-  return { js, waitFor, click, activate, opened, fill, content, navigation, openTeam, resize, screenshot, profile: resolve(home, config.identifier) };
+  async function restart() {
+    await command('DELETE', session);
+    session = null;
+    await waitFor(async () => (await command('GET', '/status')).ready);
+    await launch();
+    await waitFor(() => js($ => !!$('#welcome[open] #sign-in:enabled')));
+  }
+  return { js, waitFor, click, activate, opened, fill, content, navigation, openTeam, resize, screenshot, restart, profile: resolve(home, config.identifier) };
 }

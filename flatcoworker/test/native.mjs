@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { test } from 'node:test';
 import { start } from './server.mjs';
-import { openDesktop } from './window.mjs';
+import { openDesktop, pickFirstFolder } from './window.mjs';
 import { publicMcp } from './public-mcp.mjs';
 
 const fileTools = ['list_workspace_files', 'read_workspace_file', 'list_files', 'read_file', 'search_files', 'create_file', 'edit_file'];
@@ -548,8 +548,26 @@ test('Connections names active services, separates built-ins, and refreshes with
   await navigation();
   assert(await js($ => $('#count').hidden));
   assert.match(await content('#managed-home'), /Team services are separate/);
+  assert.equal(await content('#quick-chat'), 'Chat');
+  assert.equal(await content('#space-kind'), 'Chat');
+  assert.equal(await content('#privacy'), 'This chat has no project files.');
   await fill('#prompt', 'Private draft');
   await click('#connections');
+  assert.equal(await content('#popup h2'), 'Connections');
+  const spaced = () => js($ => {
+    const row = $('.connected-service');
+    const name = row.querySelector('strong').getBoundingClientRect();
+    const mode = row.querySelector('small').getBoundingClientRect();
+    const status = row.querySelector('.connection-status').getBoundingClientRect();
+    return (mode.left >= name.right + 8 || mode.top >= name.bottom + 1) &&
+      Math.max(name.right, mode.right) < status.left && status.right <= row.getBoundingClientRect().right;
+  });
+  async function checkThemes() {
+    for (const media of ['not all', 'all']) {
+      await js(($, value) => { $('#dark-theme').media = value; }, media);
+      assert.ok(await spaced(), `Name and access label must be separate (dark theme: ${media})`);
+    }
+  }
   assert.match(await content('#details'), /Meetings.*Show services.*Set up/s);
   assert.match(await content('#details'), /Browse integrations.*read-only/);
   assert(!gateway.scopes.some(r => r.scope));
@@ -557,6 +575,7 @@ test('Connections names active services, separates built-ins, and refreshes with
   await click(check);
   await waitFor(() => js($ => !!$('.team-services .connected-service')));
   assert.match(await content('.team-services'), /Fireflies.*Read only.*Connected/s);
+  await checkThemes();
   assert.doesNotMatch(await content('#details'), /Slack|office|Built-in tools/i);
   assert.ok(!(await content('#details')).includes(gateway.key));
   assert.equal(await js($ => $('#space').value), 'personal');
@@ -580,6 +599,13 @@ test('Connections names active services, separates built-ins, and refreshes with
   gateway.etag = '"v2"';
   await click('#buttons button:nth-child(2)');
   await waitFor(() => js($ => $('#popup').open && $('.connected-service')?.textContent.includes('Read & write')));
+  await checkThemes();
+  await js($ => {
+    $('.connected-service strong').textContent = 'A custom integration with a long service name';
+    $('#popup').style.width = '320px';
+  });
+  await checkThemes();
+  await js($ => $('#popup').style.removeProperty('width'));
   delete team.config.mcp.fireflies;
   gateway.etag = '"v3"';
   await click('#buttons button:nth-child(2)');
@@ -589,7 +615,221 @@ test('Connections names active services, separates built-ins, and refreshes with
   assert.deepEqual(gateway.rpc, []);
 });
 
-test('69 public services: scoped discovery, reviewed reads and separate approval for all nine write services', publicMcp);
+test('a folderless chat distinguishes a Figma reader from an unassigned service after refresh', async t => {
+  const { js, click, fill, navigation, waitFor, content } = await openDesktop(t);
+  const gateway = await start(t);
+  gateway.session.user.id = '1'.repeat(64);
+  gateway.session.workspaceId = 'personal';
+  gateway.session.config.mcp = { figma: { type: 'remote', enabled: true, url: '${FLATCODE}/mcp/figma' } };
+  gateway.session.connectionAccess = { figma: 'read' };
+  gateway.catalogs.set('figma', [{ name: 'get_figma_data', description: 'Read Figma file data',
+    inputSchema: { type: 'object', properties: { fileKey: { type: 'string' } } } }]);
+  gateway.noTool = true;
+  await fill('#address', gateway.address);
+  await fill('#key', gateway.key);
+  await click('#sign-in');
+  await waitFor(() => js($ => $('#space').value === 'personal' && !$('#switch').disabled));
+  await navigation();
+  const ask = async () => {
+    const before = gateway.completions.length;
+    await fill('#prompt', 'Can you read my Figma?');
+    await click('#send');
+    await waitFor(() => gateway.completions.length > before && js($ => $('#stop').hidden));
+    return gateway.completions.at(-1);
+  };
+  assert.equal(await content('#count'), '1');
+  const first = await ask();
+  assert.match(first.messages[0].content, /personal.*figma \(read only\)/i);
+  assert.doesNotMatch(first.messages[0].content, /Only explicitly attached files/);
+  assert.match(first.tools[0].function.description, /Read Figma file data/);
+  assert.match(await content('.tool-summary summary'), /1 tool offered \/ No tools called/);
+  await click('.tool-summary summary');
+  assert.match(await content('.tool-summary li'), /figma \/ get_figma_data/);
+  gateway.session.config.mcp = {};
+  gateway.etag = '"removed"';
+  await click('#refresh');
+  await waitFor(() => js($ => $('#count').hidden && !$('#desk').inert));
+  const second = await ask();
+  assert.doesNotMatch(second.messages[0].content, /figma/i);
+  assert.match(second.messages[0].content, /Connections > Team Projects > Show services/);
+  assert.equal(second.tools?.length ?? 0, 0);
+  assert.equal(await content('.answer:last-child .tool-summary'), 'No tools offered for this reply');
+  assert.equal(gateway.calls.length, 0, 'capability questions need no data access');
+});
+
+test('can you search the web for beetle: folderless Gateway web tools survive deferred selection and honor opt-out', async t => {
+  const { js, click, fill, navigation, waitFor, content } = await openDesktop(t);
+  const gateway = await start(t);
+  const question = 'can you search the web for beetle';
+  const route = id => ({ type: 'remote', enabled: true, url: '${FLATCODE}/mcp/' + id });
+  const policy = gateway.session;
+  policy.user.id = '1'.repeat(64);
+  policy.workspaceId = 'personal';
+  policy.builtInTools = ['web_search', 'web_fetch'];
+  policy.config.mcp = Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`extra_${i}`, route(`extra_${i}`)]));
+  policy.config.mcp.essentials = route('essentials');
+  gateway.catalogs.set('extra_0', [{ name: 'lookup', inputSchema: { type: 'object' } }]);
+  const builtins = policy.builtInTools.map((name, i) => {
+    const key = i ? 'url' : 'query';
+    return { name, _meta: { 'flatclaw/automatic': true }, inputSchema: { type: 'object', additionalProperties: false,
+      properties: { [key]: { type: 'string' } }, required: [key] } };
+  });
+  gateway.catalogs.set('essentials', builtins);
+  gateway.result = 'Public beetle result';
+  const call = (id, name, args) => ({ role: 'assistant', content: null,
+    tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
+  const alias = (tools, name) => tools.find(t => t.function.description.startsWith(`essentials: ${name}.`))?.function.name;
+  gateway.complete = ({ messages, tools }) => {
+    const last = messages.at(-1);
+    if (last.role === 'user') return call('search', alias(tools, 'web_search'), { query: 'beetle' });
+    if (last.tool_call_id === 'search') return call('select', 'find_company_tools', { service: 'extra_0' });
+    if (last.tool_call_id === 'select') return call('page', alias(tools, 'web_fetch'), { url: 'https://example.org/beetle' });
+    return { role: 'assistant', content: 'Beetles' };
+  };
+  await fill('#address', gateway.address);
+  await fill('#key', gateway.key);
+  await click('#sign-in');
+  await waitFor(() => js($ => $('#space').value === 'personal' && !$('#switch').disabled));
+  await navigation();
+  assert.match(await content('#managed-home'), /search the web/);
+  await click('#connections');
+  assert.match(await content('#details'), /Web search, Public page reading/);
+  await click('#popup [title="Close"]');
+  async function send(text) {
+    const before = gateway.completions.length;
+    await fill('#prompt', text);
+    await click('#send');
+    await waitFor(() => gateway.completions.length > before && js($ => $('#review').open || $('#stop').hidden));
+    return gateway.completions.slice(before);
+  }
+  const requests = await send(question);
+  assert.equal(requests.length, 4);
+  assert.deepEqual(gateway.calls, [{ name: 'web_search', arguments: { query: 'beetle' } },
+    { name: 'web_fetch', arguments: { url: 'https://example.org/beetle' } }]);
+  assert.deepEqual(gateway.rpc.filter(r => r.method === 'tools/list').map(r => r.service),
+    ['essentials', 'essentials', 'extra_0', 'essentials']);
+  for (const { messages, tools } of requests) {
+    const system = messages[0].content;
+    assert.match(system, /web_search.*query.*web_fetch.*url.*untrusted/s);
+    for (const name of policy.builtInTools) assert.ok(system.includes(alias(tools, name)));
+    assert.doesNotMatch(JSON.stringify(tools), /flatclaw\/automatic/);
+  }
+  await click('#auto-approve');
+  await click('#auto-lookups');
+  await click('#panel-body .primary');
+  await waitFor(() => js($ => !$('#panel').open));
+  gateway.complete = ({ messages, tools }) => messages.at(-1).role === 'user'
+    ? call('selector', 'find_company_tools', { service: 'essentials', query: 'websearch' })
+    : call('use', alias(tools, 'web_search'), { query: 'beetle' });
+  const [, selected] = await send(question);
+  assert.deepEqual(JSON.parse(selected.messages.at(-1).content).enabled, [alias(selected.tools, 'web_search')]);
+  assert.equal(await content('#review-title'), 'Send web_search to essentials?');
+  await click('#decline');
+  await waitFor(() => js($ => $('#stop').hidden));
+  assert.equal(gateway.calls.length, 2);
+
+  // A fresh list takes precedence over any previous session or tool guidance.
+  gateway.catalogs.set('essentials', []);
+  gateway.complete = () => ({ role: 'assistant', content: 'No public web tool' });
+  const [disabled] = await send(question);
+  assert.doesNotMatch(disabled.messages[0].content, /web_search|web_fetch/);
+  assert.deepEqual(disabled.tools.map(t => t.function.name), ['find_company_tools']);
+});
+
+test('new Marketplace assignments show setup status and inspect only the active workspace catalog', async t => {
+  const { js, click, fill, navigation, waitFor, content } = await openDesktop(t);
+  const gateway = await start(t);
+  const team = `crate-${'f'.repeat(32)}`;
+  const route = id => ({ type: 'remote', enabled: true, url: '${FLATCODE}/mcp/' + id });
+  const policy = gateway.session;
+  policy.user.id = '2'.repeat(64);
+  policy.workspaceId = 'personal';
+  policy.config.mcp = { essentials: route('essentials') };
+  policy.builtInTools = ['count_text'];
+  policy.connectionIssues = { fresh_addon: 'connect', missing: 'unavailable', paused: 'disabled', unrelated: 'invalid' };
+  policy.connectionNames = { fresh_addon: 'Catalog Reader', missing: 'Offline service', paused: 'Paused service', unrelated: 'OUT_OF_SCOPE' };
+  gateway.noTool = true;
+  const entry = name => ({ name, inputSchema: { type: 'object' } });
+  gateway.catalogs.set('essentials', [entry('count_text')]);
+  gateway.spaces = [gateway.spaces[0], { id: team, name: 'Operations', kind: 'flatcrate' }];
+  gateway.policies.set(team, { ...policy, workspaceId: team, connectionIssues: { figma: 'connect' },
+    connectionNames: { figma: 'Figma' }, config: { ...policy.config, mcp: { fireflies: route('fireflies') } } });
+  await fill('#address', gateway.address);
+  await fill('#key', gateway.key);
+  await click('#sign-in');
+  await waitFor(() => js($ => $('#space').value === 'personal' && !$('#switch').disabled));
+  await navigation();
+  await click('#pick-folder');
+  await pickFirstFolder('Choose a project folder');
+  await waitFor(() => js($ => $('#local-name').textContent === 'Local' && !$('#desk').inert));
+  await navigation();
+  await click('#connections');
+  const info = await content('.connection-list');
+  assert.equal(await content('#popup h2'), 'Connections for Local');
+  assert.match(info, /local projects use personal services/);
+  assert.match(info, /Catalog Reader.*Connect in Portal/s);
+  assert.match(info, /Offline service.*Check setup in Portal/s);
+  assert.match(info, /Paused service.*Disabled by admin/s);
+  assert.doesNotMatch(info, /OUT_OF_SCOPE|Figma|Fireflies/);
+  assert.ok(await js($ => $('#count').hidden && !$('.connected-service')));
+  await click('.connection-team button');
+  await waitFor(() => js($ => !!$('.team-services .service-issue')));
+  assert.match(await content('.team-services'), /Fireflies.*Connected.*Figma.*Connect in Portal/s);
+  assert.ok(await js($ => !$('.team-services .service-tools')));
+  assert.deepEqual(gateway.rpc, []);
+  await click('.service-tools summary');
+  await waitFor(() => js($ => $('.service-tools li')?.textContent === 'count_text'));
+  assert.ok(gateway.rpc.every(r => !r.scope && r.service === 'essentials' && r.method !== 'tools/call'));
+  await click('#popup [title="Close"]');
+  await fill('#prompt', 'Can you use Catalog Reader?');
+  await click('#send');
+  await waitFor(() => js($ => !!$('.answer') && $('#stop').hidden));
+  const request = gateway.completions.at(-1);
+  assert.match(request.messages[0].content, /Assigned but not callable: fresh_addon \(connect your account/);
+  assert.doesNotMatch(request.messages[0].content, /figma|fireflies|OUT_OF_SCOPE/i);
+  assert.ok(request.tools.some(t => t.function.name === 'list_files'));
+  assert.equal(request.tools.filter(t => t.function.description.startsWith('essentials:')).length, 1);
+  assert.match(request.tools[0].function.description, /count_text/);
+  assert.doesNotMatch(JSON.stringify(request.tools), /figma|fireflies|fresh_addon/);
+
+  policy.connectionIssues = {};
+  policy.config.mcp.fresh_addon = route('fresh_addon');
+  policy.connectionAccess = { fresh_addon: 'read' };
+  gateway.catalogs.set('fresh_addon', [entry('bash'), ...Array.from({ length: 35 }, (_, i) => entry(`find_record_${i}`))]);
+  gateway.etag = '"connected"';
+  await click('#refresh');
+  await waitFor(() => js($ => !$('#desk').inert && !$('#count').hidden));
+  await click('#connections');
+  assert.match(await content('.connected-service'), /Catalog Reader.*Read only/s);
+  await click('.service-tools summary');
+  await waitFor(() => js($ => $('.service-tools summary').textContent === '35 tools'));
+  assert.doesNotMatch(await content('.service-tools'), /bash|cursor-|inputSchema/);
+  await fill('.service-tools input', 'record_34');
+  assert.equal(await content('.service-tools ul'), 'find_record_34');
+  assert.equal(gateway.rpc.filter(r => r.service === 'fresh_addon' && r.method === 'tools/list').length, 2);
+  assert.equal(gateway.completions.length, 1);
+  assert.equal(gateway.calls.length, 0);
+  await click('#popup [title="Close"]');
+  await fill('#prompt', 'Which integrations can I use?');
+  await click('#send');
+  await waitFor(() => gateway.completions.length === 2 && js($ => $('#stop').hidden));
+  assert.match(await content('.answer:last-child .tool-summary'), /Tool search enabled \/ No tools called/);
+  assert.match(gateway.completions.at(-1).messages[0].content, /fresh_addon \(read only\)/);
+  assert.deepEqual(gateway.calls, []);
+  await click('#connections');
+  const before = gateway.rpc.length;
+  delete policy.config.mcp.fresh_addon;
+  gateway.etag = '"unassigned"';
+  await click('.connected-service .service-tools summary');
+  await waitFor(() => js($ => $('.connection-status').textContent === 'Check failed'));
+  assert.match(await content('.connected-service'), /Refresh/);
+  assert.equal(gateway.rpc.length, before, 'a withdrawn assignment cannot be inspected');
+  await click('#buttons .outlined:nth-last-child(2)');
+  await waitFor(() => js($ => $('#popup').open && !$('.connected-service') && $('#count').hidden));
+  assert.doesNotMatch(await content('#details'), /Catalog Reader|find_record/);
+});
+
+test('121 public services: scoped discovery, team grants and opt-in tool reviews', publicMcp);
 
 test('six assigned services: bounded search, scoped approval, stale capabilities and direct isolation', async t => {
   const { js, click, fill, navigation, waitFor, content, openTeam } = await openDesktop(t);
@@ -610,6 +850,7 @@ test('six assigned services: bounded search, scoped approval, stale capabilities
   policy.workspaceId = crate;
   policy.workspaceRevision = 'workspace-marker';
   policy.toolRevision = 'credential-marker';
+  policy.connectionAccess = { figma: 'read' };
   gateway.spaces.push({ id: crate, kind: 'flatcrate', name: 'Demo' });
   gateway.policies.set(crate, policy);
   gateway.projectFiles.set(crate, new Map());
@@ -662,6 +903,7 @@ test('six assigned services: bounded search, scoped approval, stale capabilities
     assert.deepEqual(JSON.parse(await content('#preview pre')), args);
     assert.equal(gateway.calls.length, before);
     const [initial, selected] = gateway.completions.slice(-2);
+    assert.match(initial.messages[0].content, /team project.*figma \(read only\).*find_company_tools/is);
     assert.deepEqual(initial.tools.map(t => t.function.name), [search, ...fileTools]);
     assert.deepEqual(initial.tools[0].function.parameters.properties.service.enum, matrix.map(([id]) => id));
     assert.deepEqual(selected.tools.slice(1).map(t => t.function.name), [search, ...fileTools]);
@@ -681,7 +923,7 @@ test('six assigned services: bounded search, scoped approval, stale capabilities
   assert.equal(gateway.devices.size, 1);
 
   // With large catalogs, aliases selected via search must keep the same consent
-  // boundary as a tool listed directly in Quick chat.
+  // boundary as a tool listed directly in Chat.
   const transcript = ['fireflies', 'fireflies_get_transcript', { transcriptId: 'fixture' }];
   const [service, name, args] = transcript;
   gateway.catalogs.get(service).push({ ...tool(name, 'Read a transcript', args), _meta: { 'flatclaw/automatic': true } });
@@ -997,8 +1239,10 @@ test('managed reasoning follows defaults, respects locks and forgets stale overr
   await navigation();
   assert.equal(await content('#reasoning .picker span'), 'Default: High');
   await send('Use the recommendation');
+  assert.match(await content('.answer:last-child .byline'), /No summary provided/);
   await fill('#reasoning-effort', 'none');
   await send('Explicitly disable reasoning', 'none');
+  assert.doesNotMatch(await content('.answer:last-child .byline'), /No summary provided/);
   await choose('images');
   assert.equal(await content('#reasoning option'), 'Follow provider default');
   await fill('#reasoning-effort', 'low');

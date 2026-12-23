@@ -18,11 +18,14 @@ import { getValidServiceAccessToken } from "@/lib/credentials/oauth-token-bridge
 import { isServiceEnabled } from "@/lib/openclaw/managed-mcp";
 import { googleMutation, replayGoogleMutation } from "./replay";
 
+const automaticBatchOperations = new Map([["docs_append", "insertText"], ["sheets_add_tab", "addSheet"], ["append_table_rows", "appendCells"]]);
+
 export async function executeGoogleApproval(input: {
   kind: string;
   composedRequest: unknown;
   requestedByAgentId?: string;
   targetUserId?: string;
+  canDispatch?: () => Promise<boolean>;
 }): Promise<{ summary: string } | null> {
   const action = googleMutation(input.kind, input.composedRequest);
   // An administrator who switched Google off also stops what was composed before.
@@ -40,5 +43,15 @@ export async function executeGoogleApproval(input: {
   if (!userId || (input.targetUserId && input.targetUserId !== userId)) {
     throw new Error(`google approval: no user for agent ${input.requestedByAgentId}`);
   }
-  return replayGoogleMutation(action, await getValidServiceAccessToken(userId, "google"));
+  const token = await getValidServiceAccessToken(userId, "google");
+  if (input.canDispatch) {
+    // These specific tools each compose a single append/add operation, not
+    // permission to submit arbitrary changes to a shared batch endpoint.
+    const operation = automaticBatchOperations.get(input.kind);
+    const batch = action.json?.requests;
+    if (operation && (!Array.isArray(batch) || batch.length !== 1 || !batch[0] || Object.keys(batch[0]).length !== 1 ||
+        !Object.hasOwn(batch[0], operation))) throw new Error("Invalid automatic Google operation");
+    if (!action.account || !await input.canDispatch()) throw new Error("Google approval changed");
+  }
+  return replayGoogleMutation(action, token);
 }

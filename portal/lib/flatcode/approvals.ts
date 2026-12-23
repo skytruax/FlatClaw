@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { and, count, desc, eq, gt, inArray, isNotNull, lte, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { decrypt, encrypt } from "@/lib/crypto/aes-gcm";
@@ -12,6 +12,8 @@ import { reportFailure } from "@/lib/http/failure";
 import { audit, gatewayOwner, scopedUser, type GatewayUser } from "./access";
 import { ConnectionBusy } from "./connections-client";
 import { groupedServices, serviceModeFor } from "./crates";
+import { requiresApproval } from "./write-policy";
+import { JiraRejection, jiraReason } from "@/lib/openclaw/services/jira/rejection";
 
 const approvals = schema.flatcodeApprovals;
 type Row = typeof approvals.$inferSelect;
@@ -60,11 +62,17 @@ function aad(row: Identity) {
   return JSON.stringify(fields);
 }
 
-function activeRequester(row: Identity) {
+function activeRequester(row: Identity, direct = false) {
   const current = gatewayOwner(row.keyId);
   return current?.userId === row.userId && current.agentId === row.agentId && (row.crateId
-    ? serviceModeFor(row.userId, row.crateId, row.service) === "write"
+    ? permitsReview(row.userId, row.crateId, row.service, direct)
     : !groupedServices().has(row.service) && current.access.services.includes(row.service));
+}
+
+function permitsReview(userId: string, crateId: string, service: string, direct: boolean) {
+  const mode = serviceModeFor(userId, crateId, service);
+  // A reviewed lookup is still a lookup. Dispatch rechecks its exact tool grant.
+  return mode === "write" || (direct && mode === "read");
 }
 
 // Run on queue activity, including the Portal's regular inbox refresh. A late
@@ -101,7 +109,7 @@ export async function queueApproval(
   const id = `FC-${randomBytes(10).toString("hex").toUpperCase()}`;
   const identity = { id, userId: user.userId, keyId: user.keyId, agentId: user.agentId, service, tool, crateId: user.crateId ?? null };
   // A slow connector may return a proposal after the edit that expired its queue.
-  if (!activeRequester(identity) || (user.crateId && scopedUser(user, user.crateId)?.crateRevision !== user.crateRevision)) {
+  if (!activeRequester(identity, approval.kind === "flatcrate.tool") || (user.crateId && scopedUser(user, user.crateId)?.crateRevision !== user.crateRevision)) {
     throw new Error("This connection is no longer available.");
   }
   const payload = JSON.stringify({ approval, composedRequest, whyNotAutomatic });
@@ -122,6 +130,77 @@ export function isManagedApprovalId(id: string) {
   return /^FC-[0-9A-F]{20}$/.test(id);
 }
 
+// Only the executor's fixed receipt can enter history, never a proposal field,
+// arbitrary service summary or a link whose key differs from its label.
+const jiraConfirmation = /^Created Jira issue \[([A-Z][A-Z0-9_]{0,63}-[1-9][0-9]{0,23})\]\(https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.atlassian\.net\/browse\/\1\)\.$/;
+function jiraReceipt(row: Identity, summary: unknown) {
+  if (row.service === "jira" && (row.tool === "create_issue" || row.tool === "jira_create_issue") &&
+      typeof summary === "string" && jiraConfirmation.test(summary)) return summary;
+}
+
+function receiptSeal(row: Identity, item: Pick<PendingApproval, "kind" | "title" | "requestedByRole" | "approverPolicy">, summary: unknown, rejection?: string) {
+  const executionSummary = jiraReceipt(row, summary);
+  if ((!executionSummary && !jiraReason(rejection)) || item.kind !== row.tool || row.service !== "jira") return {};
+  // Replace the spent proposal with the routing metadata and receipt in the
+  // same update as `done`. The original AAD and retention still apply.
+  const { kind, title, requestedByRole, approverPolicy } = item;
+  const approval = { service: row.service, kind, title, requestedByRole, approverPolicy };
+  return { sealed: JSON.stringify(encrypt(JSON.stringify({ approval, executionSummary, rejection }), aad(row))) };
+}
+
+// Only an explicit, fresh self-proposal from a compose-only connector can
+// proceed automatically. In particular, never promote a role approval.
+export function automaticRequest(service: string, tool: string, envelope: unknown) {
+  const { approval, executed, composedRequest, composedTransfer, whyNotAutomatic } = envelopeSchema.parse(envelope);
+  if (executed !== false || approval.approverPolicy.mode !== "self" || approval.service !== service ||
+      approval.kind !== tool || composedRequest?.tool !== tool || composedTransfer || approval.requestedByRole ||
+      whyNotAutomatic?.length) throw new Error("Invalid write proposal");
+  return composedRequest;
+}
+
+// Insert a new claim, never find-and-approve a pending request. The same
+// member's invocation cannot run twice, even across devices or a restart.
+export async function runAutomaticWrite(
+  user: GatewayUser, service: string, tool: string, writeId: string, execute: () => Promise<string | null>,
+) {
+  const { userId, keyId, agentId, crateId } = user;
+  if (!agentId || !crateId || !user.access.services.includes(service) || !/^[a-f0-9]{32}$/.test(writeId)) return null;
+  const id = "FC-" + createHash("sha256").update(JSON.stringify([userId, writeId])).digest("hex").slice(0, 20).toUpperCase();
+  const identity = { id, userId, keyId, agentId, crateId, service, tool };
+  const metadata = { origin: "flatcode", automatic: true, toolCallId: id, service, tool, requestedByAgentId: agentId, crateId };
+  const now = new Date();
+  const approval = { kind: tool, service, title: `Automatic: ${tool.replaceAll("_", " ")}`, approverPolicy: { mode: "self" as const } };
+  const claimed = db.transaction(tx => {
+    if (!activeRequester(identity) || scopedUser(user, crateId)?.crateRevision !== user.crateRevision ||
+        requiresApproval(crateId, service, tool)) return false;
+    // Keep a routed history entry, not a replayable request or a human signature.
+    const sealed = JSON.stringify(encrypt(JSON.stringify({ approval }), aad(identity)));
+    const inserted = tx.insert(approvals).values({ ...identity, sealed, status: "approved", createdAt: now,
+      decidedAt: now, expiresAt: new Date(now.getTime() + STALLED_MS) }).onConflictDoNothing().run().changes;
+    if (inserted) audit(userId, "flatcode.write.started", userId, metadata);
+    return inserted === 1;
+  });
+  if (!claimed) return null;
+
+  let summary: string | null = null;
+  let rejection: JiraRejection | undefined;
+  try {
+    summary = await execute();
+  } catch (error) {
+    if (service === "jira" && error instanceof JiraRejection) rejection = error;
+    else reportFailure("Automatic write could not be confirmed", error);
+  }
+  const status = summary ? "done" : "failed";
+  const confirmationRef = summary ? makeConfirmationRef(tool) : undefined;
+  db.transaction(tx => {
+    tx.update(approvals).set({ status, confirmationRef, ...receiptSeal(identity, approval, summary, rejection?.reason) })
+      .where(and(eq(approvals.id, id), eq(approvals.status, "approved"))).run();
+    audit(userId, `flatcode.write.${status}`, userId, { ...metadata, confirmationRef });
+  });
+  if (rejection) throw rejection;
+  return summary;
+}
+
 // Chat As can only inspect agent transcripts, never another user's managed requests.
 export async function approvalInbox(agentId: string, ownUserId?: string) {
   const agent = await listApprovals(agentId);
@@ -140,12 +219,12 @@ function viewer(userId: string) {
   return { userId, agentId: me?.agentId, roles };
 }
 
-function routedRequest(row: Row, me: ReturnType<typeof viewer>): PendingApproval | null {
-  if (row.crateId && serviceModeFor(me.userId, row.crateId, row.service) !== "write") return null;
+function routedRequest(row: Row, me: ReturnType<typeof viewer>) {
   if (!row.sealed || !me.agentId || (row.userId !== me.userId && !me.roles.has(row.service))) return null;
-  const { approval, composedRequest, whyNotAutomatic } = JSON.parse(
+  const { approval, composedRequest, whyNotAutomatic, executionSummary, rejection } = JSON.parse(
     decrypt(JSON.parse(row.sealed), aad(row)),
-  ) as Pick<z.infer<typeof envelopeSchema>, "approval" | "composedRequest" | "whyNotAutomatic">;
+  ) as Pick<z.infer<typeof envelopeSchema>, "approval" | "composedRequest" | "whyNotAutomatic"> & { executionSummary?: unknown; rejection?: string };
+  if (row.crateId && !permitsReview(me.userId, row.crateId, row.service, approval.kind === "flatcrate.tool")) return null;
   if (approval.approverPolicy.mode === "self" && row.userId !== me.userId) return null;
   const item: PendingApproval = {
     origin: "flatcode",
@@ -163,7 +242,12 @@ function routedRequest(row: Row, me: ReturnType<typeof viewer>): PendingApproval
     reasons: row.status === "pending" ? whyNotAutomatic : undefined,
   };
   const route = routeFor(item, me.agentId, me.roles.get(row.service));
-  return route ? { ...item, routedToYou: route } : null;
+  if (!route) return null;
+  const receipt = row.status === "done" && route === "self" && approval.kind === row.tool &&
+    jiraReceipt(row, executionSummary);
+  const rejected = row.status === "failed" && row.service === "jira" && route === "self" && approval.kind === row.tool && jiraReason(rejection);
+  return { ...item, routedToYou: route, ...(receipt && activeRequester(row) && { executionSummary: receipt }),
+    ...(rejected && activeRequester(row) && { rejection }) };
 }
 
 export function listManagedApprovals(userId: string) {
@@ -210,7 +294,9 @@ export function listManagedApprovals(userId: string) {
 }
 
 /** The session's actual user, never a Chat-as override, must hold the policy. */
-export async function decideApproval(userId: string, id: string, decision: ApprovalDecision) {
+export async function decideApproval(userId: string, id: string, decision: ApprovalDecision): Promise<{
+  decision: string; alreadyResolved: boolean; confirmationRef?: string; executionSummary?: string; rejection?: string; output?: string;
+} | null> {
   const now = new Date();
   maintainQueue(now);
   const row = db.select().from(approvals).where(eq(approvals.id, id)).get();
@@ -239,18 +325,28 @@ export async function decideApproval(userId: string, id: string, decision: Appro
   if (decision === "denied") return { decision, alreadyResolved: false };
 
   let done = false;
+  let executionSummary: string | undefined;
+  let rejection: string | undefined;
+  let output: string | undefined;
   try {
     // The bridge imports queueApproval; only load its policy check at dispatch.
     const { checkTool, dispatchCrateApproval } = await import("./connections");
-    if (pending.kind === "flatcrate.action") {
-      done = row.userId === userId && pending.approverPolicy.mode === "self" && activeRequester(row) &&
-        await dispatchCrateApproval(row, pending.composedRequest);
+    const direct = pending.kind === "flatcrate.tool";
+    if (pending.kind === "flatcrate.action" || direct) {
+      const result = row.userId === userId && pending.approverPolicy.mode === "self" && activeRequester(row, direct) &&
+        await dispatchCrateApproval(row, pending.composedRequest, direct);
+      done = !!result;
+      if (result && typeof result === "object") output = result.output;
     } else if (activeRequester(row) && await checkTool(row.userId, row.service, row.tool, row.crateId)) {
       // Gateway I/O can outlive a device revocation or role change.
       const me = viewer(userId);
       if (activeRequester(row) && (!row.crateId || serviceModeFor(userId, row.crateId, row.service) === "write") &&
           me.agentId && routeFor(pending, me.agentId, me.roles.get(row.service))) {
-        done = !!(await executeApprovedRequest(pending, userId, row.userId));
+        const result = await executeApprovedRequest(pending, userId, row.userId);
+        done = !!result;
+        if (result && row.service === "jira" && (row.tool === "create_issue" || row.tool === "jira_create_issue")) {
+          executionSummary = result.summary;
+        }
       }
     }
   } catch (error) {
@@ -264,16 +360,18 @@ export async function decideApproval(userId: string, id: string, decision: Appro
     }
     // Service errors and summaries can contain request text or credentials.
     // Record a terminal failure and show only its safe status to the user.
-    reportFailure("Approved action could not be confirmed", error);
+    if (row.service === "jira" && error instanceof JiraRejection) rejection = error.reason;
+    else reportFailure("Approved action could not be confirmed", error);
     done = false;
   }
 
   const status = done ? "done" : "failed";
   const confirmationRef = done ? makeConfirmationRef(row.tool) : undefined;
   db.transaction((tx) => {
-    tx.update(approvals).set({ status, confirmationRef })
+    tx.update(approvals).set({ status, confirmationRef, ...receiptSeal(row, pending, executionSummary, rejection) })
       .where(and(eq(approvals.id, id), eq(approvals.status, "approved"))).run();
     audit(userId, done ? APPROVE_ACTION : "approval.failed", row.userId, { ...metadata, confirmationRef });
   });
-  return { decision: status, alreadyResolved: false, confirmationRef };
+  return { decision: status, alreadyResolved: false, confirmationRef, ...(executionSummary && { executionSummary }),
+    ...(rejection && { rejection }), ...(output && { output }) };
 }

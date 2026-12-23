@@ -124,5 +124,6 @@ export async function replayGoogleMutation(action: ReturnType<typeof googleMutat
   const response = await fetch(url, { method, headers, body, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(30_000) });
   await response.body?.cancel();
   if (!response.ok) throw new Error(`Google operation failed (${response.status})`);
+  if (response.status === 202) return null;
   return { summary: `Google ${method}: ${response.status}` };
 }

@@ -14,16 +14,16 @@ const requests = [
   {
     icon: ListChecks, label: "Read a Jira issue", client: "FlatCode", route: "MCP tool",
     question: "What are the acceptance criteria for the sample issue?",
-    permission: "Jira reads allowed", enabled: true,
+    permission: "Jira reads allowed", enabled: true, tool: "jira_get_issue",
     blocked: "Jira is off for this member in Estimating. No request goes to Jira.",
     result: "The member’s Jira connection can look up the issue. The extension gets the result, not the Jira token.",
   },
   {
     icon: MessageSquare, label: "Post a Jira comment", client: "FlatCode", route: "MCP tool",
     question: "Add a comment asking for the missing rental price.",
-    permission: "Jira writes allowed", enabled: true, review: true,
+    permission: "Jira writes allowed", enabled: true, tool: "jira_add_comment", write: true,
     blocked: "This member needs Read and write for Atlassian Cloud in Estimating. Read only permits a lookup, not a change.",
-    result: "Posting requires a separate Portal approval. Review the destination and comment in Approvals. Nothing has been sent to Jira.",
+    result: "The comment can post with the member’s account without a Portal review. To hold comments but allow lookups, select only Post a Jira comment under Team tool reviews.",
   },
   {
     icon: FolderLock, label: "Open Contracts", client: "FlatCoworker", route: "Workspace",
@@ -45,15 +45,16 @@ export function PolicyDemo() {
   const [active, setActive] = useState(true);
   const [jira, setJira] = useState("Read only");
   const [connected, setConnected] = useState(true);
+  const [reviews, setReviews] = useState<Record<string, boolean>>({});
   const [permissions, setPermissions] = useState(() => requests.map(request => request.enabled));
   const [checks, setChecks] = useState(() => modelChecks.map(() => true));
   const request = requests[index];
   const isModel = request.route === "Model";
   const isJira = request.route === "MCP tool";
-  const permitted = active && (isJira ? jira === "Read and write" || (jira === "Read only" && !request.review) : permissions[index]);
+  const permitted = active && (isJira ? jira === "Read and write" || (jira === "Read only" && !request.write) : permissions[index]);
   const failedCheck = isModel ? checks.indexOf(false) : -1;
   const allowed = permitted && (!isJira || connected) && failedCheck === -1;
-  const review = allowed && request.review;
+  const review = allowed && request.tool && reviews[request.tool];
   const status = !allowed ? "Blocked" : review ? "Awaiting approval" : "Allowed";
   const Icon = !allowed ? Ban : review ? Clock3 : CheckCircle2;
 
@@ -66,6 +67,7 @@ export function PolicyDemo() {
           setActive(true);
           setJira("Read only");
           setConnected(true);
+          setReviews({});
           setPermissions(requests.map(item => item.enabled));
           setChecks(modelChecks.map(() => true));
         }}><RotateCcw size={15} aria-hidden="true" /> Reset example</button>
@@ -109,6 +111,16 @@ export function PolicyDemo() {
               </label>
             ))}
           </fieldset>
+          {isJira && <fieldset className="mt-6 grid gap-3 border-t border-slate-200 pt-3 text-sm">
+            <legend className="pr-3 text-xs font-bold uppercase tracking-widest text-slate-600">Team tool reviews</legend>
+            {requests.map(({ tool, label }) => tool && (
+              <label key={tool} className="flex cursor-pointer items-center gap-2.5">
+                <input type="checkbox" className="size-4 shrink-0 accent-sky-700" checked={!!reviews[tool]}
+                  onChange={() => setReviews(values => ({ ...values, [tool]: !values[tool] }))} />{label}
+              </label>
+            ))}
+            <p className="text-xs text-slate-600">Off by default. A check requires approval for this operation across the team. It doesn’t give access.</p>
+          </fieldset>}
         </div>
         <div id="decision" aria-live="polite" aria-atomic="true" className="flex flex-col justify-center p-5 sm:p-8 lg:px-10">
           <p className="text-xs font-semibold uppercase tracking-widest text-sky-800">{request.client} / {request.route}</p>
@@ -133,7 +145,7 @@ export function PolicyDemo() {
           </ol>
           <div className={`rounded-xl border-l-4 p-4 ${!allowed ? "border-rose-600 bg-rose-50 text-rose-950" : review ? "border-amber-500 bg-amber-50 text-amber-950" : "border-emerald-600 bg-emerald-50 text-emerald-950"}`}>
             <strong className="flex items-center gap-2"><Icon size={19} aria-hidden="true" />{status}</strong>
-            <p className="mt-1.5 text-sm leading-relaxed">{!active ? "The Portal rejects this device before it can reach a model, a tool or a workspace. Other devices keep their own keys." : !permitted ? request.blocked : isJira && !connected ? "A member grant alone is not enough. Connect your own Atlassian account under Your connections in the Portal." : failedCheck >= 0 ? modelChecks[failedCheck].blocked : request.result}</p>
+            <p className="mt-1.5 text-sm leading-relaxed">{!active ? "The Portal rejects this device before it can reach a model, a tool or a workspace. Other devices keep their own keys." : !permitted ? request.blocked : isJira && !connected ? "A member grant alone is not enough. Connect your own Atlassian account under Your connections in the Portal." : review ? "The team requires review for this tool. The request waits in Approvals. Nothing has gone to Jira yet." : failedCheck >= 0 ? modelChecks[failedCheck].blocked : request.result}</p>
           </div>
         </div>
       </div>

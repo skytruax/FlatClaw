@@ -108,6 +108,7 @@ export async function start(t) {
         state.calls.push(params);
         if (state.holdTool) await state.holdTool.promise;
         if (state.toolFailure) return refuse(...state.toolFailure);
+        if (state.toolResult) return rpc(state.toolResult);
         if (state.pdf && route === '/mcp/essentials' && params.name === 'create_pdf') {
           return rpc({ content: [{ type: 'text', text: 'PDF prepared for local saving.' },
             { type: 'resource', resource: { uri: 'flatclaw://document/report.pdf', mimeType: 'application/pdf', blob: state.pdf.toString('base64') } }] });

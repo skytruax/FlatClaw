@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { createRequire } from "node:module";
 import { test } from "node:test";
 import { eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
@@ -15,6 +16,8 @@ test("managed approvals", async (t) => {
   process.env.PORTAL_GATEWAY_URL = "ws://127.0.0.1:1";
   process.env.PORTAL_PUBLIC_URL = "https://portal.example/path?private=discard";
   process.env.TEST_APPROVAL_SERVICE_URL = "https://service.example/mcp";
+  process.env.AUTH_URL = "https://portal.example";
+  const secret = process.env.AUTH_SECRET = randomBytes(32).toString("hex");
   const { db, schema } = await import("@/lib/db/client");
   migrate(db, { migrationsFolder: "./lib/db/migrations" });
   const { flatcodeApprovals: table, users, serviceCredentials, auditLog } = schema;
@@ -60,7 +63,7 @@ test("managed approvals", async (t) => {
   t.mock.method(getGatewayClient(), "call", async (method: string, params: { agentId: string }) => {
     if (method === "config.get") return { parsed: {
       agents: { entries: { "owner-agent": { tools: { deny } } } },
-      mcp: { servers: { [server]: { url: process.env.TEST_APPROVAL_SERVICE_URL } } },
+      mcp: { servers: { [server]: { url: process.env.TEST_APPROVAL_SERVICE_URL }, "jira-owner-agent": { command: "node" } } },
     } };
     if (method === "sessions.list") {
       duringScan?.();
@@ -132,6 +135,7 @@ test("managed approvals", async (t) => {
     assert.equal((audit[0].metadata as { confirmationRef: string }).confirmationRef, winner.confirmationRef);
     assert.equal(JSON.stringify([winner, audit]).includes(marker), false);
     assert.equal(listManagedApprovals("owner").resolved[0].composedRequest, undefined);
+    assert.equal(listManagedApprovals("owner").resolved[0].executionSummary, undefined);
   });
 
   await t.test("the device sees only routed summaries, not human review data or a decision API", async () => {
@@ -257,6 +261,20 @@ test("managed approvals", async (t) => {
     assert.equal(row(b).status, "pending");
   });
 
+  await t.test("automatic execution needs an exact, unexecuted self-proposal, never a role or different tool", async () => {
+    const { automaticRequest } = await import("./approvals");
+    const tool = "create_issue", service = "jira";
+    const approval = { service, kind: tool, approverPolicy: { mode: "self" } };
+    const proposal = { status: "PENDING_HUMAN_APPROVAL", executed: false, approval, composedRequest: { tool } };
+    assert.deepEqual(automaticRequest(service, tool, proposal), proposal.composedRequest);
+    for (const change of [{ executed: true }, { executed: undefined }, { composedRequest: {} }, { composedTransfer: { tool } },
+      { whyNotAutomatic: ["Review required"] }, { approval: { ...approval, requestedByRole: "staff" } },
+      { approval: { ...approval, kind: "delete_attachment" } }, { approval: { ...approval, service: "other" } },
+      { approval: { ...approval, approverPolicy: { mode: "role", role: "manager" } } }]) {
+      assert.throws(() => automaticRequest(service, tool, { ...proposal, ...change }));
+    }
+  });
+
   await t.test("the agent queue still reads transcripts and resolves through its original audit flow", async () => {
     const { findPending, resolveApproval, listApprovals } = await import("@/lib/openclaw/approvals");
     const pending = await findPending("owner-agent", "from-agent");
@@ -266,6 +284,100 @@ test("managed approvals", async (t) => {
     assert.equal(list.pending.length, 0);
     assert.equal(list.resolved.length, 1);
     assert.equal(list.resolved[0].confirmationRef, result.confirmationRef);
+  });
+
+  await t.test("only sealed Jira create receipts follow the routed done items to Portal and device history", async sub => {
+    const { createKey } = await import("./access");
+    const { runAutomaticWrite } = await import("./approvals");
+    const { jiraBinding, setJiraCredential } = await import("@/lib/credentials/jira");
+    const { ensureCapabilityToken } = await import("@/lib/oauth/capability-tokens");
+    const { executeJiraApproval } = await import("@/lib/openclaw/services/jira/execute");
+    const { decrypt } = await import("@/lib/crypto/aes-gcm");
+    const { encode } = await import("next-auth/jwt");
+    const headers = new Headers({ host: "portal.example" });
+    sub.mock.method(createRequire(import.meta.url)("next/headers"), "headers", async () => headers);
+    const { GET: portal } = await import("@/app/api/portal/approvals/route");
+    const { GET: device } = await import("@/app/api/flatcode/v1/approvals/route");
+    const key = createKey("owner", "owner", "status", null);
+    const readDevice = () => device(new Request("https://portal.example/api/flatcode/v1/approvals", { headers: {
+      authorization: `Bearer ${key}`, "x-flatcode-panel": "7.9.3", "x-flatcode-device": "fixture",
+    } }));
+    async function readPortal(id = "owner", query = "") {
+      const salt = "__Secure-authjs.session-token";
+      const token = { id, role: id === "reviewer" ? "admin" : "user" };
+      headers.set("cookie", `${salt}=${await encode({ token, salt, secret })}`);
+      const response = await portal(new Request(`https://portal.example/api/portal/approvals${query}`));
+      assert.equal(response.status, 200);
+      return response.json();
+    }
+    const crateId = `crate-${"b".repeat(32)}`;
+    db.insert(schema.flatCrates).values({ id: crateId, name: "Issues" }).run();
+    db.insert(schema.flatCrateMembers).values({ crateId, userId: "owner" }).run();
+    db.insert(schema.flatCrateServices).values({ crateId, userId: "owner", service: "jira", mode: "write" }).run();
+    db.insert(schema.serviceSettings).values({ service: "jira", enabled: true }).run();
+    db.update(users).set({ role: "admin" }).where(eq(users.id, "reviewer")).run();
+    const scoped = scopedUser(user, crateId)!;
+    const workspace = "https://example.atlassian.net";
+    process.env.FLATCLAW_JIRA_MCP_ENTRY = "offline";
+    await setJiraCredential("owner", { workspaceUrl: workspace, email: "member@example.invalid", apiToken: "unused" });
+    await ensureCapabilityToken("owner", "jira.token");
+    const args = { project_key: "TEST", issue_type: "Task", fields: { summary: marker } };
+    const request = { tool: "create_issue", workspace, binding: jiraBinding("owner"), args };
+    const receipt = (n: number) => `Created Jira issue [TEST-${n}](${workspace}/browse/TEST-${n}).`;
+    let writes = 0;
+    sub.mock.method(globalThis, "fetch", async () => Response.json({ key: `TEST-${++writes}`, self: "https://untrusted.invalid" }, { status: 201 }));
+    const instruction = await queueApproval(scoped, "jira", request.tool, {
+      ...envelope, approval: { service: "jira", kind: request.tool, approverPolicy: { mode: "self" } },
+      executionSummary: receipt(99), composedRequest: request,
+    });
+    const manual = instruction.match(/FC-[A-F0-9]{20}/)![0];
+    assert.doesNotMatch(JSON.stringify(await (await readDevice()).json()), /TEST-99|executionSummary|private-composed/);
+    const decision = await decideApproval("owner", manual, "approved");
+    assert.equal(decision?.executionSummary, receipt(1));
+    assert.deepEqual(await decideApproval("owner", manual, "approved"), {
+      decision: "done", alreadyResolved: true, confirmationRef: decision?.confirmationRef,
+    });
+    const alias = "jira_create_issue";
+    await runAutomaticWrite(scoped, "jira", alias, randomBytes(16).toString("hex"), async () => {
+      const result = await executeJiraApproval({ kind: alias, requestedByAgentId: "owner-agent", approverUserId: "owner",
+        targetUserId: "owner", composedRequest: { ...request, tool: alias } });
+      return result?.summary ?? null;
+    });
+    const auto = listManagedApprovals("owner").resolved.find(item => item.toolName === alias)!.toolCallId;
+    for (const [name, invalid] of [[alias, receipt(3).replace("browse/TEST-3", "browse/TEST-4")],
+      [alias, receipt(3).replace("atlassian.net", "attacker.invalid")], [alias, `${receipt(3)} ${marker}`], ["add_comment", receipt(3)]]) {
+      await runAutomaticWrite(scoped, "jira", name, randomBytes(16).toString("hex"), async () => invalid);
+    }
+    const human = await readPortal();
+    const summary = await (await readDevice()).json();
+    assert.doesNotMatch(JSON.stringify(summary), /TEST-99|TEST-3|private-composed|untrusted|attacker|composedRequest|confirmationRef|owner-agent/);
+    assert.doesNotMatch(JSON.stringify(db.select().from(auditLog).all()), /TEST-\d|atlassian\.net/);
+    for (const [i, reference] of [manual, auto].entries()) {
+      const stored = row(reference);
+      assert.doesNotMatch(JSON.stringify(stored), /TEST-\d|atlassian\.net|private-composed/);
+      const aad = JSON.stringify(["flatcode-approval", reference, "owner", "device", "owner-agent", "jira", stored.tool, crateId]);
+      const payload = JSON.parse(decrypt(JSON.parse(stored.sealed!), aad));
+      assert.deepEqual(Object.keys(payload).sort(), ["approval", "executionSummary"]);
+      assert.equal(payload.executionSummary, receipt(i + 1));
+      const item = human.resolved.find((r: { toolCallId: string }) => r.toolCallId === reference);
+      assert.equal(item.executionSummary, receipt(i + 1));
+      assert.equal(item.origin, "flatcode");
+      assert.doesNotMatch(JSON.stringify(item), /composedRequest|reasons|private-composed|untrusted/);
+      assert.deepEqual(summary.resolved.find((r: { reference: string }) => r.reference === reference), {
+        source: "gateway", service: "jira", reference, decision: "done", at: stored.decidedAt!.getTime(), executionSummary: receipt(i + 1),
+      });
+    }
+    assert.doesNotMatch(JSON.stringify(await readPortal("reviewer")), /TEST-\d/);
+    assert.doesNotMatch(JSON.stringify(await readPortal("reviewer", "?agent=owner-agent")), /TEST-\d/);
+    db.update(table).set({ status: "failed" }).where(eq(table.id, auto)).run();
+    assert.doesNotMatch(JSON.stringify(await (await readDevice()).json()), /TEST-2/);
+    db.update(schema.flatCrateServices).set({ mode: "read" }).where(eq(schema.flatCrateServices.crateId, crateId)).run();
+    assert.doesNotMatch(JSON.stringify(await readPortal()), /TEST-\d/);
+    assert.doesNotMatch(JSON.stringify(await (await readDevice()).json()), /TEST-\d/);
+    db.update(table).set({ decidedAt: new Date(Date.now() - 30 * 86_400_000) }).where(eq(table.id, manual)).run();
+    listManagedApprovals("owner");
+    assert.equal(row(manual).sealed, null);
+    assert.equal(writes, 2);
   });
 
   await t.test("the queue holds 25 requests per member and recovers busy and stalled approvals", async () => {

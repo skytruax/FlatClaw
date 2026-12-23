@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { api, csv, fail, id, issue, project, short, text, type Tools } from "../tool-helpers.js";
+import { api, csv, fail, id, issue, short, text, type Tools } from "../tool-helpers.js";
 import { account, accountId } from "./users.js";
 import type { JiraApiClient } from "../jira-client.js";
 
@@ -13,6 +13,27 @@ const common = {
   assignee_account_id: account.nullable().optional(), assignee: short.optional(), components: text.optional(),
   parent_key: issue.nullable().optional(), due_date: z.iso.date().nullable().optional(), additional_fields: json.optional(),
 };
+
+// Normalize before review, not after approval. The Portal independently
+// validates these values again before building its one create request.
+const line = short.regex(/^[^\p{Cc}]+$/u);
+const createId = z.union([z.string().regex(/^[1-9]\d{0,23}$/), z.int().positive()]);
+const reference = z.union([line, z.strictObject({ name: line }), z.strictObject({ id: createId })]);
+const ref = reference.transform(value => typeof value === "string" ? { name: value } : "id" in value ? { id: String(value.id) } : value);
+const list = (value: unknown) => typeof value === "string" ? value.split(",", 101) : value;
+const refs = z.preprocess(list, z.array(ref).max(100));
+const user = z.strictObject({ accountId: account });
+const option = z.union([text, z.number(), z.boolean(), user, z.strictObject({ id }), z.strictObject({ name: short }),
+  z.strictObject({ value: short, child: z.strictObject({ value: short }).optional() })]);
+const createFields = z.object({
+  summary: line, description: text.nullish(), environment: text.nullish(), duedate: z.iso.date().nullish(),
+  labels: z.preprocess(list, z.array(line.regex(/^\S+$/)).max(100)).optional(),
+  priority: ref.optional(), resolution: ref.nullish(), components: refs.optional(), fixVersions: refs.optional(), versions: refs.optional(),
+  assignee: user.nullish(), reporter: user.optional(),
+  parent: z.union([z.strictObject({ id: createId }).transform(({ id }) => ({ id: String(id) })),
+    z.strictObject({ key: issue.regex(/(?:^|-)[1-9]\d*$/) }).transform(({ key }) => /^\d+$/.test(key) ? { id: key } : { key })]).nullish(),
+  timetracking: z.strictObject({ originalEstimate: duration.optional(), remainingEstimate: duration.optional() }).optional(),
+}).catchall(z.union([option, z.array(option).max(100), z.null()]));
 
 function parse(value: z.infer<typeof json>) {
   return z.record(z.string(), z.unknown()).parse(typeof value === "string" ? JSON.parse(value) : value);
@@ -46,9 +67,30 @@ async function transition(c: JiraApiClient, key: string, value: string) {
 
 export function registerWrites(server: Tools) {
   for (const prefix of ["", "jira_"]) {
-    server.write(`${prefix}create_issue`, "Create a Jira issue; additional_fields accepts field JSON, not uploads.", {
-      ...common, project_key: project, issue_type: short, summary: short,
-    }, async (a, c) => ({ project_key: a.project_key, issue_type: a.issue_type, fields: await issueFields(a, c) }));
+    server.write(`${prefix}create_issue`, "Create a Jira issue; verify project key, issue type and required fields first, never guess; additional_fields accepts field JSON.", {
+      ...common, project_key: z.string().trim().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/), summary: line,
+      issue_type: z.union([line, z.int().positive()]).describe("Exact project issue type name or numeric ID"),
+      labels: z.union([text, z.array(line).max(100)]).optional().describe("Array or CSV of labels without spaces"),
+      components: z.union([text, z.array(reference).max(100)]).optional().describe("CSV names or array of names or {id} references"),
+      priority: reference.optional(), environment: text.optional(),
+    }, async ({ project_key, issue_type, additional_fields, priority_name, parent_key, due_date, assignee_account_id, ...direct }, c) => {
+      const type = String(issue_type);
+      if (/^\d+$/.test(type) && !createId.safeParse(type).success) fail("Specify a valid issue type ID");
+      const fields = additional_fields ? parse(additional_fields) : {};
+      const add = (field: string, value: unknown) => {
+        if (value === undefined) return;
+        if (Object.hasOwn(fields, field)) fail("Specify each issue field only once");
+        fields[field] = value;
+      };
+      for (const [field, value] of Object.entries(direct)) add(field, value);
+      add("priority", priority_name);
+      add("parent", parent_key);
+      add("duedate", due_date);
+      add("assignee", assignee_account_id ? { accountId: assignee_account_id } : assignee_account_id);
+      const checked = createFields.safeParse(await issueFields({ fields }, c));
+      if (!checked.success) fail("Check Jira field values, including labels without spaces and exact component and version names or IDs");
+      return { project_key: project_key.toUpperCase(), issue_type: type, fields: checked.data };
+    });
     server.write(`${prefix}update_issue`, "Edit Jira fields; may append a comment or worklog in the same edit.", {
       ...key, ...common, summary: short.optional(), fields: json.optional(), comment: text.optional(), comment_visibility: json.optional(),
       worklog: duration.optional(), worklog_started: time.optional(),

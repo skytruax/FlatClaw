@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -11,6 +11,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { db, schema } from "@/lib/db/client";
 import { readOauthAppStatus } from "@/lib/credentials/oauth-app";
+import { memberService } from "@/lib/credentials/service-access";
 import { readServiceCredential } from "@/lib/credentials/service-vault";
 import { getValidServiceAccessToken } from "@/lib/credentials/oauth-token-bridge";
 import { hosted } from "@/lib/openclaw/services/hosted-tools";
@@ -25,17 +26,21 @@ import { gatewayToolName } from "@/lib/openclaw/agent-tool-policy";
 import { PENDING_STATUS } from "@/lib/openclaw/approvals";
 import { readGatewayConfig } from "@/lib/openclaw/gateway-config";
 import { googleAdditionalReads } from "@/lib/openclaw/services/google/additional-reads";
+import { executeGoogleApproval } from "@/lib/openclaw/services/google/execute";
 import { atlassianAdditionalReads } from "@/lib/openclaw/services/jira/additional-reads";
+import { executeJiraApproval } from "@/lib/openclaw/services/jira/execute";
 import "@/lib/openclaw/services";
 import {
-  getHiddenServices, getManagedMcpService, isServiceEnabled, listManagedMcpServices, managedMcpEntry, managedMcpServerName,
+  getManagedMcpService, isServiceEnabled, listManagedMcpServices, managedMcpEntry, managedMcpServerName,
   type ManagedMcpService, type ManagedMcpEntry,
 } from "@/lib/openclaw/managed-mcp";
 import { accessFor, gatewayOwner, refused, scopedUser, type GatewayUser } from "./access";
 import { cratesFor, groupedServices, serviceModeFor } from "./crates";
 import { personalServices } from "./addon-access";
 import { savePdfDraft } from "./workspaces";
-import { ApprovalQueueFull, queueApproval } from "./approvals";
+import { ApprovalQueueFull, automaticRequest, queueApproval, runAutomaticWrite } from "./approvals";
+import { approvalTools, requiresApproval } from "./write-policy";
+import { JiraRejection, jiraReason } from "@/lib/openclaw/services/jira/rejection";
 import { readJson } from "./completion";
 import { ConnectionBusy, disconnect, withConnection } from "./connections-client";
 import { relayProblem } from "./tool-problems";
@@ -52,37 +57,66 @@ export interface ServiceSetup {
   steps: ("show" | "oauth" | "enable" | "connect" | "unavailable")[];
 }
 
-export async function serviceChoices(userId: string, includeSetup = false, crateId?: string) {
-  const services = [];
+export async function serviceInventory(userId: string, { crateId, includeSetup, requested }: {
+  crateId?: string; includeSetup?: boolean; requested?: string[];
+}) {
+  const services: { id: string; name: string; revision?: number }[] = [];
   const setup: ServiceSetup[] = [];
-  const hidden = includeSetup ? await getHiddenServices() : null;
-  const grouped = groupedServices();
+  const connectionAccess: Record<string, "read" | "write"> = {};
+  const connectionIssues: Record<string, "connect" | "disabled" | "unavailable"> = {};
+  const connectionNames: Record<string, string> = {};
+  const result = { services, setup, details: { connectionAccess, connectionIssues, connectionNames } };
+  const scope = requested && new Set(requested);
+  if (scope?.size === 0) return result;
+  const flags = new Map(db.select().from(schema.serviceSettings).all().map(row => [row.service, row]));
+  const grouped = crateId ? null : groupedServices();
   // The legacy admin Gateway picker must not persist a self-service choice
   // back into the old unrestricted personal access list.
-  const assigned = crateId ? new Set(cratesFor(userId).find(c => c.id === crateId)?.services.map(s => s.id)) :
-    includeSetup ? new Set<string>() : personalServices(userId);
+  const assigned = new Map<string, "read" | "write">();
+  if (crateId) {
+    for (const item of cratesFor(userId).find(c => c.id === crateId)?.services ?? []) assigned.set(item.id, item.mode);
+  } else if (!includeSetup) {
+    for (const id of personalServices(userId)) assigned.set(id, "read");
+  }
   for (const svc of listManagedMcpServices()) {
-    if (!assigned.has(svc.service) && (crateId || svc.crateOnly || grouped.has(svc.service))) continue;
-    const option = { id: svc.service, name: svc.label };
+    const { service: id, label: name } = svc;
+    if (scope && (id === "essentials" || !scope.has(id))) continue;
+    const mode = assigned.get(id);
+    if (!mode && (crateId || svc.crateOnly || grouped?.has(id))) continue;
+    const option = { id, name };
+    const { enabled = false, hidden = false } = flags.get(id) ?? {};
+    // Visibility is not a revoke. Never advertise setup for a hidden service
+    // or infer a Marketplace assignment from a legacy personal grant.
+    const visible = !!scope && !!mode && !hidden && (!svc.bundle?.private || !!crateId);
+    if (visible && /^[\p{L}\p{N}][\p{L}\p{M}\p{N} &().,+_/'-]{0,79}$/u.test(name)) connectionNames[id] = name;
     try {
-      const enabled = await isServiceEnabled(svc.service);
       const status = enabled && await svc.readStatus(userId, crateId);
       if (status && status.connected === true) {
         services.push({ ...option, ...(status.updatedAt != null && { revision: status.updatedAt }) });
-      } else if (hidden) {
-        // Visibility only affects setup. Hiding a working service does not revoke it.
+        if (mode) connectionAccess[id] = mode;
+      } else if (includeSetup) {
         const steps: ServiceSetup["steps"] = [];
-        if (hidden.has(svc.service)) steps.push("show");
-        if (svc.auth.kind === "oauth" && !(await readOauthAppStatus(svc.service)).configured) steps.push("oauth");
+        if (hidden) steps.push("show");
+        if (svc.auth.kind === "oauth" && !(await readOauthAppStatus(id)).configured) steps.push("oauth");
         steps.push(enabled ? "connect" : "enable");
         setup.push({ ...option, steps });
+      } else if (visible) {
+        const needsAuth = status && status.connected === false && !status.meta?.unavailable &&
+          memberService(svc) && !svc.bundle?.accountless && !svc.remoteToken;
+        connectionIssues[id] = !enabled ? "disabled" : needsAuth ? "connect" : "unavailable";
       }
     } catch {
       // Never return a vault error or advertise an unreadable connection.
+      if (visible) connectionIssues[id] = "unavailable";
       if (includeSetup) setup.push({ ...option, steps: ["unavailable"] });
-      else console.warn(`[gateway] Unable to check connection status for ${svc.service}`);
+      else console.warn(`[gateway] Unable to check connection status for ${id}`);
     }
   }
+  return result;
+}
+
+export async function serviceChoices(userId: string, includeSetup = false, crateId?: string) {
+  const { services, setup } = await serviceInventory(userId, { crateId, includeSetup });
   return { services, setup };
 }
 
@@ -149,12 +183,17 @@ export function cratePermits(svc: ManagedMcpService, mode: "read" | "write", too
   return mode === "write" || reads.get(svc.service)?.has(tool) === true;
 }
 
-// Never inherit a provider's annotations or _meta. Automatic consent needs a
+// Never inherit a provider's annotations or _meta. Lookup consent needs a
 // known, read-only operation in the Portal catalog even with a write grant.
 export function automaticLookup(svc: ManagedMcpService, name: string) {
   if (!["fireflies", "slack", "figma", "google", "jira"].includes(svc.service)) return false;
   if (svc.service === "slack" && ["slack_search_public_and_private", "search_messages"].includes(name)) return false;
   return cratePermits(svc, "read", name) && !svc.toolGroups?.some(g => g.id === "write" && g.tools.includes(name));
+}
+
+function managedWrite(svc: ManagedMcpService, name: string, mode: "read" | "write" | null) {
+  return mode === "write" && cratePermits(svc, mode, name) && !cratePermits(svc, "read", name) &&
+    (svc.crateOnly ? crateWrite(svc, name) === true : !!svc.executeApproval && reads.has(svc.service));
 }
 
 async function resolveConnection(userId: string, agentId: string, svc: ManagedMcpService, crateId?: string | null) {
@@ -163,11 +202,12 @@ async function resolveConnection(userId: string, agentId: string, svc: ManagedMc
   if (!mode && (crateId || svc.crateOnly || groupedServices().has(svc.service))) return null;
   // A config read or multi-page discovery can straddle a policy change. Do
   // not mix tools from two different grants in one response or pooled client.
-  async function active() {
+  async function active(checkCredential = false) {
     if (!await isServiceEnabled(svc.service)) return false;
-    if (svc.bundle && !svc.bundle.accountless) {
+    if (checkCredential || (svc.bundle && !svc.bundle.accountless)) {
       const current = await svc.readStatus(userId, crateId ?? undefined);
-      if (!current.connected || current.updatedAt !== status?.updatedAt) return false;
+      if (!current.connected || current.updatedAt !== status?.updatedAt ||
+          (checkCredential && (current.identity !== status?.identity || current.meta?.auth !== status?.meta?.auth))) return false;
     }
     return serviceModeFor(userId, workspace, svc.service) === mode && (!!mode || !groupedServices().has(svc.service));
   }
@@ -285,31 +325,48 @@ type Connection = NonNullable<Awaited<ReturnType<typeof resolveConnection>>>;
 
 /** Only called after the encrypted queue has atomically claimed this approval. */
 export async function dispatchCrateApproval(row: { userId: string; keyId: string; agentId: string; crateId: string | null;
-  service: string; tool: string; expiresAt: Date }, request: unknown) {
+  service: string; tool: string; expiresAt: Date }, request: unknown, direct = false) {
   const { userId, keyId, agentId, crateId, service, tool } = row;
   const svc = getManagedMcpService(service);
-  if (!crateId || !svc?.crateOnly || !crateWrite(svc, tool)) return false;
+  if (!crateId || !svc || (!direct && !crateWrite(svc, tool))) return false;
   const owner = gatewayOwner(keyId);
   const scoped = owner && scopedUser(owner, crateId);
   if (!scoped || scoped.userId !== userId || scoped.agentId !== agentId) return false;
   const connection = await resolveConnection(userId, agentId, svc, crateId);
-  if (!connection || connection.target.mode !== "write" || !connection.allowed(tool)) return false;
-  const { executeCrateWrite } = await import("@/lib/openclaw/services/crate-actions");
+  if (!connection?.allowed(tool) || (direct ? managedWrite(svc, tool, connection.target.mode) : connection.target.mode !== "write")) return false;
+  const { executeCrateWrite, reviewedArguments } = await import("@/lib/openclaw/services/crate-actions");
   return withConnection(connection.target, async client => {
     const tools = await inventory(client, connection, svc, AbortSignal.timeout(15_000));
     const item = tools.find(t => t.name === tool);
     if (!item) return false;
     const latest = await resolveConnection(userId, agentId, svc, crateId);
-    if (!latest?.allowed(tool) || !isDeepStrictEqual(connection.target, latest.target) || !await latest.active()) return false;
-    return executeCrateWrite(userId, crateId, service, item, request, latest.binding, client, () => {
+    if (!latest?.allowed(tool) || !isDeepStrictEqual(connection.target, latest.target) || !await latest.active(true)) return false;
+    const currentGrant = () => {
       const current = gatewayOwner(keyId);
       return !!current && row.expiresAt.getTime() > Date.now() && isDeepStrictEqual(scopedUser(current, crateId), scoped);
-    });
+    };
+    if (!direct) return executeCrateWrite(userId, crateId, service, item, request, latest.binding, client, currentGrant);
+    const args = reviewedArguments(item, request, latest.binding);
+    if (!args || !currentGrant() || svc.flatcodeDeniedArguments?.some(key => Object.hasOwn(args, key))) return false;
+    latest.guard(args);
+    const result = await client.request({ method: "tools/call", params: { name: tool, arguments: args } }, CallToolResultSchema, { timeout: 30_000 });
+    latest.guard(result);
+    if (result.isError || pending(result, false) || !await latest.active(true) || !currentGrant()) return false;
+    if (svc.bundle?.private && svc.bundle.pdfTool === tool) {
+      const file = await savePdfDraft(scoped, result.structuredContent?.pdfBase64, () =>
+        currentGrant() && scoped || refused(403, "access_changed", "Refresh this workspace."));
+      return { output: `Draft saved in My files: ${file}. Nothing was sent.` };
+    }
+    // Only the human requester receives this result, never the device inbox or a chat turn.
+    const content = result.content.flatMap(block => block.type === "text" ? [block.text] : []).join("\n");
+    return { output: (content || JSON.stringify(result.structuredContent ?? "")).slice(0, 32_000) };
   });
 }
 
 async function inventory(client: Client, connection: Connection, svc: ManagedMcpService, signal: AbortSignal) {
   const tools: Tool[] = [];
+  const { mode, crateId } = connection.target;
+  const reviews = new Set(approvalTools(crateId, svc.service));
   let cursor: string | undefined;
   const deadline = Date.now() + 15_000;
   for (let page = 0; page < 16; page++) {
@@ -322,9 +379,9 @@ async function inventory(client: Client, connection: Connection, svc: ManagedMcp
       for (const key of svc.flatcodeDeniedArguments ?? []) {
         if (inputSchema.properties) delete inputSchema.properties[key];
       }
-      tools.push({ name, description, inputSchema,
-        ...(automaticLookup(svc, name) && { _meta: { "flatclaw/automatic": true } }),
-      });
+      const marker = reviews.has(name) ? "requiresApproval" : managedWrite(svc, name, mode) ? "automaticWrite"
+        : automaticLookup(svc, name) ? "automatic" : mode ? "authorized" : null;
+      tools.push({ name, description, inputSchema, ...(marker && { _meta: { [`flatclaw/${marker}`]: true } }) });
     }
     cursor = result.nextCursor;
     if (!cursor) {
@@ -334,6 +391,19 @@ async function inventory(client: Client, connection: Connection, svc: ManagedMcp
     }
   }
   throw new Error("Too many tool pages");
+}
+
+// Only change the public listing. The original description is part of the
+// tool fingerprint sealed into pending requests and checked at dispatch.
+function listedTool(tool: Tool): Tool {
+  const review = tool._meta?.["flatclaw/requiresApproval"] === true;
+  if (!review && tool._meta?.["flatclaw/automaticWrite"] !== true) return tool;
+  const description = (tool.description || tool.name)
+    .replace(/^(?:Human approval required: |Requires approval\. )/, "")
+    .replace(/^HUMAN-APPROVAL GATED: this composes the request and pauses for sign-off in the FlatClaw approvals queue \u2014 it never executes directly\. /, "")
+    .replace("Portal approval covers the displayed price and the creation.", "Creation incurs the displayed cost.");
+  const policy = review ? "Submit once for human review. A pending request is not completion." : "Runs without a separate team review.";
+  return { ...tool, description: `${policy} ${description}` };
 }
 
 function textResult(text: string, isError = false): CallToolResult {
@@ -359,6 +429,46 @@ function pending(result: CallToolResult, strict: boolean): unknown {
     if (strict) throw new Error("Invalid approval response");
   }
   return null;
+}
+
+// The upstream client is already exclusively held. Never open a second
+// connection, send the caller's metadata, or retry an uncertain mutation.
+async function executeAutomaticWrite(
+  client: Client, connection: Connection, user: GatewayUser, svc: ManagedMcpService,
+  tool: Tool, args: Record<string, unknown>, signal: AbortSignal,
+) {
+  const { userId, agentId, crateId, keyId } = user;
+  const { service } = svc;
+  const { name } = tool;
+  if (!agentId || !crateId || signal.aborted) return null;
+  // Composition and credential refresh can both outlive the original grant.
+  const canDispatch = async () => {
+    const live = await resolveConnection(userId, agentId, svc, crateId);
+    if (!live?.allowed(name) || live.binding !== connection.binding ||
+        !isDeepStrictEqual(live.target, connection.target) || !await live.active(true)) return false;
+    const owner = gatewayOwner(keyId);
+    return !signal.aborted && !!owner && isDeepStrictEqual(scopedUser(owner, crateId), user) &&
+      managedWrite(svc, name, live.target.mode) && !requiresApproval(crateId, service, name);
+  };
+  connection.guard(args);
+  const completed = `Completed: ${service} / ${name}.`;
+  if (svc.crateOnly) {
+    const { proposeCrateWrite, executeCrateWrite } = await import("@/lib/openclaw/services/crate-actions");
+    const { composedRequest } = proposeCrateWrite(service, tool, args, connection.binding);
+    return await executeCrateWrite(userId, crateId, service, tool, composedRequest, connection.binding, client, canDispatch)
+      ? completed : null;
+  }
+  // Only the two shipped compose-only connectors have a Gateway executor.
+  if (service !== "jira" && service !== "google") return null;
+  const result = await client.request({ method: "tools/call", params: { name, arguments: args } }, CallToolResultSchema, { signal });
+  connection.guard(result);
+  if (result.isError || signal.aborted) return null;
+  const composedRequest = automaticRequest(service, name, pending(result, true));
+  const input = { kind: name, composedRequest, requestedByAgentId: agentId, approverUserId: userId, targetUserId: userId, canDispatch };
+  if (service === "google") return await executeGoogleApproval(input) ? completed : null;
+  const receipt = await executeJiraApproval(input);
+  if (!receipt) return null;
+  return name === "create_issue" || name === "jira_create_issue" ? receipt.summary : completed;
 }
 
 const denied = () => refused(403, "tool_not_allowed", "This connection is not available. Ask your administrator.");
@@ -418,7 +528,7 @@ export async function handleMcp(req: Request, user: GatewayUser, service: string
       }
     };
     server.setRequestHandler(ListToolsRequestSchema, () => run(async (client) => ({
-      tools: await inventory(client, connection, svc, req.signal),
+      tools: (await inventory(client, connection, svc, req.signal)).map(listedTool),
     }), req.signal));
     server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
       const blocked = () => textResult("Your administrator has not allowed this tool.", true);
@@ -432,6 +542,13 @@ export async function handleMcp(req: Request, user: GatewayUser, service: string
       };
       const args = params.arguments ?? {};
       if (!connection.allowed(params.name) || svc.flatcodeDeniedArguments?.some((key) => Object.hasOwn(args, key))) return blocked();
+      // Client hints can pin or constrain a call. Only the current team policy
+      // can authorize dispatch, including for ordinary MCP clients without hints.
+      const writeId = params._meta?.["flatclaw/writeId"];
+      const expectsReview = params._meta?.["flatclaw/requiresApproval"];
+      if (expectsReview !== undefined && (expectsReview !== true || writeId !== undefined)) return blocked();
+      if (writeId !== undefined && (typeof writeId !== "string" || !/^[a-f0-9]{32}$/.test(writeId) ||
+          !managedWrite(svc, params.name, connection.target.mode))) return blocked();
       return run(async (client) => {
         const tools = await inventory(client, connection, svc, req.signal);
         const tool = tools.find(item => item.name === params.name);
@@ -443,14 +560,32 @@ export async function handleMcp(req: Request, user: GatewayUser, service: string
         const owner = gatewayOwner(user.keyId);
         const current = owner && scopedUser(owner, user.crateId);
         if (!current || !isDeepStrictEqual(current, user)) return blocked();
-        if (crateWrite(svc, params.name)) {
-          if (!current.crateId || latest.target.mode !== "write") return blocked();
+        const review = requiresApproval(current.crateId, service, tool.name);
+        const write = managedWrite(svc, tool.name, latest.target.mode);
+        if (req.signal.aborted || review !== (tool._meta?.["flatclaw/requiresApproval"] === true) ||
+            (expectsReview && !review) || (writeId !== undefined && review)) return blocked();
+        if (write && !review) {
+          if (tool._meta?.["flatclaw/automaticWrite"] !== true || connection.binding !== latest.binding) return blocked();
+          try {
+            const summary = await runAutomaticWrite(current, service, tool.name, writeId ?? randomBytes(16).toString("hex"),
+              () => executeAutomaticWrite(client, latest, current, svc, tool, args, req.signal));
+            return summary ? textResult(summary) : textResult(
+              "The change could not be confirmed. Check the service before taking any further action; do not try again.", true);
+          } catch (error) {
+            if (!(error instanceof JiraRejection)) throw error;
+            return { ...textResult(`Jira rejected the request. ${jiraReason(error.reason)} Do not try again.`, true),
+              _meta: { "flatclaw/rejection": error.reason } };
+          }
+        }
+        if (review && (!write || crateWrite(svc, params.name))) {
+          if (!current.crateId) return blocked();
           const { proposeCrateWrite } = await import("@/lib/openclaw/services/crate-actions");
           let proposal;
           try {
             latest.guard(args);
-            proposal = proposeCrateWrite(service, tool, args, latest.binding);
-          } catch {
+            proposal = proposeCrateWrite(service, tool, args, latest.binding, !write);
+          } catch (error) {
+            reportFailure("Could not validate tool for review", error);
             // The arguments did not fit the tool, or they contained the credential.
             // The model gets a tool error it can act on, for every kind of service.
             return textResult("Cannot submit this action for review. Check the tool arguments.", true);
@@ -473,6 +608,7 @@ export async function handleMcp(req: Request, user: GatewayUser, service: string
         const envelope = pending(result, !svc.crateOnly && connection.target.mode !== "read");
         if (envelope && (svc.crateOnly || connection.target.mode === "read")) return blocked();
         if (envelope) return queued(current, envelope);
+        if (review) return blocked(); // A compose-only connector must return a review envelope.
         // Say what kind of failure it was, in our own fixed words. See tool-problems.ts.
         if (result.isError) return textResult(relayProblem(result), true);
         return { content: result.content, structuredContent: result.structuredContent };

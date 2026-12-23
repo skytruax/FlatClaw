@@ -9,3 +9,9 @@
 [data-component="remote-settings"],
 [data-key="aboutKiloCode"] { display: none !important; }
 :root { --kilo-yellow: #0099ff !important; --kilo-yellow-hover: #51c5ff !important; }
+
+/* PromptInput keeps the mirror empty until a mention or collapsed paste needs it. */
+.prompt-input-highlight-overlay:empty + textarea.prompt-input { color: var(--vscode-input-foreground, inherit); }
+
+/* Long project and profile paths must not run behind the memory buttons. */
+[data-slot="settings-row-label-subtitle"] { overflow-wrap: anywhere; }

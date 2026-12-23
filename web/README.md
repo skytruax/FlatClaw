@@ -4,15 +4,15 @@ The [FlatClaw website](https://flatclaw.org/) is a static export. It explains se
 
 ## Release information
 
-**v0.4.16 | December 22, 2026**
+**v0.4.17 preview | December 23, 2026**
 
 | Page | Source of truth |
 |---|---|
 | [Downloads](https://flatclaw.org/downloads/) | [Site constants](lib/site.ts) identify the public repository and site tag. [Download helpers](lib/downloads.ts) build links from the corresponding product release, not necessarily the newest tag. |
-| [FlatCode](https://flatclaw.org/flatcode/#download) | The [VSIX manifest](data/flatcode.json) links to packages and `SHA256SUMS` on v0.4.16 for 7.9.7 (Linux x64) and v0.4.11 for 7.9.5 (other listed platforms). The [PyCharm manifest](data/flatcode-pycharm.json) is separate. |
-| [FlatCoworker](https://flatclaw.org/flatcoworker/) | [Native 0.3.6 preview](../flatcoworker/README.md#build-from-source): source only, no public installers. The single GitHub source ZIP includes the complete tagged tree needed to build on Windows x64/ARM64, macOS ARM64/Intel and Linux x64. |
-| [FlatClaw Gateway](https://flatclaw.org/gateway/) | [Portal setup and migration](../portal/README.md#flatclaw-gateway) and [service capabilities](../mcp/public/README.md). Browser chat uses the signed-in Portal session. Installed apps use individual device keys. FlatCrates set shared file and service access per member. |
-| [Public Marketplace](https://flatclaw.org/gateway/#services) | Count the 69 bundled integrations separately from private tools. The [38 pinned upstream kits](../mcp/public/upstream/catalog.json) cover 848 tools (660 reads and 188 review-required actions). The [26 fixed read adapters](../mcp/public/business/catalog.mjs) and [5 managed connectors](../mcp/public/README.md#managed-service-capabilities) are additional integrations. |
+| [FlatCode](https://flatclaw.org/flatcode/#download) | The [VSIX manifest](data/flatcode.json) supplies the Linux x64 preview and the previous packages for other targets. Link each group to its own release and `SHA256SUMS`. Describe selectable project memory as a source feature until the current Linux x64 VSIX is listed. The [PyCharm manifest](data/flatcode-pycharm.json) is separate. |
+| [FlatCoworker](https://flatclaw.org/flatcoworker/) | [Native 0.3.7 preview](../flatcoworker/README.md#build-from-source): source only, no public installers. The single GitHub source ZIP includes the complete tagged tree needed to build on Windows x64/ARM64, macOS ARM64/Intel and Linux x64. |
+| [FlatClaw Gateway](https://flatclaw.org/gateway/) | [Portal setup and migration](../portal/README.md#flatclaw-gateway) and [service capabilities](../mcp/public/README.md). Browser chat uses the signed-in Portal session. Installed apps use individual device keys. FlatCrates set file and service access per member. [Team tool reviews](../portal/README.md#human-approvals) are optional, off by default and never grant access. |
+| [Public Marketplace](https://flatclaw.org/gateway/#services) | Count the 121 bundled integrations separately from private tools: [38 pinned upstream kits](../mcp/public/upstream/catalog.json), [78 fixed vendor adapters](../mcp/public/business/catalog.mjs) and [5 managed connectors](../mcp/public/README.md#managed-service-capabilities). Count supplemental vendor actions under their existing service, not as new integrations. |
 
 The [FlatCode release script](../flatcode/build/release.py) prepares eligible VSIX files, `SHA256SUMS` and the website manifest. It does not upload packages. Check that every asset on the tagged public release matches the manifest before publishing links. Do not advertise a platform just because a build script supports it.
 

@@ -13,7 +13,7 @@ const features = [
   {
     Icon: MessageSquare,
     title: "FlatClaw Portal",
-    body: "Chat in your browser with an assigned model. Keep files in browser storage or upload them to a server workspace. Review proposed actions, schedule tasks on your agent and check run history.",
+    body: "Chat in your browser with an assigned model. Keep files in browser storage or upload them to a server workspace. Check approval status in chat, schedule tasks on your agent and see run history.",
   },
   {
     Icon: Workflow,
@@ -33,12 +33,12 @@ const features = [
   {
     Icon: Boxes,
     title: "Public Marketplace",
-    body: "Look up a Jira issue or check a GitLab pipeline with your own account. Adding an integration yourself gives read-only access. To post a comment, you need an admin’s write grant for that team and a separate Portal approval.",
+    body: "Choose from 121 public connectors. Adding one yourself gives read-only access. Posting a Jira comment needs a team write grant and can run immediately unless a review rule applies.",
   },
   {
     Icon: ShieldCheck,
     title: "FlatClaw Gateway",
-    body: "Administrators assign models, reasoning options and tool access. Built-in tools for browser chat and FlatCoworker can count text, summarize numbers, run isolated Python calculations and create PDFs without a separate service login.",
+    body: "Use built-in tools in browser chat and FlatCoworker to search the public web, fetch a page, run isolated Python calculations or create a PDF. Search queries and page requests leave your environment.",
   },
   {
     Icon: Container,

@@ -1,8 +1,16 @@
 # Trying, sharing and publishing FlatCode
 
-**FlatClaw v0.4.16:** FlatCode 7.9.7 for Linux x64 uses the [download manifest](../web/data/flatcode.json).
-FlatCoworker 0.3.6 is a separate source preview. Use the [Kilo upgrade checklist](UPSTREAM.md#upgrade-checklist)
-to record the reviewed changes, test runs and hashes for each client.
+**FlatClaw v0.4.17 preview, December 23, 2026:** FlatCode 7.9.8 targets Linux x64 only. Layer 8 keeps the
+Kilo Code 7.9.0 pin. Project memory can use a selected file, a folder or `.flatcode/memory` in the project.
+The [download manifest](../web/data/flatcode.json) keeps Windows x64 and ARM64, Apple silicon and Linux ARM64
+on 7.9.5 from v0.4.11. FlatCoworker 0.3.7 is a separate source preview.
+
+The Linux x64 package used the December 23 source build of the engine and Settings bundles. The source patches
+applied to a fresh export of the pinned commit. The cached build passed the indexing and memory checks.
+`npm test` passed all 77 tests with the packaged engine. In VS Code 1.151.0, the packaged extension passed
+the offline panel scenarios, including memory in direct and managed chats, two-folder workspaces, indexing,
+tool discovery and prompt input during streaming. These tests used disposable profiles and scripted providers.
+They do not verify live services, a subscription, public download links or other operating systems and processors.
 
 ## 1. On your own computer, beside Kilo Code
 
@@ -43,11 +51,16 @@ x64, a second build from a fresh copy of this repository had the same 1,297 file
 
 Before a release:
 
-1. `npm test`, and `build/from-source.sh` for all platforms.
-2. `python3 -I build/check-package.py .work/out/flatcode-*.vsix`. It refuses a package that lacks one of the points of
-   section 3.
-3. The panel tests on Linux ([UPSTREAM.md](UPSTREAM.md), section 6), and `tests/panel/native.mjs` with the same files on
-   Windows and on a Mac.
+1. Follow the [Kilo upgrade checklist](UPSTREAM.md#upgrade-checklist). Run `npm test` and build from source for
+   each intended target. Rebuild the engine and Settings bundles after changes to `build/source.py`,
+   `panel/memory-files.js` or `layer/WHERE.md`. Applying the layer alone does not update those parts.
+2. Run `python3 -I build/check-package.py .work/out/flatcode-*.vsix` on the candidates. It checks section 3.
+3. Run the [panel tests](UPSTREAM.md#6-the-panel-tests) with `PACKAGED=1` on Linux. Use `tests/panel/native.mjs`
+   on the other target systems. Offer a new version only on systems where those exact bytes passed.
+4. Use a clean directory containing only verified VSIX files as the third argument to `build/release.py`.
+   The script replaces the download manifest. For a partial release, preserve the other platforms under
+   `previous` with their original release tag, version, file names, sizes and hashes. Check `SHA256SUMS`
+   against the final files. Attach only the new files and their checksums to the new release.
 
 Publishing to the VS Code Marketplace works the same way, with the same files. There is no hidden or private listing on the
 public Marketplace: a package that is published, also as a pre-release, can be found by everyone.
@@ -70,8 +83,8 @@ public Marketplace: a package that is published, also as a pre-release, can be f
 5. **No secrets and no addresses** of any FlatClaw server.
 6. **An engine that starts**: for the right processor, marked as a program, and on a Mac with a signature that matches the
    file. Macs end a program whose signature belongs to another file.
-7. **Local indexing support** in the packaged engine. A stock upstream engine is for development only. Rebuild from source
-   if the cached engine fails the indexing check.
+7. **Local indexing and selectable project memory** in the packaged engine. A stock upstream engine is for
+   development only. A missing feature in a cached engine requires a new source build.
 
 ## 4. Version numbers
 

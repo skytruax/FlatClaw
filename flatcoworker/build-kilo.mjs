@@ -3,7 +3,8 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
+import { checkRuntime } from './verify-core.mjs';
 
 // Treat the FlatCode checkout as an object cache, never as build input. In
 // particular, don't resolve dependencies or run scripts from that worktree.
@@ -13,9 +14,9 @@ export async function buildKilo(target) {
     throw new Error('Invalid FlatCode source pin.');
   }
   const checkout = `../flatcode/.work/upstream-${version.replaceAll('.', '')}`;
-  await mkdir('out', { recursive: true });
+  await mkdir(dirname(target), { recursive: true });
   await mkdir('../flatcode/.work', { recursive: true });
-  const dir = await mkdtemp('out/kilo-src-');
+  const dir = await mkdtemp(join(dirname(target), 'kilo-src-'));
   try {
     return await buildPinned(target, dir, checkout, { repository, version, tag, commit });
   } finally {
@@ -53,6 +54,7 @@ async function buildPinned(target, dir, checkout, { repository, version, tag, co
     const { metafile } = await build({
       entryPoints: ['main/kilo.mjs'], outfile: `${target}/engine.js`, bundle: true, minify: true,
       platform: 'browser', target: ['safari16','chrome105'], format: 'esm', metafile: true,
+      nodePaths: [resolve('node_modules')],
       define: { ENGINE_VERSION: JSON.stringify(version) },
       alias: {
         'node:buffer': 'buffer/',
@@ -64,12 +66,19 @@ async function buildPinned(target, dir, checkout, { repository, version, tag, co
     // Fail closed on new runtime dependencies, including native modules and process APIs.
     if (output.imports.length) throw new Error('Unexpected external import in Kilo bundle.');
     const licenses = new Set();
-    for (const file of Object.keys(output.inputs)) {
-      if (file === 'main/kilo.mjs' || file.startsWith(`${dir.replaceAll('\\', '/')}/packages/`)) continue;
+    const prefix = `${relative(process.cwd(), dir).replaceAll('\\', '/')}/packages/`;
+    const runtime = [];
+    for (const [file, { bytesInOutput }] of Object.entries(output.inputs)) {
+      if (file === 'main/kilo.mjs') continue;
+      if (file.startsWith(prefix)) {
+        if (bytesInOutput) runtime.push(file.slice(prefix.length));
+        continue;
+      }
       const name = /^node_modules\/(effect|fast-check|pure-rand|buffer|ieee754|base64-js)\//.exec(file)?.[1];
       if (!name) throw new Error(`Unexpected Kilo dependency: ${file}`);
       licenses.add(`${name}/LICENSE`);
     }
+    checkRuntime(runtime);
     console.log(`Kilo ${version} ${commit}: ${output.bytes} bytes`);
     const license = await readFile(`${dir}/LICENSE`, 'utf8');
     const sha256 = createHash('sha256').update(await readFile(`${target}/engine.js`)).digest('hex');
@@ -85,7 +94,7 @@ async function buildPinned(target, dir, checkout, { repository, version, tag, co
       throw new Error('Kilo Code Seatbelt rules changed shape. Review them before building.');
     }
     const sources = 'packages/llm, packages/schema, packages/kilo-vscode webview helpers and the packages/kilo-sandbox Seatbelt base rules';
-    return { licenses, helpers, seatbelt: policy[1], manifest: { repository, version, tag, commit, sha256 },
+    return { licenses, helpers, seatbelt: policy[1], manifest: { repository, version, tag, commit, sha256, runtime: runtime.sort() },
       notice: `Kilo Code ${version} (${sources})\n${url}/tree/${commit}\n${license}` };
   }
 }

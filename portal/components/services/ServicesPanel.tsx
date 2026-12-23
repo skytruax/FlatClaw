@@ -214,6 +214,7 @@ function ServiceCard({
   const [showForm, setShowForm] = useState(false);
   const [pending, startTransition] = useTransition();
   const [opError, setOpError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
   const base = `/api/portal/users/${encodeURIComponent(userId)}/services/${encodeURIComponent(descriptor.service)}`;
   const suffix = isAdmin ? "" : "?member=1";
   const oauth = `${base}/oauth/start${suffix}`;
@@ -246,6 +247,7 @@ function ServiceCard({
     e.preventDefault();
     if (descriptor.auth.kind !== "form") return;
     setOpError(null);
+    setSaved(false);
     const fd = new FormData(e.currentTarget);
     const payload: Record<string, unknown> = {};
     for (const f of descriptor.auth.fields) {
@@ -266,7 +268,7 @@ function ServiceCard({
           body: JSON.stringify(payload),
         },
       ).catch(() => null);
-      if (!res) return setOpError("Could not reach the Portal. Check your connection.");
+      if (!res) return setOpError("Could not confirm the save. Reload the Portal and check the connection before trying again.");
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
@@ -274,7 +276,9 @@ function ServiceCard({
         note?: string | null;
       };
       if (!res.ok || !data.ok) {
-        setOpError(data.error ?? `HTTP ${res.status}`);
+        setOpError(res.status === 400
+          ? `Credentials not saved. ${data.error ?? "Check the required fields and permissions."}`
+          : data.error ?? `Could not confirm the save (HTTP ${res.status}). Reload and check the connection.`);
         return;
       }
       // Even on `ok:true` the provision step can have failed (credentials
@@ -287,12 +291,14 @@ function ServiceCard({
       }
       setShowForm(false);
       await onChanged();
+      setSaved(true);
     });
   };
 
   const disconnect = async () => {
     if (teams && !window.confirm(`Disconnect ${descriptor.label} from your account? This affects both apps and every team that uses this connection.`)) return;
     setOpError(null);
+    setSaved(false);
     startTransition(async () => {
       const res = await fetch(
         base + suffix,
@@ -311,6 +317,7 @@ function ServiceCard({
 
   const toggleTenant = async (enabled: boolean) => {
     setOpError(null);
+    setSaved(false);
     startTransition(async () => {
       const res = await fetch(
         `/api/portal/services/${descriptor.service}`,
@@ -430,7 +437,7 @@ function ServiceCard({
               {canEdit && descriptor.auth.kind === "form" && (
                 <button
                   type="button"
-                  onClick={() => setShowForm((v) => !v)}
+                  onClick={() => { setSaved(false); setShowForm((v) => !v); }}
                   disabled={pending}
                   aria-expanded={showForm}
                   className={connected || browser?.appConfigured
@@ -464,6 +471,11 @@ function ServiceCard({
       </p>}
       {canEdit && descriptor.setupUrl && (!connected || showForm) && <a className="mt-2 inline-block text-xs underline" target="_blank" rel="noreferrer" href={descriptor.setupUrl}>Set up access at {descriptor.label}</a>}
       {opError && <div role="alert" className="rounded bg-red-50 text-red-700 text-xs px-3 py-2">{opError}</div>}
+      {saved && !pending && !opError && connected && descriptor.tenantEnabled && !descriptor.status.meta?.reconnectRequired && (
+        <p role="status" className="mt-2 text-xs text-[hsl(var(--fc-fg-secondary))]">
+          {descriptor.label} credentials saved. Refresh Connections in the app for the workspace that uses this service.
+        </p>
+      )}
       {connected && descriptor.auth.kind === "form" && browser && canEdit && (showForm || browser.appConfigured) && (
         <p className="text-xs text-[hsl(var(--fc-fg-secondary))] mt-2">Changing this connection is optional. A new connection replaces the current one{teams ? " for all your teams" : ""}.</p>
       )}

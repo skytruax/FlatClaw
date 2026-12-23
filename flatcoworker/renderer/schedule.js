@@ -108,7 +108,9 @@ export function agentPanels({ panel, body, button, call, ask, display, connectio
     current.inert = true;
     let reply;
     try {
-      reply = action === 'approvals' ? await call('approvalList') : await call('scheduledTasks', action, id, data);
+      if (action === 'approvals') reply = await call('approvalList');
+      else if (action === 'decision') reply = await call('approvalDecision', id, data);
+      else reply = await call('scheduledTasks', action, id, data);
       if (active() && reply.memberPage === true && (action === 'list' || action === 'approvals')) {
         await call('openMemberPage', action);
         if (active()) panel.close();
@@ -226,35 +228,90 @@ export function agentPanels({ panel, body, button, call, ask, display, connectio
       for (const task of tasks) view.append(card(task));
     });
   }
-  function approvals() {
+  const outcomes = {
+    done: 'Completed', approved: 'Approved, execution not confirmed', denied: 'Denied', expired: 'Expired',
+    failed: 'Failed or unconfirmed. Check the service before taking further action.',
+    busy: 'A decision is being processed. Refresh to check its status.',
+  };
+  function receipt(parent, summary) {
+    if (!summary) return;
+    const match = summary.match(/^Created Jira issue \[([^\]]+)\]\((https:\/\/[^)]+)\)\.$/);
+    if (match) parent.append(button(`Open ${match[1]}`, () => call('openLink', match[2]), 'outlined'));
+  }
+  let inboxView, focus;
+  async function decide(row, item, decision) {
+    if (!row.isConnected || !panel.open || view.inert || locked()) return;
+    const actions = row.querySelector('.row');
+    for (const control of actions.children) control.disabled = true;
+    await request('decision', item.handle, decision, reply => approvals(null, reply));
+  }
+  function approvals(reference = null, result = null) {
     if (locked() || !connection() || connection().direct) return;
     show('Approvals');
+    focus = reference;
+    inboxView = view;
     const top = node('div', 'row');
-    top.append(button('Refresh', approvals));
-    view.append(node('p', 'hint', `Requests for ${connection().user} across projects. Review the details in the private Portal window before approving or denying an action.`), top);
-    return request('approvals', null, null, ({ pending, resolved, incomplete, truncated }) => {
-      top.prepend(button('Review in Portal', () => call('openApprovals'), 'primary'));
+    top.append(button('Refresh', () => approvals()));
+    view.append(node('p', 'hint', `Requests for ${connection().user} across projects. Approving allows the service to carry out the action.`), top);
+    if (result) {
+      const status = node('b', '', `${result.alreadyResolved ? 'Already resolved: ' : ''}${result.reason ?? outcomes[result.decision]}`);
+      status.setAttribute('role', 'status');
+      view.append(status);
+      receipt(view, result.executionSummary);
+      if (result.output) view.append(node('pre', 'schedule-note', result.output));
+    }
+    return request('approvals', null, null, ({ pending, resolved, incomplete, truncated, signedIn, warning, savedUntil }) => {
+      if (warning) view.append(node('p', 'error', warning));
+      if (signedIn) {
+        top.append(button('End Portal sign-in', async () => {
+          const target = view;
+          await call('closePortal');
+          if (target.isConnected && panel.open) await approvals();
+        }));
+        view.append(node('small', 'hint', savedUntil ? `Signed in until ${date(savedUntil)}.` : 'Signed in until you quit. The system keychain was unavailable.'));
+      } else {
+        top.prepend(button('Sign in to Approvals', () => call('openApprovals', reference), 'primary'));
+        view.append(node('small', 'hint', 'Sign in with your Portal account to approve or deny here. Sign-in lasts up to 30 days on this device. Signing in does not approve anything.'));
+      }
       if (incomplete) view.append(node('p', 'error', 'Some requests could not be loaded. Refresh to try again.'));
       if (truncated) view.append(node('p', 'hint', 'Showing up to 50 recent entries per section. Open Portal for the full list.'));
+      let target;
       for (const [heading, items] of [['Pending', pending], ['Recent decisions', resolved]]) {
         view.append(node('strong', '', `${heading} (${items.length})`));
         if (!items.length) view.append(node('p', 'hint', incomplete ? 'List unavailable or incomplete.' : `No ${heading === 'Pending' ? 'pending requests' : 'recent decisions'}.`));
         for (const item of items) {
           const row = node('article', 'schedule-card');
+          if (reference && item.reference === reference) target = row;
           const source = item.source === 'gateway' ? 'Gateway' : 'Agent';
           row.append(node('b', '', `${item.service.replaceAll('_', ' ')} / ${source}`), node('small', 'hint', date(item.at)));
           if (item.reference) row.append(node('code', '', item.reference));
-          if (item.decision) row.append(node('span', '', `Status: ${item.decision}`));
+          if (item.decision) {
+            row.append(node('span', '', `Status: ${item.reason ?? outcomes[item.decision]}`));
+            receipt(row, item.executionSummary);
+          } else if (signedIn && item.handle) {
+            if (item.title) row.append(node('strong', '', item.title));
+            if (item.tool) row.append(node('code', '', item.tool));
+            if (item.requester) row.append(node('small', 'hint', `Requested by ${item.requester}`));
+            for (const reason of item.reasons || []) row.append(node('small', 'hint', reason));
+            if (item.details) row.append(node('pre', 'schedule-note', item.details));
+            const actions = node('div', 'row');
+            actions.append(button('Deny', () => decide(row, item, 'denied'), 'outlined deny-request'),
+              button('Approve', () => decide(row, item, 'approved'), 'primary approve-request'));
+            row.append(actions);
+          }
           else row.append(button(item.reference ? 'Review request' : 'Review agent inbox', () => call('openApprovals', item.reference ?? null), 'outlined'));
           view.append(row);
         }
       }
+      if (target) { target.tabIndex = -1; target.focus(); target.scrollIntoView({block:'nearest'}); }
+      else if (reference) top.after(node('p', 'hint', 'This request is not in the recent list. Refresh to check again.'));
+      if (reference && !signedIn && !warning) return call('openApprovals', reference);
     });
   }
   const area = node('div', 'agent-actions');
   area.setAttribute('role', 'group');
   area.setAttribute('aria-label', 'My agent');
-  const inbox = button('Approvals', approvals);
+  const inbox = button('Approvals', () => approvals());
   inbox.id = 'approvals';
   inbox.setAttribute('aria-haspopup', 'dialog');
   inbox.prepend(icon(ShieldCheck));
@@ -264,4 +321,9 @@ export function agentPanels({ panel, body, button, call, ask, display, connectio
   open.prepend(icon(CalendarClock));
   area.append(inbox, open);
   el('rail').querySelector('.sessions-heading').before(area);
+  return { approvals, changed(problem) {
+    if (!panel.open || !inboxView?.isConnected || inboxView !== view) return;
+    if (problem) view.prepend(node('p', 'error', problem));
+    else return approvals(focus);
+  } };
 }

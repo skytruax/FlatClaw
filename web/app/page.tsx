@@ -16,9 +16,9 @@ const apps = [
   {
     href: "/flatcode/#download",
     screen: "work",
-    status: "VS Code extension · VSIX",
+    status: "VS Code extension · Linux x64 preview",
     name: `FlatCode ${extension.version}`,
-    body: "Find a failing test, review the proposed changes and run the fix. Opt in to local code search or let FlatCode follow up on unfinished to-dos in the current chat.",
+    body: "Find a failing test, review the changes and run the fix. Turn on project memory to reuse notes in a new chat. Choose the VSIX for your operating system and processor.",
     action: "Get the VSIX and installation guide",
   },
   {
@@ -26,7 +26,7 @@ const apps = [
     screen: "coworker",
     status: "Native desktop preview · Source only",
     name: `FlatCoworker ${nativeDesktop.version}`,
-    body: "Compare a team bid with a local quote. Review file edits in chat, save a PDF locally or share a new document with your team. Linking a folder doesn’t sync it.",
+    body: "Compare a team bid with a local quote, then check the supplier’s public price list with Gateway. On Linux, try a desktop app on an isolated display without sharing your screen.",
     action: "Explore FlatCoworker and get the source ZIP",
   },
 ] as const;
@@ -38,7 +38,7 @@ export default function HomePage() {
 
       <Section
         id="apps"
-        eyebrow={`FlatClaw ${SITE_VERSION}`}
+        eyebrow={`FlatClaw ${SITE_VERSION} preview`}
         title="In VS Code, on your desktop or in the browser"
         lede="Use your own provider in either app. For managed access, sign in to your organization’s Portal. Chat there without installing anything, or create a device key for each app installation."
         variant="soft"
@@ -65,8 +65,8 @@ export default function HomePage() {
         </div>
         <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-[hsl(var(--brand-primary))] p-5 text-white sm:p-7">
           <div className="max-w-2xl">
-            <h3 className="text-xl font-bold"><Link href="/gateway/" className="hover:underline">FlatClaw Gateway</Link></h3>
-            <p className="mt-2 text-sm leading-relaxed text-sky-100">Choose from 69 bundled public Marketplace integrations. In each FlatCrate, admins decide who can read data and who can propose changes. Private tools and shared files have separate permissions.</p>
+            <h3 className="text-xl font-bold"><Link href="/gateway/" className="hover:underline">FlatClaw Gateway · Portal {SITE_VERSION}</Link></h3>
+            <p className="mt-2 text-sm leading-relaxed text-sky-100">Choose from 121 public Marketplace connectors. Admins grant each member read or write access per service. Team tool reviews are off by default. Turn them on for the exact operations that should wait for a person.</p>
           </div>
           <div className="flex flex-wrap gap-4 text-sm font-semibold underline underline-offset-4">
             <Link href="/gateway/#browser">Browser chat</Link>
@@ -115,9 +115,9 @@ export default function HomePage() {
               For work with connected services
             </h3>
             <p className="text-sm leading-relaxed text-[hsl(var(--fc-fg-secondary))]">
-              Give one member read-only access to Jira and let another propose
-              comments. Check the connected account’s permissions and review each
-              change in the Portal. Tool results can reach the selected model.
+              Give one member read-only access to Jira and let another post comments.
+              Require review for a specific tool, such as deleting an attachment.
+              Tool results can reach the selected model.
             </p>
           </div>
         </div>
@@ -259,9 +259,9 @@ export default function HomePage() {
         <ol className="space-y-3">
           {[
             "Provision a tenant in your own cloud tenancy — Azure, AWS, Google Cloud, Northflank, or your own hardware.",
-            "Exercise the shipped features end-to-end (chat, memory, MCP services with approval-gated actions, scheduled-task fire, GPU cold-boot). As features land, each is added to this test loop.",
+            "Test chat, memory, direct and reviewed service requests, a scheduled task and a cold start of the GPU.",
             "Run tcpdump on the tenancy's egress for the full session.",
-            "With local inference, check that no requests go to a third-party inference endpoint. Account separately for traffic to services you connected, such as Jira or Google Workspace.",
+            "With local inference, check that no requests go to a third-party inference endpoint. Account separately for web searches, page requests and traffic to services such as Jira or Google Workspace.",
           ].map((step, i) => (
             <li key={i} className="flex gap-4 items-start">
               <span className="shrink-0 w-7 h-7 rounded-full bg-[hsl(var(--brand-accent))] text-[hsl(var(--brand-accent-fg))] font-bold text-sm flex items-center justify-center">
@@ -291,7 +291,7 @@ export default function HomePage() {
             ["Frontend", "Next.js 16 + React 19 + TypeScript + SQLite"],
             ["Auth", "Portal roles, per-installation device keys and account connections with OAuth where supported"],
             ["Memory", "Harness-native per-agent SQLite — keyword search, seeded per agent"],
-            ["FlatCrates", "Per-member access to shared files and each service, with Portal approval for managed writes"],
+            ["FlatCrates", "Separate file and service grants per member, with optional team review for individual tools"],
             ["Channels", "Storefront chat widget · email · Slack / Teams", "v0.5"],
             ["Voice agents", "On your own lines, same rule books and case records", "v0.6"],
             ["Knowledge search", "Cited answers over your documents, with access walls", "v0.6"],

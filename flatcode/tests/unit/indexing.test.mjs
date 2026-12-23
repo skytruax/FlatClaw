@@ -25,17 +25,28 @@ with zipfile.ZipFile(path, "x") as z:
 }
 const check = (...files) => spawnSync("python3", ["-I", checker, "--indexing-only", ...files], { encoding: "utf8" });
 
+const memory = '"flatcode-location.json" `${n} more files are over the limit of ${m} files`';
+
 test("cached engines can contain unused sign-in text alongside the local indexing changes", () => {
-  const result = check(fixture("current", fallback + guard), fixture("windows", fallback + guard, "win32-x64", "utf8"));
+  const current = fallback + guard + memory;
+  const result = check(fixture("current", current), fixture("windows", current, "win32-x64", "utf8"));
   assert.equal(result.status, 0, result.stderr);
 });
 
 test("a current panel cannot hide stale or partial indexing code in a batch of cached engines", () => {
-  const current = fixture("first", fallback + guard);
+  const current = fixture("first", fallback + guard + memory);
   for (const [name, code] of [["stale", "ollama"], ["no-guard", fallback], ["no-default", guard]]) {
     const result = check(current, fixture(name, code));
     assert.equal(result.status, 1);
     assert.ok(result.stderr.includes(`${name}.vsix: the engine lacks FlatCode's local indexing changes`), result.stderr);
     assert.match(result.stderr, /build\/from-source\.sh linux-x64/);
+  }
+});
+
+test("a cached engine must also support the project memory location picker and name the notes it leaves out", () => {
+  for (const [name, code] of [["no-memory", fallback + guard], ["first-picker", fallback + guard + '"flatcode-location.json"']]) {
+    const result = check(fixture(name, code));
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /lacks selectable project memory/);
   }
 });

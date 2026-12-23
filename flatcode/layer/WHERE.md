@@ -15,7 +15,8 @@ Kilo Code on the same computer except the files of a project.
 | Settings of one project | `kilo.json` or `kilo.jsonc`, and the folder `.kilo/`, in the project. Kilo Code reads the same files |
 | Instructions of one project | `AGENTS.md` and `CLAUDE.md` in the project |
 | Settings of the panel | VS Code's own settings, under `flatcode.` |
-| Memory, when it is switched on for a project | `~/.local/share/flatcode/memory/<project>-<number>/`, as text files |
+| Default project memory, selection, index and session summaries | `~/.local/share/flatcode/memory/<project>-<number>/` |
+| Project memory that a person keeps in the project | `.flatcode/memory/` in the project, or the file or folder chosen in Settings > Context |
 | Copies of changed files, for undo | `~/.local/share/flatcode/snapshot/` |
 | Long results of tools | `~/.local/share/flatcode/tool-output/` |
 | Logs | `~/.local/share/flatcode/log/` |
@@ -24,7 +25,13 @@ Kilo Code on the same computer except the files of a project.
 The home-directory paths above describe direct use. Gateway profiles separate local engine data and settings by
 Portal, account and workspace. Switching FlatCrates does not change the project directory or upload its contents.
 
-Project memory starts off. In the intended project, use `/memory status` to check, `/memory on` to enable,
+Project memory starts off. Settings > Context > Project memory names the project it acts on. In a window with
+several folders that is the first one, where the chat works. Keep in this project puts the notes in
+`.flatcode/memory` of the project. Choose file and Choose folder take a trusted Markdown or text file or a folder
+elsewhere. Folder mode reads top-level notes and saves to `MEMORY.md`. A note that came from a file is named by
+that file and line, such as `MEMORY.md:12`, and is cut short: open the file for the rest. The card names a file it
+left out and says why. Use default switches
+back without moving or deleting notes. In the intended project, use `/memory status` to check, `/memory on` to enable,
 `/memory remember <project fact>` to save a note, and `/memory show` to check the result in another chat.
 `/memory auto off` turns off automatic capture. `/memory off` disables memory without deleting existing notes.
 Enabled memory can be sent to the selected model as context. It is separate from local chat history.

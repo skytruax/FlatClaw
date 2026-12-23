@@ -509,6 +509,13 @@ export const flatCrateServices = sqliteTable("flat_crate_member_services", {
   foreignKey({ columns: [t.crateId, t.userId], foreignColumns: [flatCrateMembers.crateId, flatCrateMembers.userId] }).onDelete("cascade"),
 ]);
 
+// A review requirement belongs to the team, never to a member or grant.
+export const flatCrateToolReviews = sqliteTable("flat_crate_tool_reviews", {
+  crateId: text("crate_id").notNull().references(() => flatCrates.id, { onDelete: "cascade" }),
+  service: text("service").notNull(),
+  tool: text("tool").notNull(),
+}, t => [primaryKey({ columns: [t.crateId, t.service, t.tool] })]);
+
 export const addonDefaults = sqliteTable("addon_defaults", {
   service: text("service").primaryKey(),
 });

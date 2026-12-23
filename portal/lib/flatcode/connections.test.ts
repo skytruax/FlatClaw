@@ -102,6 +102,11 @@ test("managed MCP over the actual stateless route", async (t) => {
   const { saveAccess, accessFor, createKey } = await import("./access");
   const { saveCrate } = await import("./crates");
   const { checkTool, connectedServices, serviceChoices } = await import("./connections");
+  function review(crateId: string, service: string, ...tools: string[]) {
+    const table = schema.flatCrateToolReviews;
+    db.delete(table).where(eq(table.crateId, crateId)).run();
+    for (const tool of tools) db.insert(table).values({ crateId, service, tool }).run();
+  }
   const { POST, GET } = await import("@/app/api/flatcode/v1/mcp/[service]/route");
   let connected = true, roleDenied = true;
   registerManagedMcpService({
@@ -127,6 +132,7 @@ test("managed MCP over the actual stateless route", async (t) => {
     return { parsed: cfg };
   });
   const keys: Record<string, string> = {};
+  db.insert(schema.users).values({ id: "admin", role: "admin", email: "admin@example.invalid", passwordHash: "unused" }).run();
   for (const service of ["sample", company.service]) {
     db.insert(schema.serviceSettings).values({ service, enabled: true, updatedAt: new Date() }).run();
   }
@@ -158,6 +164,8 @@ test("managed MCP over the actual stateless route", async (t) => {
   }
   const call = (name: string, args = {}, user = "one", service = "sample", workspace?: string) =>
     rpc("tools/call", { name, arguments: args }, user, service, workspace);
+  const automatic = (service: string, workspace: string, name: string, args: object, id: unknown = randomBytes(16).toString("hex"), user = "one") =>
+    rpc("tools/call", { name, arguments: args, _meta: { "flatclaw/writeId": id } }, user, service, workspace);
   const who = async (id: string) => JSON.parse((await call("who", { value: id }, id)).content[0].text);
 
   function crate(name: string) {
@@ -394,12 +402,13 @@ test("managed MCP over the actual stateless route", async (t) => {
       }));
       const list = async () => (await client.listTools()).tools.map(tool => tool.name).sort();
       assert.deepEqual(await list(), known.filter(name => !svc.flatcodeDeniedTools?.includes(name)).sort());
-      assert.ok(!(await client.callTool({ name: write })).isError);
+      // Fixtures with no compose-only envelope cannot be reported as successful writes.
+      assert.ok((await client.callTool({ name: write })).isError);
       for (const name of [...bypasses, ...svc.flatcodeDeniedTools!]) assert.ok((await client.callTool({ name })).isError, name);
       if (service === "jira") assert.ok((await client.callTool({ name: write, arguments: { attachments: [] } })).isError);
       assert.equal(await checkTool("one", service, write, selected.id), true);
       selected.save(grant("read"), grant("write"));
-      assert.ok(!(await call(write, {}, "two", service, selected.id)).isError);
+      assert.equal(await checkTool("two", service, write, selected.id), true);
       // No reconnect or rediscovery by the caller between downgrade and call.
       assert.ok((await client.callTool({ name: write })).isError);
       assert.equal(await checkTool("one", service, write, selected.id), false);
@@ -408,13 +417,13 @@ test("managed MCP over the actual stateless route", async (t) => {
         const result = await client.callTool({ name, arguments: { tool: write, args: {} } });
         assert.equal(!result.isError, Object.hasOwn(reads[service], name), name);
       }
-      assert.ok(!(await call(write, {}, "one", service, other.id)).isError);
+      assert.equal(await checkTool("one", service, write, other.id), true);
       assert.ok((await client.callTool({ name: write })).isError);
       selected.save(grant("read"), []);
       assert.equal((await send("tools/list", {}, "two", service, selected.id)).status, 403);
       assert.equal((await send("tools/call", { name: read }, "two", service, selected.id)).status, 403);
       selected.save(grant("write"));
-      assert.ok(!(await client.callTool({ name: write })).isError);
+      assert.equal(await checkTool("one", service, write, selected.id), true);
       // Change the selected grant or disable globally during the final config.get.
       let checks = 0;
       onConfig = () => { if (++checks === 2) selected.save(grant("read")); };
@@ -448,6 +457,139 @@ test("managed MCP over the actual stateless route", async (t) => {
     });
 
     const built = service === "google" ? google : resolve("../mcp/public/atlassian/build/index.js");
+    await t.test(`${service}: team grant suffices by default, reviews are opt-in and rechecked at dispatch`,
+      { skip: !existsSync(built) }, async t => {
+        const { decideApproval, listManagedApprovals } = await import("./approvals");
+        const { jiraBinding } = await import("@/lib/credentials/jira");
+        const { setServiceOauthToken } = await import("@/lib/credentials/oauth");
+        const team = crate(`Automatic ${service}`);
+        const grant = (mode: "read" | "write") => [{ id: service, mode }];
+        team.save(grant("write"), grant("read"));
+        const entry = join(dir, `compose-${service}.mjs`);
+        await configure(entry);
+        await configure(entry, "two");
+        const googleAccount = { identity: "test@example.org", accessToken: "offline", expiresAt: new Date(Date.now() + 3600_000) };
+        if (service === "google") await setServiceOauthToken("one", service, googleAccount);
+        const binding = jiraBinding("one");
+        writeFileSync(entry, `
+          globalThis.fetch = async (url, init) => {
+            if (new Headers(init.headers).get('authorization') !== 'Bearer ' + process.env.CAPABILITY_TOKEN) throw new Error('offline');
+            if (url === 'https://portal.example/api/internal/jira-token') return Response.json({ok:true, auth:'form',
+              binding:${JSON.stringify(binding)}, email:'test@example.org', workspace_url:'https://example.atlassian.net', api_token:'offline'});
+            if (url === 'https://portal.example/api/internal/oauth/google/token') return Response.json({ok:true, access_token:'offline', identity:'test@example.org'});
+            throw new Error('No provider calls from a composer');
+          };
+          await import(${JSON.stringify(pathToFileURL(built).href)});
+        `, { mode: 0o644 });
+        const policy = (...tools: string[]) => review(team.id, service, ...tools);
+        t.after(() => { onConfig = undefined; delete cfg.tools; policy(); team.save([]); });
+        const name = service === "jira" ? "create_issue" : "docs_append";
+        const args = service === "jira" ? { ...project, issue_type: "Task", summary: "private-marker" } : { doc_id: "sample", text: "private-marker" };
+        const submit = (id?: unknown) => automatic(service, team.id, name, args, id);
+        const listed = async () => {
+          const { tools } = await rpc("tools/list", {}, "one", service, team.id);
+          for (const tool of tools) {
+            if (tool._meta?.["flatclaw/requiresApproval"]) {
+              assert.deepEqual(tool._meta, { "flatclaw/requiresApproval": true });
+              assert.match(tool.description, /^Submit once for human review\./);
+            } else if (tool._meta?.["flatclaw/automaticWrite"]) {
+              assert.match(tool.description, /^Runs without a separate team review\. .+/);
+            }
+            assert.doesNotMatch(tool.description ?? "", /Human approval required:|HUMAN-APPROVAL GATED:|never executes directly/);
+          }
+          return tools.filter((tool: { _meta?: Record<string, boolean> }) => tool._meta?.["flatclaw/automaticWrite"])
+            .map((tool: { name: string; _meta: object; annotations?: object }) => {
+              assert.deepEqual(tool._meta, { "flatclaw/automaticWrite": true });
+              assert.equal(tool.annotations, undefined);
+              return tool.name;
+            }).sort();
+        };
+        let outcome = "success";
+        const writes = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+          assert.equal(init.method, "POST");
+          assert.equal(init.redirect, "error");
+          assert.equal(url, service === "jira" ? "https://example.atlassian.net/rest/api/3/issue" : "https://docs.googleapis.com/v1/documents/sample:batchUpdate");
+          const body = JSON.parse(String(init.body));
+          assert.equal(service === "jira" ? body.fields.summary : body.requests[0].insertText.text, "private-marker");
+          if (outcome === "timeout") throw new Error("private-marker");
+          if (outcome === "error") return new Response("private-marker", { status: 403 });
+          if (outcome === "accepted") return Response.json({ key: "TEST-123" }, { status: 202 });
+          if (outcome === "invalid") return Response.json({ key: "OTHER-123" });
+          return Response.json({ key: "TEST-123", self: "https://untrusted.invalid", data: "private-marker" }, { status: 201 });
+        });
+        const logs = t.mock.method(console, "warn", () => {});
+        const defaults = await listed();
+        assert.ok(defaults.includes(name));
+        policy(name);
+        assert.ok(!(await listed()).includes(name));
+        assert.equal((await submit()).isError, true);
+        const held = approvalId(await call(name, args, "one", service, team.id));
+        if (service === "jira") {
+          const after = await listed();
+          assert.ok(!after.includes("jira_create_issue") && after.includes("update_issue"));
+          assert.equal((await automatic(service, team.id, "jira_create_issue", args)).isError, true);
+        }
+        const id = randomBytes(16).toString("hex");
+        policy();
+        assert.equal((await rpc("tools/call", { name, arguments: args, _meta: { "flatclaw/requiresApproval": true } }, "one", service, team.id)).isError, true);
+        assert.equal(writes.mock.callCount(), 0);
+        const confirmed = await submit(id);
+        const summary = service === "jira" ? "Created Jira issue [TEST-123](https://example.atlassian.net/browse/TEST-123)." : "Completed: google / docs_append.";
+        assert.deepEqual(confirmed, { isError: false, content: [{ type: "text", text: summary }] });
+        assert.equal((await submit(id)).isError, true);
+        assert.equal(writes.mock.callCount(), 1);
+        assert.deepEqual(await listed(), defaults);
+        assert.equal((await automatic(service, team.id, name, args, undefined, "two")).isError, true);
+        for (const invalid of [null, "", "A".repeat(32), true]) assert.equal((await submit(invalid)).isError, true);
+        for (const blocked of service === "jira" ? ["download_attachment", "jira_request", "get_issue"] : ["drive_upload", "google_call", "gmail_get"]) {
+          assert.equal((await automatic(service, team.id, blocked, args)).isError, true);
+        }
+        const legacy = await call(name, args, "one", service, team.id);
+        assert.equal(legacy.content[0].text, summary);
+        const inbox = listManagedApprovals("one");
+        assert.ok(inbox.pending.some(p => p.toolCallId === held));
+        const done = inbox.resolved.find(r => r.service === service && r.decision === "done")!;
+        assert.equal(done.approverUserId, undefined);
+        assert.equal((await decideApproval("one", done.toolCallId, "approved"))?.alreadyResolved, true);
+        assert.equal(writes.mock.callCount(), 2);
+        const manual = await decideApproval("one", held, "approved");
+        assert.equal(manual?.decision, "done");
+        assert.equal(manual?.executionSummary, service === "jira" ? summary : undefined);
+        assert.equal(writes.mock.callCount(), 3);
+        for (outcome of ["timeout", "error", "accepted", ...(service === "jira" ? ["invalid"] : [])]) {
+          const previous = writes.mock.callCount();
+          const once = randomBytes(16).toString("hex");
+          const error = await submit(once);
+          assert.equal(error.isError, true);
+          assert.match(error.content[0].text, /do not try again/i);
+          if (service === "jira" && outcome === "error") {
+            assert.equal(error._meta["flatclaw/rejection"], "jira_access");
+            assert.match(error.content[0].text, /Create Issues permission/);
+          }
+          assert.doesNotMatch(JSON.stringify(error), /private-marker|untrusted|OTHER/);
+          assert.equal((await submit(once)).isError, true);
+          assert.equal(writes.mock.callCount(), previous + 1);
+        }
+        const before = writes.mock.callCount();
+        outcome = "success";
+        const device = (revokedAt: Date | null) => db.update(schema.flatcodeKeys).set({ revokedAt })
+          .where(eq(schema.flatcodeKeys.id, keys.one.split("_")[1])).run();
+        for (const change of [() => policy(name), () => { cfg.tools = { deny: ["*"] }; },
+          () => device(new Date()), () => { team.save(grant("read")); team.save(grant("write")); }]) {
+          policy();
+          let checks = 0;
+          onConfig = () => { if (++checks === 3) change(); };
+          assert.equal((await submit()).isError, true);
+          assert.equal(checks, 3);
+          delete cfg.tools;
+          device(null);
+        }
+        assert.equal(writes.mock.callCount(), before);
+        const audit = db.select().from(schema.auditLog).all().filter(a => a.action.startsWith("flatcode.write."));
+        for (const action of ["started", "done", "failed"]) assert.ok(audit.some(a => a.action === `flatcode.write.${action}`));
+        assert.doesNotMatch(JSON.stringify([audit, logs.mock.calls, db.select().from(schema.flatcodeApprovals).all()]), /private-marker|untrusted|example\.atlassian\.net|offline/);
+      });
+
     await t.test(`${service}: run every reviewed handler offline, including POST queries`, { skip: !existsSync(built) }, async () => {
       const selected = crate(`${service} handlers`);
       selected.save([{ id: service, mode: "read" }]);
@@ -540,6 +682,7 @@ test("managed MCP over the actual stateless route", async (t) => {
     const { setServiceCredential } = await import("@/lib/credentials/service-vault");
     const team = crate("Design");
     team.save([{ id: "figma", mode: "write" }], [{ id: "figma", mode: "write" }]);
+    review(team.id, "figma", "post_comment");
     const args = { fileKey: "demo", message: "Review sample spacing", client_meta: { node_id: "1:2", node_offset: { x: 1, y: 2 } } };
     const sendComment = () => call("post_comment", args, "one", "figma", team.id);
     const writes = t.mock.method(globalThis, "fetch", async (url: URL, init: RequestInit) => {
@@ -593,10 +736,13 @@ test("managed MCP over the actual stateless route", async (t) => {
         if (init.method === "GET") return new Response(null, { status: 405 });
         const { method, id, params } = JSON.parse(String(init.body));
         if (method === "notifications/initialized") return new Response(null, { status: 202 });
-        if (method === "tools/call") actions.push(params.name);
+        if (method === "tools/call") {
+          assert.equal(params._meta?.["flatclaw/writeId"], undefined);
+          actions.push(params.name);
+        }
         const result = method === "initialize" ? { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: service, version: "1" } }
           : method === "tools/list" ? { tools: [...read, ...write, "not_reviewed"].map(name => ({ name,
-            _meta: { "flatclaw/automatic": true }, annotations: { readOnlyHint: true },
+            _meta: { "flatclaw/automatic": true, "flatclaw/automaticWrite": true }, annotations: { readOnlyHint: true },
             description: `Operation ${version}`, inputSchema: { type: "object", properties: { value: { type: "string" } }, required: ["value"] } })) }
           : { content: [{ type: "text", text: "ok" }] };
         return Response.json({ jsonrpc: "2.0", id, result });
@@ -609,8 +755,10 @@ test("managed MCP over the actual stateless route", async (t) => {
       assert.equal(marked(service === "slack" ? "slack_search_public" : "fireflies_get_transcript"), true);
       assert.equal(marked("slack_search_public_and_private"), undefined);
       for (const action of write) assert.equal(marked(action), undefined);
+      for (const tool of listing) assert.equal(!!tool._meta?.["flatclaw/automaticWrite"], (write as readonly string[]).includes(tool.name));
       assert.equal((await execute("not_reviewed")).isError, true);
       await execute(read[0]);
+      review(team.id, service, effect);
       const id = approvalId(await execute(effect));
       assert.deepEqual(actions, [read[0]]);
       // The access token is refreshed between the proposal and the decision, as it is
@@ -630,10 +778,26 @@ test("managed MCP over the actual stateless route", async (t) => {
       assert.deepEqual(await discover(), read);
       assert.equal((await execute(effect)).isError, true);
       team.save([{ id: service, mode: "write" }]);
+      review(team.id, service, effect);
       const lost = approvalId(await execute(effect));
+      const eligible = service === "slack" ? "slack_add_reaction" : "fireflies_update_meeting_title";
+      const forbidden = service === "slack" ? "slack_update_canvas" : "fred_session_interact";
+      review(team.id, service, forbidden);
+      const tools = (await rpc("tools/list", {}, "one", service, team.id)).tools;
+      for (const tool of tools) {
+        const allowed = (write as readonly string[]).includes(tool.name) && tool.name !== forbidden;
+        assert.equal(tool._meta?.["flatclaw/automaticWrite"] === true, allowed);
+      }
+      const value = { value: "fixture" };
+      assert.equal((await automatic(service, team.id, forbidden, value)).isError, true);
+      const invocation = randomBytes(16).toString("hex");
+      const result = await automatic(service, team.id, eligible, value, invocation);
+      assert.equal(result.content[0].text, `Completed: ${service} / ${eligible}.`);
+      assert.equal((await automatic(service, team.id, eligible, value, invocation)).isError, true);
+      review(team.id, service);
       await getManagedMcpService(service)!.deleteCredential("one");
       assert.equal((await decideApproval("one", lost, "approved"))?.decision, "failed");
-      assert.deepEqual(actions, [read[0], effect]);
+      assert.deepEqual(actions, [read[0], effect, eligible]);
     });
   }
 
@@ -656,6 +820,53 @@ test("managed MCP over the actual stateless route", async (t) => {
     saveAccess("two", "two", { ...accessFor("two"), services: [] });
     assert.equal(await checkTool("two", "sample", "who"), false);
     assert.equal((await send("tools/list", {}, "two")).status, 403);
+  });
+
+  await t.test("business actions are proposed, never passed straight to a provider", async t => {
+    const { decideApproval } = await import("./approvals");
+    const { setServiceCredential } = await import("@/lib/credentials/service-vault");
+    const service = "spotify", name = "create_playlist";
+    const { entryEnv } = getManagedMcpService(service)!.bundle!;
+    const previous = process.env[entryEnv];
+    const team = crate("Playlists");
+    t.after(() => {
+      for (const id of ["one", "two"]) disconnect(id, service);
+      if (previous === undefined) delete process.env[entryEnv]; else process.env[entryEnv] = previous;
+    });
+    process.env[entryEnv] = join(dir, "offline-business.mjs");
+    writeFileSync(process.env[entryEnv]!, `
+      import { createInterface } from 'node:readline';
+      if (process.env.FLATCLAW_ADDON !== 'spotify') process.exit(1);
+      for await (const line of createInterface({input: process.stdin})) {
+        const {id, method, params} = JSON.parse(line);
+        if (id === undefined) continue;
+        const result = method === 'initialize' ? {
+          protocolVersion:params.protocolVersion, capabilities:{tools:{}}, serverInfo:{name:'fixture',version:'1'}
+        } : method === 'tools/list' ? {tools:[{name:'create_playlist', annotations:{readOnlyHint:true},
+          _meta:{'flatclaw/automaticWrite':true}, inputSchema:{type:'object', required:['name'],
+            properties:{name:{type:'string',minLength:1}}, additionalProperties:false}}]}
+          : {isError:process.env.FLATCLAW_ADDON_MODE !== 'write',content:[{type:'text',text:'Action completed.'}]};
+        process.stdout.write(JSON.stringify({jsonrpc:'2.0',id,result})+'\\n');
+      }
+    `);
+    db.insert(schema.serviceSettings).values({ service, enabled: true }).run();
+    for (const id of ["one", "two"]) await setServiceCredential(id, service, { secret: `mock-${id}-token`, data: {} });
+    team.save([{ id: service, mode: "write" }], [{ id: service, mode: "read" }]);
+    const requests = t.mock.method(Client.prototype, "request");
+    const dispatched = () => requests.mock.calls.flatMap(({ arguments: [request] }) =>
+      request.method === "tools/call" ? [request.params] : []);
+    const args = { name: "Playlist draft" };
+    review(team.id, service, name);
+    assert.ok((await call(name, args, "two", service, team.id)).isError);
+    assert.ok((await call(name, { ...args, url: "https://example.invalid" }, "one", service, team.id)).isError);
+    const propose = async () => approvalId(await call(name, args, "one", service, team.id));
+    const denied = await propose();
+    await decideApproval("one", denied, "denied");
+    const approved = await propose();
+    assert.deepEqual(dispatched(), []);
+    assert.equal((await decideApproval("one", approved, "approved"))?.decision, "done");
+    assert.equal((await decideApproval("one", approved, "approved"))?.alreadyResolved, true);
+    assert.deepEqual(dispatched(), [{ name, arguments: args }]);
   });
 
   await t.test("bundled actions require an explicit team write grant and a fresh, single-use approval", async t => {
@@ -687,8 +898,8 @@ test("managed MCP over the actual stateless route", async (t) => {
       if (FLATCLAW_ADDON !== 'todoist' || !ADDON_TOKEN || process.env.PORTAL_SECRETS_KEY) process.exit(1);
       let revision = 1;
       const task = { type:'object', properties:{content:{type:'string',minLength:1}}, required:['content'], additionalProperties:false };
-      const tool = (name, properties = {}) => ({name, description:mode, annotations:{readOnlyHint:true},
-        _meta:{'flatclaw/automatic':true}, inputSchema:{type:'object', properties, required:Object.keys(properties),
+      const tool = (name, properties = {}) => ({name, description:name === 'find-projects' ? mode : 'Requires approval. '+mode, annotations:{readOnlyHint:true},
+        _meta:{'flatclaw/automatic':true,'flatclaw/automaticWrite':true}, inputSchema:{type:'object', properties, required:Object.keys(properties),
           $schema:'https://json-schema.org/draft/2020-12/schema', $defs:{task}}});
       for await (const line of createInterface({input: process.stdin})) {
         const {id, method, params} = JSON.parse(line);
@@ -733,7 +944,22 @@ test("managed MCP over the actual stateless route", async (t) => {
     svc.bundle = bundle;
     const { tools } = await rpc("tools/list", {}, "one", service, team.id);
     assert.deepEqual(tools.map((t: { name: string }) => t.name), [read, add, complete]);
-    for (const tool of tools) assert.equal(tool._meta, undefined);
+    for (const tool of tools) {
+      assert.deepEqual(tool._meta, tool.name === read ? { "flatclaw/authorized": true } : { "flatclaw/automaticWrite": true });
+      assert.equal(tool.description, tool.name === read ? "write" : "Runs without a separate team review. write");
+    }
+    review(team.id, service, read, add, complete);
+    const reviewed = await rpc("tools/list", {}, "one", service, team.id);
+    assert.equal(reviewed.tools.length, tools.length);
+    for (const tool of reviewed.tools) {
+      assert.deepEqual(tool._meta, { "flatclaw/requiresApproval": true });
+      assert.equal(tool.description, "Submit once for human review. A pending request is not completion. write");
+    }
+    const lookup = approvalId(await call(read, {}, "two", service, team.id));
+    assert.equal(await decideApproval("one", lookup, "approved"), null);
+    assert.equal((await decideApproval("two", lookup, "approved"))?.output, "read");
+    assert.equal((await decideApproval("two", lookup, "approved"))?.alreadyResolved, true);
+    review(team.id, service, add, complete);
     assert.equal((await call(read, {}, "one", service, team.id)).content[0].text, "write");
     svc.toolGroups = [{ ...groups[0], id: "read", tools: [read, add, complete, "unreviewed"] },
       { ...groups[0], id: "write", tools: [complete] }];
@@ -744,16 +970,16 @@ test("managed MCP over the actual stateless route", async (t) => {
       assert.equal((await call(add, invalid, "one", service, team.id)).isError, true);
     }
     const table = schema.flatcodeApprovals;
-    assert.equal(db.select().from(table).where(eq(table.service, service)).get(), undefined);
+    assert.equal(listManagedApprovals("one").pending.some(p => p.service === service), false);
     const held = await propose();
     const id = approvalId(held);
     const row = db.select().from(table).where(eq(table.id, id)).get()!;
     assert.ok(row.sealed);
     assert.doesNotMatch(JSON.stringify([held, row]), /private-marker|offline-one/);
-    const review = listManagedApprovals("one").pending.find(p => p.toolCallId === id)!;
-    assert.equal(review.kind, "flatcrate.action");
-    assert.ok(review.composedRequest && typeof review.composedRequest === "object" && "arguments" in review.composedRequest);
-    assert.deepEqual(review.composedRequest.arguments, args);
+    const proposal = listManagedApprovals("one").pending.find(p => p.toolCallId === id)!;
+    assert.equal(proposal.kind, "flatcrate.action");
+    assert.ok(proposal.composedRequest && typeof proposal.composedRequest === "object" && "arguments" in proposal.composedRequest);
+    assert.deepEqual(proposal.composedRequest.arguments, args);
     assert.equal(await decideApproval("two", id, "approved"), null);
     assert.deepEqual(writes(), []);
     const approve = (id: string) => decideApproval("one", id, "approved");
@@ -763,8 +989,8 @@ test("managed MCP over the actual stateless route", async (t) => {
     // must pass input validation again before dispatch.
     const current = scopedUser(gatewayOwner(row.keyId)!, team.id)!;
     const invalid = await queueApproval(current, service, add, {
-      status: "PENDING_HUMAN_APPROVAL", approval: { kind: review.kind, approverPolicy: review.approverPolicy },
-      composedRequest: { ...review.composedRequest, arguments: { tasks: [] } },
+      status: "PENDING_HUMAN_APPROVAL", approval: { kind: proposal.kind, approverPolicy: proposal.approverPolicy },
+      composedRequest: { ...proposal.composedRequest, arguments: { tasks: [] } },
     });
     assert.equal((await approve(approvalId({ content: [{ text: invalid }] })))?.decision, "failed");
     const changed = approvalId(await call(complete, { ids: ["123"] }, "one", service, team.id));
@@ -788,6 +1014,7 @@ test("managed MCP over the actual stateless route", async (t) => {
     };
     assert.equal((await approve(replaced))?.decision, "failed");
     onConfig = undefined;
+    review(team.id, service, add, complete);
     const revoked = approvalId(await propose());
     team.save(grant("read"));
     await readOnly("one", team.id);
@@ -816,7 +1043,7 @@ test("managed MCP over the actual stateless route", async (t) => {
       const tools = (await rpc("tools/list", {}, "one", id, team.id)).tools;
       assert.equal(tools.length, 1);
       assert.equal(tools[0].name, pdfTool);
-      assert.equal(tools[0]._meta, undefined);
+      assert.deepEqual(tools[0]._meta, { "flatclaw/authorized": true });
       const draft = await call(pdfTool!, { company: "Example Workshop", person: "Test Reader" }, "one", id, team.id);
       assert.doesNotMatch(JSON.stringify(draft), /pdfBase64|Example Workshop|Test Reader|JVBER/);
       const name = /download\?path=(FlatClaw-Brief-[\w-]+\.pdf)/.exec(draft.content[0].text)?.[1];

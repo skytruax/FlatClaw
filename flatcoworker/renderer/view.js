@@ -115,11 +115,18 @@ const services = new Map([
 const builtIns = new Map([
   ['create_pdf', 'PDF creation'], ['run_python', 'Python calculations'],
   ['count_text', 'Text counts'], ['summarize_numbers', 'Number summaries'],
+  ['web_search', 'Web search'], ['web_fetch', 'Public page reading'],
 ]);
 
-function connections({ services: ids, connectionAccess }) {
+function serviceName(session, id) {
+  return (session.connectionNames && Object.hasOwn(session.connectionNames, id) && session.connectionNames[id])
+    || services.get(id) || id.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+}
+
+function connections(session) {
+  const { services: ids, connectionAccess } = session;
   return ids.filter(id => id !== 'essentials').map(id => ({
-    name: services.get(id) || id.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
+    id, name: serviceName(session, id),
     mode: connectionAccess?.[id],
   }));
 }
@@ -130,33 +137,109 @@ export function connectionInfo(session, hasTeams = false) {
   if (!names.length && hasTeams) return 'Team services are separate. Open a team project to use them.';
   if (!names.length) return 'No service connections in this project. Check your accounts in Portal or ask your administrator about access.';
   const enabled = session.models.find(model => model.id === session.model)?.tools;
-  const review = 'External changes require approval.';
+  const review = 'Permitted changes can run immediately. The Gateway holds selected actions for review.';
   const summary = names.length > 6 ? `${names.length} active connections` : `Connections: ${names.join(', ')}`;
   return `${summary}. ${enabled ? review : 'Choose a model marked Tools to use them.'}`;
 }
 
-function serviceRow({ name, mode }) {
+function serviceRow({ id, name, mode }, inspect) {
   const row = node('div', 'row connected-service');
-  const info = node('div', 'column');
+  const info = node('div', 'service-info');
   info.append(node('strong', '', name));
-  if (mode) info.append(node('small', '', mode === 'write' ? 'Read & write' : 'Read only'));
-  row.append(icon(Plug), info, node('span', 'connection-status', 'Connected'));
+  if (mode) info.append(' ', node('small', '', mode === 'write' ? 'Read & write' : 'Read only'));
+  const status = node('span', 'connection-status', 'Connected');
+  row.append(icon(Plug), info, status);
+  if (inspect) row.append(toolInspector(id, name, inspect, status));
   return row;
 }
 
-export function connectionDetails(session, teams, preview, open) {
+function toolInspector(id, name, inspect, status) {
+  const details = node('details', 'service-tools');
+  const summary = node('summary', '', 'Show tools');
+  summary.setAttribute('aria-label', `Show tools for ${name}`);
+  const body = node('div');
+  body.setAttribute('role', 'status');
+  details.append(summary, body);
+  let loaded = false;
+  details.ontoggle = async () => {
+    if (!details.open || loaded) return;
+    loaded = true;
+    body.textContent = 'Checking available tools...';
+    let tools;
+    try {
+      tools = await inspect(id);
+    } catch (error) {
+      if (status) {
+        status.classList.add('unavailable');
+        status.textContent = 'Check failed';
+      }
+      body.textContent = error.message;
+      loaded = false;
+      return;
+    }
+    if (!details.isConnected) return;
+    if (status) {
+      status.textContent = tools.length ? 'Connected' : 'No tools';
+      status.classList.toggle('unavailable', !tools.length);
+    }
+    summary.textContent = `${tools.length} ${tools.length === 1 ? 'tool' : 'tools'}`;
+    if (!tools.length) {
+      body.textContent = 'No usable tools were returned for this project. Check access in Portal.';
+      return;
+    }
+    body.replaceChildren();
+    const names = node('ul');
+    const render = query => {
+      const compact = value => value.toLowerCase().replace(/[\s_.-]/g, '');
+      const matches = tools.filter(tool => compact(tool).includes(compact(query)));
+      names.replaceChildren(...matches.map(tool => node('li', '', tool)));
+      if (!matches.length) names.append(node('li', '', 'No matching tools.'));
+    };
+    if (tools.length > 10) {
+      const filter = node('input', 'field');
+      filter.type = 'search';
+      filter.placeholder = 'Filter tools';
+      filter.setAttribute('aria-label', `Filter ${name} tools`);
+      filter.oninput = () => render(filter.value.trim().toLowerCase());
+      body.append(filter);
+    }
+    render('');
+    body.append(names);
+  };
+  return details;
+}
+
+function setupRows(session) {
+  const reasons = { connect: 'Connect in Portal', disabled: 'Disabled by admin', unavailable: 'Check setup in Portal' };
+  return Object.entries(session.connectionIssues ?? {}).map(([id, issue]) => {
+    const row = node('div', 'row service-issue');
+    row.append(node('strong', '', serviceName(session, id)), node('small', '', reasons[issue]));
+    return row;
+  });
+}
+
+export function connectionDetails(session, teams, preview, open, inspect) {
   const list = node('section', 'connection-list');
   const active = session.space ? connections(session) : [];
+  if (session.space && !session.space.startsWith('crate-')) {
+    list.append(node('p', 'hint', 'Chat and local projects use personal services. To use a team connection, open its team project.'));
+  }
   if (active.length) {
-    list.append(node('strong', '', `Active connections (${active.length})`), ...active.map(serviceRow));
-  } else list.append(node('p', '', connectionInfo(session, teams.length && !session.space?.startsWith('crate-'))));
+    list.append(node('strong', '', `Active connections (${active.length})`), ...active.map(entry => serviceRow(entry, inspect)));
+  } else list.append(node('p', '', session.space ? 'No service connections in this project.' : connectionInfo(session)));
+  const issues = session.space ? setupRows(session) : [];
+  if (issues.length) list.append(node('strong', '', 'Needs attention'), ...issues);
   if (session.space && session.services.includes('essentials')) {
     const names = session.builtInTools?.map(id => builtIns.get(id)).filter(Boolean);
-    list.append(node('strong', '', 'Built-in tools'), node('p', '', names?.join(', ') || 'Available through the Gateway'));
+    list.append(node('strong', '', 'Built-in tools'), node('p', '', names?.join(', ') || 'Available through the Gateway'),
+      toolInspector('essentials', 'built-in tools', inspect));
+    if (session.builtInTools?.some(name => name === 'web_search' || name === 'web_fetch')) {
+      list.append(node('p', 'hint', 'Use public information only. Web search terms or requested URLs leave your organization.'));
+    }
   }
   if (session.space && session.services.length) {
     const tools = session.models.find(m => m.id === session.model)?.tools;
-    list.append(node('p', 'hint', tools ? 'External changes require approval.' : 'Choose a model marked Tools to use these connections.'));
+    list.append(node('p', 'hint', tools ? 'Your assigned access applies. The Gateway holds selected changes for approval.' : 'Choose a model marked Tools to use these connections.'));
   }
   if (teams.length) list.append(node('strong', '', 'Team Projects'),
     node('p', 'hint', 'Check connections without opening a folder or switching chats.'));
@@ -172,9 +255,11 @@ export function connectionDetails(session, teams, preview, open) {
       check.disabled = true;
       result.textContent = 'Checking connections...';
       try {
-        const entries = connections(await preview(team));
-        result.replaceChildren(...entries.map(serviceRow));
-        if (!entries.length) result.textContent = 'No active connections for this team. Check Portal for setup.';
+        const policy = await preview(team);
+        const entries = connections(policy);
+        result.replaceChildren(...entries.map(entry => serviceRow(entry)), ...setupRows(policy));
+        if (entries.length) result.append(node('small', '', 'Open this team project to inspect and use its tools.'));
+        if (!result.childElementCount) result.textContent = 'No active connections for this team. Check Portal for setup.';
       } catch (error) {
         result.textContent = error.message;
       } finally {
@@ -187,6 +272,22 @@ export function connectionDetails(session, teams, preview, open) {
     list.append(row, result);
   }
   return list;
+}
+
+export function toolSummary(actions, tools, deferred, requests) {
+  const byline = actions.parentElement.querySelector('.byline');
+  if (!tools.length) {
+    byline.after(node('small', 'tool-summary routine', 'No tools offered for this reply'));
+    return;
+  }
+  const details = node('details', 'tool-summary routine');
+  const offered = deferred ? 'Tool search enabled' : `${tools.length} ${tools.length === 1 ? 'tool' : 'tools'} offered`;
+  details.append(node('summary', '', `${offered} / ${requests ? `${requests} tool ${requests === 1 ? 'request' : 'requests'}` : 'No tools called'}`));
+  if (deferred) details.append(node('p', '', 'The model can search for more tools by service. See Connections for the full lists.'));
+  const names = node('ul');
+  names.append(...tools.map(name => node('li', '', name)));
+  details.append(names);
+  byline.after(details);
 }
 
 export function showSession(session, effort, change) {
@@ -216,7 +317,7 @@ export function showSpaces(spaces, space) {
   el('prompt').readOnly = !space;
   el('space-name').textContent = space?.name ?? 'No workspace';
   const team = isTeam(space);
-  el('space-kind').textContent = !space ? 'Choose a project' : team ? 'Team Project' : space.kind === 'local' ? 'Local Project' : 'Quick chat';
+  el('space-kind').textContent = !space ? 'Choose a project' : team ? 'Team Project' : space.kind === 'local' ? 'Local Project' : 'Chat';
   const readOnly = space?.files === 'read';
   const name = team ? space.originalName || space.name : '';
   el('shared-folder').hidden = !team;
@@ -284,7 +385,7 @@ export function question(text, files) {
   return q;
 }
 
-export function answer(text, time) {
+export function answer(text, time, existing) {
   const a = node('div', 'answer');
   const byline = node('div', 'byline');
   const logo = node('img');
@@ -320,7 +421,8 @@ export function answer(text, time) {
   const actions = node('div', 'row response-buttons');
   actions.append(copy);
   a.append(byline, prose, actions);
-  el('thread').append(a);
+  if (existing) existing.replaceWith(a);
+  else el('thread').append(a);
   return actions;
 }
 
